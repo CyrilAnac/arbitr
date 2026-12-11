@@ -24,13 +24,23 @@ function project() {
   return openProject(root);
 }
 
-if (command === "init") {
+const usage = `arbitr : arbitrage des décisions d'un projet, à côté de son code.
+
+  npx arbitr init        installe arbitr dans le dépôt courant
+  npx arbitr             ouvre l'interface
+  npx arbitr --no-open   démarre l'interface sans ouvrir le navigateur
+  npx arbitr mcp         serveur MCP pour les agents (démarre aussi l'interface)
+  npx arbitr --help      affiche cette aide`;
+
+if (["--help", "-h", "help"].includes(command)) {
+  log(usage);
+} else if (command === "init") {
   const { init } = await import("../cli/init.mjs");
   await init(process.cwd(), log);
 } else if (command === "mcp") {
   const { mcp } = await import("../cli/mcp.mjs");
   await mcp(project());
-} else if (command === "ui" || command.startsWith("--")) {
+} else if (command === "ui" || command === "--no-open") {
   const { serve } = await import("../cli/server.mjs");
   const p = project();
   const stamp = (...m) => log(new Date().toLocaleTimeString("fr-FR"), "·", ...m);
@@ -39,6 +49,6 @@ if (command === "init") {
   if (![command, ...rest].includes("--no-open")) openBrowser(url);
   if (!hosted) process.exit(0);
 } else {
-  console.error("Commande inconnue : " + command + "\nCommandes : init, mcp, ou rien pour ouvrir l'interface.");
+  console.error("Commande inconnue : " + command + "\n\n" + usage);
   process.exit(1);
 }
