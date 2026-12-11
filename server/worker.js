@@ -30,82 +30,15 @@ const sql = (db, query, ...args) => db.prepare(query).bind(...args);
 const rows = async (db, query, ...args) =>
   (await sql(db, query, ...args).all()).results;
 const first = (db, query, ...args) => sql(db, query, ...args).first();
-const addProposal =
-  "INSERT INTO proposals(id,project,source,title,body,category,quote,version,scope,comment,status,wiki,ticket,target,base_rev,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+// Le projet est celui du dépôt, fourni par le CLI (env.PROJECT).
 async function bootstrap(db, env) {
-  if (env.PROJECT) {
-    await sql(
-      db,
-      "INSERT OR IGNORE INTO projects(id,name) VALUES(?,?)",
-      env.PROJECT.id,
-      env.PROJECT.name,
-    ).run();
-    return;
-  }
-  if (await first(db, "SELECT id FROM projects WHERE id=?", "demo")) return;
-  const day = "2026-12-08T10:00:00Z",
-    p = "demo";
-  const insert = (query, ...args) =>
-    sql(db, query.replace("INSERT INTO", "INSERT OR IGNORE INTO"), ...args);
-  const batch = [
-    insert("INSERT INTO projects(id,name) VALUES(?,?)", p, "Portail client"),
-  ];
-  const meetings = ["Atelier de cadrage", "Point produit"];
-  meetings.forEach((name, i) =>
-    batch.push(
-      insert(
-        "INSERT INTO sources(id,project,title,transcript,url,created,fingerprint) VALUES(?,?,?,?,?,?,?)",
-        "s" + i,
-        p,
-        name,
-        demo
-          .filter((_, k) => (k < 8 ? 0 : 1) === i)
-          .map((r) => r[3])
-          .join("\n\n"),
-        "",
-        day,
-        "demo" + i,
-      ),
-    ),
-  );
-  demo.forEach(([title, body, category, quote, version, scope, status], i) => {
-    batch.push(
-      insert(
-        addProposal,
-        "p" + i,
-        p,
-        i < 8 ? "s0" : "s1",
-        title,
-        body,
-        category,
-        quote,
-        version,
-        scope,
-        "",
-        status,
-        1,
-        +(i === 8),
-        null,
-        null,
-        day,
-      ),
-    );
-    if (status === "approved")
-      batch.push(
-        insert(
-          "INSERT INTO entries(id,project,proposal,rev,wiki) VALUES(?,?,?,?,?)",
-          "e" + i,
-          p,
-          "p" + i,
-          1,
-          1,
-        ),
-      );
-  });
-  batch.push(
-    insert("INSERT INTO ticket_exports(id,project) VALUES(?,?)", "p8", p),
-  );
-  await db.batch(batch);
+  requireThat(env.PROJECT?.id, "Projet arbitr non configuré.", 500);
+  await sql(
+    db,
+    "INSERT OR IGNORE INTO projects(id,name) VALUES(?,?)",
+    env.PROJECT.id,
+    env.PROJECT.name,
+  ).run();
 }
 async function project(db, p) {
   requireThat(
@@ -118,8 +51,8 @@ const bookQuery =
   "SELECT p.*, e.id AS entry_id,e.rev AS entry_rev,e.wiki AS published,s.title AS source_title,s.url AS source_url FROM entries e JOIN proposals p ON p.id=e.proposal JOIN sources s ON s.id=p.source WHERE e.project=?";
 async function state(db, p) {
   await project(db, p);
-  const [projects, sources, proposals, entries, tickets] = await Promise.all([
-    rows(db, "SELECT * FROM projects ORDER BY rowid"),
+  const [project_, sources, proposals, entries, tickets] = await Promise.all([
+    first(db, "SELECT id,name,runner_seen,runner_name FROM projects WHERE id=?", p),
     rows(
       db,
       "SELECT id,title,url,created,key_document FROM sources WHERE project=? ORDER BY rowid DESC",
@@ -133,7 +66,7 @@ async function state(db, p) {
     rows(db, bookQuery + " ORDER BY e.rowid DESC", p),
     ticketRows(db, p),
   ]);
-  return { projects, sources, proposals, entries, tickets };
+  return { project: project_, sources, proposals, entries, tickets };
 }
 async function ingest(db, p, b) {
   await project(db, p);
@@ -209,7 +142,6 @@ async function ingest(db, p, b) {
     }
   }
   const sourceKey = await fingerprint([p, title, transcript, url]);
-  // Legacy demo sources have short IDs. Other imports use a content fingerprint.
   const partLength = 128 * 1024;
   const large = transcript.length > partLength;
   const source = large
@@ -578,16 +510,15 @@ async function review(db, p, b) {
 // A ticket is a snapshot of one approved proposal. Later wiki edits have their own review.
 function ticketRows(db, projectId, onlyReady = false) {
   const filter = onlyReady
-    ? " AND t.exported_at IS NULL AND t.legacy_state IS NULL AND t.export_requested IS NULL AND (t.claim IS NULL OR t.expires<=?)"
+    ? " AND t.exported_at IS NULL AND t.export_requested IS NULL AND (t.claim IS NULL OR t.expires<=?)"
     : "";
   const time = now();
   return rows(
     db,
     `SELECT t.id,t.project,p.title,p.body,p.category,p.version,p.scope,p.comment,
-    s.title AS source_title,s.url AS source_url,p.quote,t.exported_at,t.external_tool,t.external_ref,t.external_url,t.legacy_state,
+    s.title AS source_title,s.url AS source_url,p.quote,t.exported_at,t.external_tool,t.external_ref,t.external_url,
     t.export_requested,t.export_error,
-    CASE WHEN t.exported_at IS NOT NULL THEN 'exported' WHEN t.legacy_state IS NOT NULL THEN 'legacy'
-    WHEN t.expires>? THEN 'claimed' ELSE 'ready' END AS status
+    CASE WHEN t.exported_at IS NOT NULL THEN 'exported' WHEN t.expires>? THEN 'claimed' ELSE 'ready' END AS status
     FROM ticket_exports t JOIN proposals p ON p.id=t.id JOIN sources s ON s.id=p.source
     WHERE t.project=?` +
       filter +
@@ -597,12 +528,9 @@ function ticketRows(db, projectId, onlyReady = false) {
     ...(onlyReady ? [time] : []),
   );
 }
-// Destination des tickets. Dans un dépôt, elle vit dans arbitr.config.json
-// (env.TICKETS) ; sinon dans la base.
+// Destination des tickets : arbitr.config.json, lu et écrit par le CLI (env.TICKETS).
 async function ticketDestination(db, p, env = {}) {
-  if (env.TICKETS) return env.TICKETS.get();
-  const row = await first(db, "SELECT ticket_destination FROM projects WHERE id=?", p);
-  return row?.ticket_destination ? JSON.parse(row.ticket_destination) : null;
+  return env.TICKETS?.get() ?? null;
 }
 async function setTicketDestination(db, a, env = {}) {
   await project(db, a.project);
@@ -619,14 +547,8 @@ async function setTicketDestination(db, a, env = {}) {
     );
     if (a.agent_tools.length) destination.agentTools = a.agent_tools;
   }
-  if (env.TICKETS) await env.TICKETS.set(destination);
-  else
-    await sql(
-      db,
-      "UPDATE projects SET ticket_destination=? WHERE id=?",
-      JSON.stringify(destination),
-      a.project,
-    ).run();
+  requireThat(env.TICKETS, "Destination des tickets non modifiable ici.", 500);
+  await env.TICKETS.set(destination);
   return destination;
 }
 async function requireDestination(db, p, env) {
@@ -641,19 +563,18 @@ async function requireDestination(db, p, env) {
         : ""),
   );
 }
-async function claimTicket(db, a, allowLegacy = false) {
+async function claimTicket(db, a) {
   const key = str(a.operation_id, "operation_id", 160),
     time = now(),
     until = new Date(Date.now() + 15 * 60 * 1000).toISOString();
   const result = await sql(
     db,
-    `UPDATE ticket_exports SET claim=?,expires=?,legacy_state=NULL WHERE project=? AND id=?
-      AND exported_at IS NULL AND (legacy_state IS NULL OR ?=1) AND (claim IS NULL OR claim=? OR expires<=?)`,
+    `UPDATE ticket_exports SET claim=?,expires=? WHERE project=? AND id=?
+      AND exported_at IS NULL AND (claim IS NULL OR claim=? OR expires<=?)`,
     key,
     until,
     a.project,
     a.id,
-    +allowLegacy,
     key,
     time,
   ).run();
@@ -724,7 +645,7 @@ async function requestExport(db, a, env) {
     const r = await sql(
       db,
       `UPDATE ticket_exports SET export_requested=?,export_error=NULL WHERE project=? AND id=?
-      AND exported_at IS NULL AND legacy_state IS NULL AND (claim IS NULL OR expires<=?)`,
+      AND exported_at IS NULL AND (claim IS NULL OR expires<=?)`,
       now(),
       a.project,
       str(id, "ticket", 250),
@@ -744,7 +665,7 @@ async function claimNextExport(db, a, env) {
   const candidates = await rows(
     db,
     `SELECT id FROM ticket_exports WHERE project=? AND export_requested IS NOT NULL
-    AND export_error IS NULL AND exported_at IS NULL AND legacy_state IS NULL
+    AND export_error IS NULL AND exported_at IS NULL
     AND (claim IS NULL OR expires<=?) ORDER BY export_requested,rowid LIMIT 5`,
     p,
     time,
@@ -1142,7 +1063,7 @@ const toolDefs = [
   exportTool(
     "list_pending_code_checks",
     "Lister les cartes sélectionnées à comparer au code du projet.",
-    ["project"],
+    [],
   ),
   {
     name: "claim_next_code_check",
@@ -1151,23 +1072,22 @@ const toolDefs = [
     inputSchema: {
       type: "object",
       properties: {
-        project: { type: "string" },
         operation_id: { type: "string" },
         runner: { type: "string" },
       },
-      required: ["project", "operation_id"],
+      required: ["operation_id"],
     },
   },
   exportTool(
     "renew_code_check",
     "Prolonger la réservation d'une vérification en cours.",
-    ["project", "id", "operation_id", "runner"],
+    ["id", "operation_id", "runner"],
     ["runner"],
   ),
   exportTool(
     "fail_code_check",
     "Signaler une vérification impossible à conclure, avec la raison.",
-    ["project", "id", "operation_id", "error"],
+    ["id", "operation_id", "error"],
   ),
   {
     name: "report_code_check",
@@ -1176,28 +1096,27 @@ const toolDefs = [
     inputSchema: {
       type: "object",
       properties: {
-        project: { type: "string" },
         id: { type: "string" },
         status: { type: "string", enum: codeStatuses },
         comment: { type: "string", minLength: 1, maxLength: 12000 },
         operation_id: { type: "string" },
       },
-      required: ["project", "id", "status", "comment"],
+      required: ["id", "status", "comment"],
     },
   },
 
   exportTool(
     "list_ready_tickets",
     "Lister la destination des tickets et les tickets validés prêts à exporter, avec contenu, commentaire, version, devis et extrait source.",
-    ["project"],
+    [],
   ),
   {
     name: "claim_next_ticket_export",
     description: "Runner arbitr : réserver le prochain export demandé depuis l'interface.",
     inputSchema: {
       type: "object",
-      properties: { project: { type: "string" }, operation_id: { type: "string" }, runner: { type: "string" } },
-      required: ["project", "operation_id"],
+      properties: { operation_id: { type: "string" }, runner: { type: "string" } },
+      required: ["operation_id"],
     },
   },
   {
@@ -1206,12 +1125,11 @@ const toolDefs = [
     inputSchema: {
       type: "object",
       properties: {
-        project: { type: "string" },
         id: { type: "string" },
         operation_id: { type: "string" },
         error: { type: "string" },
       },
-      required: ["project", "id", "operation_id", "error"],
+      required: ["id", "operation_id", "error"],
     },
   },
   {
@@ -1221,7 +1139,6 @@ const toolDefs = [
     inputSchema: {
       type: "object",
       properties: {
-        project: { type: "string" },
         tool: { type: "string", description: "Outil de tickets, ex. GitHub Issues, Linear, Jira." },
         target: { type: "string", description: "Où créer les tickets dans cet outil : dépôt, équipe, projet ou tableau." },
         instructions: { type: "string", description: "Conventions à respecter : labels, modèle, assignation…" },
@@ -1232,32 +1149,27 @@ const toolDefs = [
             "Pour l'export en un clic : outils que l'agent lancé par arbitr peut utiliser pour lire et créer des tickets, ex. mcp__linear ou Bash(jira issue create *). Inutile pour GitHub Issues et GitLab Issues.",
         },
       },
-      required: ["project", "tool", "target"],
+      required: ["tool", "target"],
     },
   },
   exportTool(
     "claim_ticket_export",
     "Réserver un ticket pendant 15 minutes. Générer un operation_id unique et le conserver pour la confirmation.",
-    ["project", "id", "operation_id"],
+    ["id", "operation_id"],
   ),
   exportTool(
     "confirm_ticket_export",
     "Confirmer une création externe réussie avec son outil et sa référence.",
-    ["project", "id", "operation_id", "tool", "reference", "url"],
+    ["id", "operation_id", "tool", "reference", "url"],
     ["url"],
   ),
-  {
-    name: "list_projects",
-    description: "Lister les projets arbitr.",
-    inputSchema: { type: "object", properties: {} },
-  },
   {
     name: "read_wiki",
     description: "Consulter les fiches validées et leurs sources.",
     inputSchema: {
       type: "object",
-      properties: { project: { type: "string" }, query: { type: "string" } },
-      required: ["project"],
+      properties: { query: { type: "string" } },
+      required: [],
     },
   },
   {
@@ -1267,7 +1179,6 @@ const toolDefs = [
     inputSchema: {
       type: "object",
       properties: {
-        project: { type: "string" },
         source: {
           type: "object",
           properties: {
@@ -1299,7 +1210,7 @@ const toolDefs = [
           },
         },
       },
-      required: ["project", "source"],
+      required: ["source"],
     },
   },
   {
@@ -1308,11 +1219,10 @@ const toolDefs = [
     inputSchema: {
       type: "object",
       properties: {
-        project: { type: "string" },
         source: { type: "string" },
         key_document: { type: "boolean" },
       },
-      required: ["project", "source", "key_document"],
+      required: ["source", "key_document"],
     },
   },
   ...["claim_next_ai_review", "renew_ai_review", "fail_ai_review"].map((name) => ({
@@ -1321,13 +1231,12 @@ const toolDefs = [
     inputSchema: {
       type: "object",
       properties: {
-        project: { type: "string" },
         id: { type: "string" },
         operation_id: { type: "string" },
         runner: { type: "string" },
         error: { type: "string" },
       },
-      required: ["project", "operation_id"],
+      required: ["operation_id"],
     },
   })),
   {
@@ -1336,12 +1245,11 @@ const toolDefs = [
     inputSchema: {
       type: "object",
       properties: {
-        project: { type: "string" },
         id: { type: "string" },
         operation_id: { type: "string" },
         review: { type: "object" },
       },
-      required: ["project", "id", "operation_id", "review"],
+      required: ["id", "operation_id", "review"],
     },
   },
 ];
@@ -1382,7 +1290,7 @@ async function wiki(db, p, query = "") {
     }));
 }
 // Consignes transmises à l'agent à la connexion MCP : elles remplacent les skills.
-const agentInstructions = `arbitr tient le registre des décisions du projet, issues des réunions et des documents client, après arbitrage humain. Dans un dépôt, le paramètre project des outils est facultatif.
+const agentInstructions = `arbitr tient le registre des décisions du projet, issues des réunions et des documents client, après arbitrage humain.
 
 Consulter les décisions
 - Les fiches validées sont publiées en Markdown dans le dossier du wiki (docs/arbitr par défaut) ; read_wiki les interroge aussi, avec query pour filtrer. Consulte-les avant d'implémenter une règle métier.
@@ -1409,11 +1317,6 @@ Exporter les tickets vers un outil de suivi
 - Termine par les références confirmées et les tickets à reprendre.`;
 async function mcp(db, b, env = {}) {
   const reply = (result) => json({ jsonrpc: "2.0", id: b.id, result });
-  if (b.method === "server/discover")
-    return reply({
-      supportedVersions: ["2026-07-28"],
-      capabilities: { tools: {} },
-    });
   if (b.method === "initialize")
     return reply({
       protocolVersion: "2025-03-26",
@@ -1425,27 +1328,15 @@ async function mcp(db, b, env = {}) {
     return new Response(null, { status: 202 });
   if (b.method === "tools/list")
     return reply({
-      tools: env.PROJECT
-        ? toolDefs.map((t) => ({
-            ...t,
-            inputSchema: {
-              ...t.inputSchema,
-              required: (t.inputSchema.required || []).filter(
-                (k) => k !== "project",
-              ),
-            },
-          }))
-        : toolDefs,
+      tools: toolDefs,
     });
   if (b.method === "tools/call") {
     try {
       const a = { ...(b.params.arguments || {}) },
         name = b.params.name;
-      if (env.PROJECT && !a.project) a.project = env.PROJECT.id;
+      a.project = env.PROJECT.id;
       let result;
-      if (name === "list_projects")
-        result = await rows(db, "SELECT * FROM projects");
-      else if (name === "read_wiki")
+      if (name === "read_wiki")
         result = await wiki(db, a.project, a.query);
       else if (name === "list_pending_code_checks")
         result = await pendingChecks(db, a.project);
@@ -1557,13 +1448,11 @@ export default {
         404,
       );
       await bootstrap(db, env);
-      const fallback = env.PROJECT?.id || "demo";
+      const p = env.PROJECT.id;
       if (req.method === "GET") {
-        const p = u.searchParams.get("project") || fallback;
         if (path === "/api/state")
           return json({
             ...(await state(db, p)),
-            project: p,
             ticketDestination: await ticketDestination(db, p, env),
           });
         if (path === "/api/repo/state") return json(await repoState(db, p));
@@ -1598,19 +1487,7 @@ export default {
       }
       requireThat(b && typeof b === "object", "Objet JSON attendu.");
       if (path === "/mcp") return await mcp(db, b, env);
-      const p = b.project || fallback;
-      if (path === "/api/projects") {
-        const key = id();
-        await sql(
-          db,
-          "INSERT INTO projects(id,name) VALUES(?,?)",
-          key,
-          str(b.name, "nom", 80),
-        ).run();
-        return json({ id: key }, 201);
-      }
-      if (path === "/api/import")
-        return json(await ingest(db, u.searchParams.get("project") || p, b));
+      if (path === "/api/import") return json(await ingest(db, p, b));
       if (path === "/api/sources/key") return json(await setKeyDocument(db, p, b));
       if (path === "/api/ai/request")
         return json(await requestAiReview(db, p, str(b.id, "carte", 250)));
@@ -1619,13 +1496,12 @@ export default {
       if (path === "/api/review") return json(await review(db, p, b));
       if (path === "/api/repo/apply")
         return json(await repoApply(db, p, b.ops));
-      if (path === "/api/tickets/claim") return json(await claimTicket(db, b));
+      if (path === "/api/tickets/claim")
+        return json(await claimTicket(db, { ...b, project: p }));
       if (path === "/api/tickets/export")
         return json(await requestExport(db, { ...b, project: p }, env));
       if (path === "/api/tickets/confirm")
-        return json(await confirmTicket(db, b));
-      if (path === "/api/tickets/reconcile")
-        return json(await claimTicket(db, b, true));
+        return json(await confirmTicket(db, { ...b, project: p }));
       throw new Problem(404, "Route inconnue.");
     } catch (e) {
       if (!(e instanceof Problem)) console.error(e);

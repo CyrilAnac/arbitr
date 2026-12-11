@@ -1,5 +1,7 @@
-import { readFile, writeFile, mkdir, cp } from "node:fs/promises";
-const read = (file) => readFile(new URL("../" + file, import.meta.url), "utf8");
+// Assemble le serveur : interface embarquée + limites d'import + worker.
+import { readFile, writeFile, mkdir } from "node:fs/promises";
+const root = new URL("../", import.meta.url);
+const read = (file) => readFile(new URL(file, root), "utf8");
 const files = {
   "/": "public/index.html",
   "/arbitre.svg": "public/arbitre.svg",
@@ -8,21 +10,14 @@ const files = {
 };
 const assets = Object.fromEntries(
   await Promise.all(
-    Object.entries(files).map(async ([route, file]) => [
-      route,
-      await read(file),
-    ]),
+    Object.entries(files).map(async ([route, file]) => [route, await read(file)]),
   ),
 );
-await mkdir("dist/server", { recursive: true });
-await cp(".openai", "dist/.openai", { recursive: true });
-await cp("drizzle", "dist/.openai/drizzle", { recursive: true });
+await mkdir(new URL("dist/server/", root), { recursive: true });
 await writeFile(
-  "dist/server/index.js",
+  new URL("dist/server/index.js", root),
   "const assets=" +
     JSON.stringify(assets) +
-    ";\nconst demo=" +
-    (await read("server/demo.json")) +
     ";\n" +
     (await read("server/import-limits.js")) +
     "\n" +

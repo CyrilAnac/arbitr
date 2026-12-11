@@ -2,15 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { duplexPair } from "node:stream";
-import { database } from "./sqlite.mjs";
+import { testEnv } from "./test-env.mjs";
 import { handleLocalRequest } from "./local-http.mjs";
 import { maxImportBytes } from "../server/import-limits.js";
 import worker from "../dist/server/index.js";
 
 // Exercise the HTTP parser, request stream and response through an in-process socket pair.
-function client(db) {
+function client(env) {
   const server = http.createServer((req, res) =>
-    handleLocalRequest(req, res, 4173, worker, db),
+    handleLocalRequest(req, res, 4173, worker, env),
   );
   return (path, bytes, chunked = false) =>
     new Promise((resolve, reject) => {
@@ -56,12 +56,7 @@ function client(db) {
 }
 
 test("import HTTP volumineux, fidélité Unicode et reprise après interruption", async (t) => {
-  const db = database(":memory:");
-  t.after(() => db.close());
-  const request = client(db);
-  const project = (
-    await request("/api/projects", Buffer.from('{"name":"Import long"}'))
-  ).data.id;
+  const request = client(testEnv(t).env);
   const quote = "Décision validée",
     transcript =
       "é".repeat(131071) + "🎯" + "Réunion client. ".repeat(280000) + quote;
@@ -74,7 +69,7 @@ test("import HTTP volumineux, fidélité Unicode et reprise après interruption"
   const body = { source: { title: "Long atelier", transcript }, points };
   const bytes = Buffer.from(JSON.stringify(body));
   assert.ok(bytes.length > 5_000_000);
-  const path = "/api/import?project=" + project;
+  const path = "/api/import";
   const bad = {
     ...body,
     points: [...points.slice(0, -1), { ...points.at(-1), quote: "absent" }],
@@ -82,28 +77,26 @@ test("import HTTP volumineux, fidélité Unicode et reprise après interruption"
   const invalid = await request(path, Buffer.from(JSON.stringify(bad)));
   assert.equal(invalid.status, 400);
   assert.equal(
-    (await request("/api/state?project=" + project)).data.sources.length,
+    (await request("/api/state")).data.sources.length,
     0,
   );
   const imported = await request(path, bytes, true);
   assert.equal(imported.status, 200, JSON.stringify(imported.data));
   assert.equal(imported.data.count, 5000);
   const source = await request(
-    "/api/source?project=" + project + "&id=" + imported.data.source,
+    "/api/source?id=" + imported.data.source,
   );
   assert.equal(source.data.transcript, transcript);
   const again = await request(path, bytes);
   assert.equal(again.data.duplicate, true);
   assert.equal(again.data.first_point, imported.data.first_point);
-  const state = (await request("/api/state?project=" + project)).data;
+  const state = (await request("/api/state")).data;
   assert.equal(state.proposals.length, 5000);
   assert.equal(state.sources.length, 1);
 });
 
 test("dépassement du plafond HTTP : réponse JSON 413 avec et sans Content-Length", async (t) => {
-  const db = database(":memory:");
-  t.after(() => db.close());
-  const request = client(db),
+  const request = client(testEnv(t).env),
     path = "/api/import",
     large = Buffer.alloc(maxImportBytes + 1, 32);
   for (const chunked of [true, false]) {

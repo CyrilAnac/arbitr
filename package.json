@@ -12,14 +12,12 @@
     "dist/server/",
     "drizzle/",
     "scripts/sqlite.mjs",
-    "scripts/local-http.mjs",
-    "server/import-limits.js"
+    "server/import-limits.js",
+    "scripts/local-http.mjs"
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
-    "start": "node scripts/build.mjs && node scripts/local.mjs",
     "test": "node scripts/build.mjs && node --test scripts/*.test.mjs",
-    "runner": "node scripts/arbitr-runner.mjs",
     "prepare": "node scripts/build.mjs"
   },
   "engines": {

@@ -91,14 +91,6 @@ const brand = '<img src="/arbitre.svg" alt="" width="50" height="50">',
   // Logo : le sifflet redressé tient lieu de « b ».
   wordmark =
     '<span class="wordmark" role="img" aria-label="arbitr">ar<svg class="wordmark-b" viewBox="22 -49 30 42" aria-hidden="true"><path transform="matrix(0 -1 1 0 0 0)" fill="currentColor" fill-rule="evenodd" d="M22 22h12v5h5v-5h10v11H43l-9 12a15 15 0 1 1-12-23Zm0 10a5 5 0 1 0 0 10 5 5 0 0 0 0-10Z"/></svg>itr</span>';
-// Reprend les préférences enregistrées sous l’ancien nom du projet (aval).
-for (const key of Object.keys(localStorage))
-  if (key.startsWith("aval-")) {
-    const renamed = "arbitr-" + key.slice(5);
-    if (localStorage.getItem(renamed) == null)
-      localStorage.setItem(renamed, localStorage.getItem(key));
-    localStorage.removeItem(key);
-  }
 let data,
   project = "",
   view = "review",
@@ -158,18 +150,9 @@ async function api(url, body) {
 }
 async function load() {
   const seq = ++epoch;
-  let d;
-  try {
-    d = await api("/api/state?project=" + encodeURIComponent(project));
-  } catch (e) {
-    if (e.status === 404 && project) {
-      project = "";
-      return load();
-    }
-    throw e;
-  }
+  const d = await api("/api/state");
   if (seq !== epoch) return;
-  project = d.project;
+  project = d.project.id;
   data = d;
   render();
 }
@@ -226,8 +209,7 @@ function openDeck(id, card) {
 function sourceName(id) {
   return data.sources.find((s) => s.id === id)?.title || "Source";
 }
-const projectName = () =>
-  data.projects.find((p) => p.id === project)?.name || "Projet";
+const projectName = () => data.project.name;
 function nav(k) {
   return (
     '<button class="nav ' +
@@ -266,6 +248,8 @@ function render() {
     "</b></div>";
   main();
 }
+// Décompte pour un libellé féminin : « Aucune fiche validée », « 3 fiches validées ».
+const count = (n, one, many) => (n ? n + " " + (n > 1 ? many : one) : "Aucune " + one);
 function hero(title, sub, side = "") {
   return (
     '<section class="hero"><div class="hero-copy"><h1>' +
@@ -357,7 +341,7 @@ function deckLibrary() {
   $("#main").innerHTML =
     hero(
       "Salle d’arbitrage",
-      "Ouvre le paquet d’une source pour arbitrer ses cartes.",
+      count(data.proposals.filter((p) => p.status === "pending").length, "carte à trancher", "cartes à trancher"),
       arbitrationScore(data.proposals),
     ) +
     '<div class="toolbar"><h2 class="section-title deck-heading">Paquets de sources <span class="count">' +
@@ -370,7 +354,7 @@ function deckLibrary() {
       : '<p class="empty">' +
         (search
           ? "Aucune source pour cette recherche."
-          : "Importe ta première source pour ouvrir son paquet de cartes.") +
+          : "Aucune source.") +
         "</p>");
 }
 // Cartes du paquet ouvert, filtrées par onglet et recherche.
@@ -652,7 +636,7 @@ function wikiView() {
   $("#main").innerHTML =
     hero(
       "Wiki du projet",
-      "Retrouve les connaissances validées et les extraits qui les justifient.",
+      count(data.entries.filter((x) => x.published).length, "fiche validée", "fiches validées"),
     ) +
     '<div class="toolbar"><div class="actions">' +
     findBox("Rechercher une fiche") +
@@ -680,7 +664,7 @@ function wikiView() {
     "</div>";
 }
 const runnerOnline = () => {
-  const seen = data.projects.find((p) => p.id === project)?.runner_seen;
+  const seen = data.project.runner_seen;
   return !!seen && Date.now() - Date.parse(seen) < 30000;
 };
 const codeText = (text) =>
@@ -885,7 +869,7 @@ function checksView() {
   $("#main").innerHTML =
     hero(
       "Vérifications du code",
-      "Compare les cartes sélectionnées à l’implémentation du projet avec ton agent.",
+      count(groups[0][1].length, "vérification en attente", "vérifications en attente"),
     ) +
 
     groups
@@ -931,7 +915,7 @@ function checksView() {
             .join("") ||
             '<p class="empty">' +
               (i
-                ? "Les constats de l’agent apparaîtront ici."
+                ? "Aucun constat."
                 : "Aucune vérification en attente.") +
               "</p>") +
           "</div>",
@@ -942,7 +926,6 @@ function ticketsView() {
   const sections = [
     ["ready", "Prêts à exporter"],
     ["claimed", "Exports réservés"],
-    ["legacy", "Anciens tickets à vérifier"],
     ["exported", "Exportés"],
   ];
   const dest = data.ticketDestination;
@@ -998,7 +981,7 @@ function ticketsView() {
 }
 // Export lancé depuis l'interface : en attente, en cours ou en échec.
 function ticketState(t) {
-  if (t.status === "exported" || t.status === "legacy") return t.status;
+  if (t.status === "exported") return t.status;
   if (t.export_error) return "failed";
   if (t.export_requested) return t.status === "claimed" ? "running" : "queued";
   return t.status;
@@ -1061,14 +1044,6 @@ function ticketAction(t) {
       "</div>"
     );
   }
-  if (t.status === "legacy")
-    return (
-      "<p>Ancien état : " +
-      h(t.legacy_state) +
-      '</p><button class="outline" data-legacy="' +
-      h(t.id) +
-      '">Rapprocher ou exporter</button>'
-    );
   if (t.status === "claimed" && !sessionStorage.getItem("ticket:" + t.id))
     return '<div class="meta">Réservé pour un export en cours</div>';
   return (
@@ -1093,11 +1068,10 @@ function ticketText(t) {
     .filter((x) => x !== "")
     .join("\n\n");
 }
-async function manualExport(id, legacy = false) {
+async function manualExport(id) {
   const t = data.tickets.find((x) => x.id === id);
   const key = sessionStorage.getItem("ticket:" + id) || crypto.randomUUID();
-  await api(legacy ? "/api/tickets/reconcile" : "/api/tickets/claim", {
-    project,
+  await api("/api/tickets/claim", {
     id,
     operation_id: key,
   });
@@ -1175,10 +1149,7 @@ function warn(e) {
 }
 async function sourceModal(id) {
   const s = await api(
-    "/api/source?project=" +
-      encodeURIComponent(project) +
-      "&id=" +
-      encodeURIComponent(id),
+    "/api/source?id=" + encodeURIComponent(id),
   );
   modal(
     h(s.title),
@@ -1304,20 +1275,6 @@ document.addEventListener("click", async (e) => {
   }
   if (busy) return;
   try {
-    if (d.legacy) {
-      modal(
-        "Rapprocher l’ancien ticket",
-        '<p>Vérifie si ce point existe déjà dans ton outil. Tu pourras enregistrer sa référence ou créer un ticket.</p><button class="primary" data-resolve="' +
-          h(d.legacy) +
-          '">Préparer le rapprochement</button>',
-      );
-      return;
-    }
-    if (d.resolve) {
-      busy = true;
-      await manualExport(d.resolve, true);
-      return;
-    }
     if (d.ticket) {
       busy = true;
       await manualExport(d.ticket);
@@ -1326,7 +1283,6 @@ document.addEventListener("click", async (e) => {
     if (d.confirm) {
       busy = true;
       await api("/api/tickets/confirm", {
-        project,
         id: d.confirm,
         operation_id: sessionStorage.getItem("ticket:" + d.confirm),
         tool: $("#ticket-tool").value,
@@ -1363,7 +1319,7 @@ document.addEventListener("click", async (e) => {
           : data.tickets
               .filter((x) => ["ready", "failed"].includes(ticketState(x)))
               .map((x) => x.id);
-      const r = await api("/api/tickets/export", { project, ids });
+      const r = await api("/api/tickets/export", { ids });
       await load();
       toast(r.queued > 1 ? r.queued + " exports demandés." : "Export demandé.");
       poll(1500);
@@ -1371,7 +1327,7 @@ document.addEventListener("click", async (e) => {
     }
     if (d.requestAi) {
       busy = true;
-      await api("/api/ai/request", { project, id: d.requestAi });
+      await api("/api/ai/request", { id: d.requestAi });
       await load();
       poll(1500);
       return;
@@ -1379,7 +1335,7 @@ document.addEventListener("click", async (e) => {
     if (d.keyDocument !== undefined) {
       busy = true;
       const on = d.keyDocument !== "1";
-      await api("/api/sources/key", { project, source: d.keySource, key_document: on });
+      await api("/api/sources/key", { source: d.keySource, key_document: on });
       await load();
       await sourceModal(d.keySource);
       toast(on ? "Document clé." : "Document clé retiré.");
@@ -1388,7 +1344,7 @@ document.addEventListener("click", async (e) => {
     if (d.requestCheck) {
       busy = true;
       const modalOpen = $("#dialog").open;
-      await api("/api/checks/request", { project, id: d.requestCheck });
+      await api("/api/checks/request", { id: d.requestCheck });
       await load();
       if (modalOpen) {
         const entry = data.entries.find((r) => r.id === d.requestCheck);
@@ -1457,9 +1413,8 @@ document.addEventListener("click", async (e) => {
       busy = true;
       const x = data.entries.find((r) => r.entry_id === d.revision),
         ed = revised(),
-        s = await api("/api/source?project=" + project + "&id=" + x.source);
+        s = await api("/api/source?id=" + encodeURIComponent(x.source));
       const r = await api("/api/import", {
-        project,
         source: { title: s.title, transcript: s.transcript, url: s.url },
         points: [
           {
@@ -1487,7 +1442,6 @@ document.addEventListener("click", async (e) => {
       const x = current(data.proposals.find((p) => p.id === selected));
       await api("/api/review", {
         ...x,
-        project,
         status: d.review,
         wiki: !!x.wiki,
         ticket: !!x.ticket,
@@ -1554,9 +1508,12 @@ document.addEventListener("keydown", (e) => {
 // Les sources envoyées par un agent et les résultats des vérifications
 // apparaissent sans recharger la page. Pendant une saisie, seul le bloc de
 // vérification de la carte affichée est mis à jour.
-const codeFields = ["check_code", "code_status", "code_comment", "checked_at", "code_claim", "code_claim_until", "code_error"];
+const liveFields = [
+  "check_code", "code_status", "code_comment", "checked_at", "code_claim", "code_claim_until", "code_error",
+  "ai_requested", "ai_review", "ai_at", "ai_claim", "ai_claim_until", "ai_error",
+];
 function signature(d) {
-  const seen = d.projects.find((p) => p.id === project)?.runner_seen;
+  const seen = d.project.runner_seen;
   return JSON.stringify([
     d.sources.map((s) => s.id),
     d.proposals.map((p) => [p.id, p.status, p.rev, p.code_status, p.code_error, checkState(p), aiState(p)]),
@@ -1575,10 +1532,10 @@ async function refresh() {
       data.proposals.filter((x) => x.status === "pending").map((x) => x.id),
     ),
     old = signature(data);
-  const d = await api("/api/state?project=" + encodeURIComponent(project));
+  const d = await api("/api/state");
   if (seq !== epoch || busy) return;
   if (signature(d) === old) {
-    data.projects = d.projects;
+    data.project = d.project;
     return;
   }
   const typing =
@@ -1587,11 +1544,15 @@ async function refresh() {
     const byId = new Map(d.proposals.map((p) => [p.id, p]));
     for (const p of data.proposals)
       if (byId.has(p.id))
-        for (const k of codeFields) p[k] = byId.get(p.id)[k];
-    data.projects = d.projects;
-    const block = $("#detail .code-check"),
-      shown = data.proposals.find((p) => p.id === selected);
-    if (block && shown) block.outerHTML = codeCheckInfo(current(shown));
+        for (const k of liveFields) p[k] = byId.get(p.id)[k];
+    data.project = d.project;
+    const shown = data.proposals.find((p) => p.id === selected);
+    if (shown) {
+      const code = $("#detail .code-check"),
+        ai = $("#detail .ai-review");
+      if (code) code.outerHTML = codeCheckInfo(current(shown));
+      if (ai) ai.outerHTML = aiReviewInfo(current(shown));
+    }
     return;
   }
   seenSources();

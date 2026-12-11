@@ -10,14 +10,14 @@ arbitr est un paquet npm installé dans le dépôt d'un projet (`npx arbitr init
 - `public/` : interface en JavaScript sans framework, embarquée dans `dist/server/index.js` par `scripts/build.mjs`.
 - `cli/` : commandes `arbitr` (init, ui, mcp), serveur local, synchronisation du wiki avec `docs/arbitr/`, runner.
 - `cli/runner.mjs` : exécute les travaux lancés depuis l'interface (vérification du code, commentaire IA, export de tickets) avec `claude -p`, en limitant strictement les outils autorisés.
-- `drizzle/` : migrations SQL numérotées, séparées par `--> statement-breakpoint`, appliquées au démarrage. Toujours lister les colonnes dans les `INSERT`.
+- `drizzle/` : migrations SQL numérotées, séparées par `--> statement-breakpoint`, appliquées au démarrage. `0000_schema.sql` est le schéma complet ; une évolution s'ajoute en nouvelle migration, sans modifier les précédentes. Toujours lister les colonnes dans les `INSERT`.
+- Un seul projet par instance : celui du dépôt, fourni par le CLI (`env.PROJECT`). Les routes et les outils MCP n'ont pas de paramètre `project`.
 - Données d'un projet : `.arbitr/` (base locale, non versionnée) et `docs/arbitr/*.md` (wiki publié, versionné, fait foi après git).
 
 ## Travailler
 
 - Node 22.13+ et aucune dépendance.
-- `npm test` : build puis tests. À lancer après chaque modification.
-- `npm start` : instance de développement hors dépôt, base `.data/arbitr.sqlite`, port 4173.
+- `npm test` : build puis tests. À lancer après chaque modification. `scripts/test-env.mjs` monte un projet en mémoire.
 - Projet d'essai : `../portail-client`, qui dépend d'arbitr par `file:../arbitr`. Après un changement : `npm run build` ici, puis relancer `npx arbitr` là-bas.
 
 ## Conventions

@@ -7,9 +7,21 @@ export function database(filename) {
   raw.exec(
     "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS migrations(name TEXT PRIMARY KEY)",
   );
-  for (const file of readdirSync(migrations)
+  const files = readdirSync(migrations)
     .filter((f) => f.endsWith(".sql"))
-    .sort()) {
+    .sort();
+  // Base créée par une version antérieure au schéma actuel.
+  const unknown = raw
+    .prepare("SELECT name FROM migrations")
+    .all()
+    .filter((r) => !files.includes(r.name));
+  if (unknown.length)
+    throw new Error(
+      "Base arbitr créée par une version antérieure incompatible : " +
+        filename +
+        ". Supprimer le dossier .arbitr/ ; le wiki publié sera relu depuis docs/arbitr.",
+    );
+  for (const file of files) {
     if (raw.prepare("SELECT name FROM migrations WHERE name=?").get(file))
       continue;
     raw.exec("BEGIN");

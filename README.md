@@ -7,7 +7,7 @@ Salle d’arbitrage installée dans le dépôt d’un projet. Les agents y dépo
 Avec Node.js 22.13+ :
 
 ```
-npm install --save-dev arbitr   # prototype : npm install --save-dev ~/Downloads/aval
+npm install --save-dev arbitr   # prototype : npm install --save-dev ../arbitr
 npx arbitr init
 ```
 
@@ -72,8 +72,6 @@ arbitr recoupe la réponse : une fiche ou un document inconnus sont retirés, un
 
 Le bouton « Vérifier dans le code » d’une carte lance l’agent configuré (`"agent": "claude"`, option `"model"`) en mode non interactif dans le dépôt, avec les seuls outils Read, Grep et Glob. Le constat s’affiche sur la carte pendant l’arbitrage : « Pas implémenté », « Partiellement », « Déjà fait » ou « Écart », avec les fichiers concernés et la révision examinée. « Relancer » recommence la vérification. La vue « Vérifications du code » regroupe les demandes et les retours.
 
-Pour une instance distante, `npm run runner -- --project ID --repo DOSSIER --url URL` traite la file depuis la machine qui a le dépôt.
-
 ## Transférer les tickets
 
 La destination des tickets est fixée une fois pour le projet, dans `arbitr.config.json`, et partagée par l’équipe avec le reste du dépôt :
@@ -108,4 +106,6 @@ Pour un transfert manuel, ouvrir « Tickets à exporter », copier le contenu, c
 
 L’interface se trouve dans `public/`, le serveur dans `server/`, les migrations SQL dans `drizzle/` et la commande `arbitr` dans `bin/` et `cli/`. `npm run build` assemble le serveur et ses assets dans `dist/`. `npm test` construit le projet et teste les flux avec SQLite en mémoire.
 
-`npm start` lance une instance de développement sur http://127.0.0.1:4173, avec le projet de démonstration « Portail client » et une base dans `.data/arbitr.sqlite`. Le format du serveur permet aussi un déploiement avec D1.
+Pour essayer une modification, lancer `npx arbitr` dans un dépôt qui installe ce dossier (`npm install --save-dev ../arbitr`), par exemple le projet d’essai `portail-client`, après `npm run build`.
+
+Le schéma de la base est dans une seule migration, `drizzle/0000_schema.sql`. Les évolutions suivantes s’ajoutent en nouvelles migrations numérotées. Une base `.arbitr/` créée par une version antérieure au schéma actuel est refusée avec un message : la supprimer suffit, le wiki publié est relu depuis `docs/arbitr/`.

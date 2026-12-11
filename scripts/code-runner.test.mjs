@@ -1,44 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker from "../dist/server/index.js";
-import { database } from "./sqlite.mjs";
+import { testEnv } from "./test-env.mjs";
 
 test("runner : réservation, renouvellement, échec, rapport et relance", async (t) => {
-  const db = database(":memory:");
-  t.after(() => db.close());
-  async function call(path, body) {
-    const res = await worker.fetch(
-      new Request("http://localhost" + path, {
-        method: body ? "POST" : "GET",
-        headers: { "Content-Type": "application/json" },
-        body: body && JSON.stringify(body),
-      }),
-      { DB: db },
-    );
-    const result = await res.json();
-    assert.equal(res.status, 200, JSON.stringify(result));
-    return result;
-  }
-  async function tool(name, args = {}, failure = false) {
-    const res = await call("/mcp", {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: { name, arguments: { project: "demo", ...args } },
-    });
-    const text = res.result.content[0].text;
-    assert.equal(!!res.result.isError, failure, text);
-    if (!failure) return JSON.parse(text);
-  }
-  const state = () => call("/api/state?project=demo");
+  const { db, call, tool, state, seed } = testEnv(t);
+  await seed(["pending", "pending"]);
   const card = (id) => state().then((s) => s.proposals.find((p) => p.id === id));
   const [a, b] = (await state()).proposals.filter((p) => p.status === "pending");
 
   assert.equal((await tool("claim_next_code_check", { operation_id: "x" })).job, null);
-  assert.ok((await state()).projects.find((p) => p.id === "demo").runner_seen);
+  assert.ok((await state()).project.runner_seen);
 
-  await call("/api/checks/request", { project: "demo", id: a.id });
-  await call("/api/checks/request", { project: "demo", id: b.id });
+  await call("/api/checks/request", { id: a.id });
+  await call("/api/checks/request", { id: b.id });
   const first = await tool("claim_next_code_check", { operation_id: "op1", runner: "mac" });
   assert.equal(first.job.id, a.id);
   assert.equal(first.job.quote, a.quote);
@@ -63,11 +37,11 @@ test("runner : réservation, renouvellement, échec, rapport et relance", async 
   assert.equal((await tool("claim_next_code_check", { operation_id: "op4" })).job, null);
 
   // Relancer remet la carte en file et invalide l'ancienne réservation.
-  await call("/api/checks/request", { project: "demo", id: b.id });
+  await call("/api/checks/request", { id: b.id });
   assert.equal((await card(b.id)).code_error, null);
   const again = await tool("claim_next_code_check", { operation_id: "op5" });
   assert.equal(again.job.id, b.id);
-  await call("/api/checks/request", { project: "demo", id: b.id });
+  await call("/api/checks/request", { id: b.id });
   await tool("report_code_check", { ...report, id: b.id, operation_id: "op5" }, true);
 
   // Une réservation expirée est reprise.
@@ -78,6 +52,6 @@ test("runner : réservation, renouvellement, échec, rapport et relance", async 
 
   // Une vérification demandée sur une carte en attente ne change pas sa décision.
   const pending = await card(b.id);
-  await call("/api/review", { ...pending, project: "demo", status: "approved", wiki: true, ticket: false });
+  await call("/api/review", { ...pending, status: "approved", wiki: true, ticket: false });
   assert.equal((await card(b.id)).check_code, 1);
 });

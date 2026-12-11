@@ -1,28 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { database } from "./sqlite.mjs";
-import worker from "../dist/server/index.js";
-test("import, validation, wiki, export de tickets et mise à jour concurrente", async () => {
-  const db = database(":memory:");
-  async function call(path, body, expected = 200) {
-    const req = new Request(
-      "http://localhost" + path,
-      body
-        ? {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-          }
-        : {},
-    );
-    const res = await worker.fetch(req, { DB: db });
-    const data = await res.json();
-    assert.equal(res.status, expected, JSON.stringify(data));
-    return data;
-  }
-  const { id: project } = await call("/api/projects", { name: "Test" }, 201);
-  const state = () => call("/api/state?project=" + project),
-    wiki = () => call("/api/wiki?project=" + project);
+import { testEnv } from "./test-env.mjs";
+test("import, validation, wiki, export de tickets et mise à jour concurrente", async (t) => {
+  const { db, call, state } = testEnv(t);
+  const wiki = () => call("/api/wiki");
   const point = {
     title: "Suivi",
     body: "Le client suit ses demandes.",
@@ -30,7 +11,6 @@ test("import, validation, wiki, export de tickets et mise à jour concurrente", 
     quote: "suivre ses demandes",
   };
   const batch = {
-    project,
     source: {
       title: "Réunion",
       transcript: "Le client veut suivre ses demandes.",
@@ -49,7 +29,7 @@ test("import, validation, wiki, export de tickets et mise à jour concurrente", 
   const review = (x, status, more = {}, code = 200) =>
     call(
       "/api/review",
-      { ...x, project, status, wiki: true, ticket: true, ...more },
+      { ...x, status, wiki: true, ticket: true, ...more },
       code,
     );
   let [x] = (await state()).proposals;
@@ -66,7 +46,7 @@ test("import, validation, wiki, export de tickets et mise à jour concurrente", 
       jsonrpc: "2.0",
       id: 2,
       method: "tools/call",
-      params: { name, arguments: { project, ...args } },
+      params: { name, arguments: args },
     });
     assert.equal(!!r.result.isError, failed, r.result.content[0].text);
     if (!failed) return JSON.parse(r.result.content[0].text);
@@ -126,13 +106,12 @@ test("import, validation, wiki, export de tickets et mise à jour concurrente", 
     jsonrpc: "2.0",
     id: 1,
     method: "tools/call",
-    params: { name: "read_wiki", arguments: { project } },
+    params: { name: "read_wiki", arguments: {} },
   });
   assert.equal(
     JSON.parse(tools.result.content[0].text)[0].title,
     pending[0].title,
   );
-  assert.equal((await call("/api/wiki?project=demo")).length, 3);
   await call("/api/import", {
     ...batch,
     points: [{ ...point, title: "Seulement un ticket" }],
@@ -156,41 +135,4 @@ test("import, validation, wiki, export de tickets et mise à jour concurrente", 
     { ...receipt, id: ticketOnly.id, operation_id: "lost" },
     true,
   );
-  db.close();
-});
-
-test("migration des anciennes cartes et rapprochement avant export", async () => {
-  const { DatabaseSync } = await import("node:sqlite");
-  const { readFileSync } = await import("node:fs");
-  const old = new DatabaseSync(":memory:");
-  for (const name of ["0000_workspace", "0001_imports"])
-    old.exec(readFileSync("drizzle/" + name + ".sql", "utf8"));
-  old.exec(
-    "INSERT INTO projects(id,name) VALUES('p','Projet'); INSERT INTO sources VALUES('s','p','Source','Extrait','','date','f')",
-  );
-  for (const [i, stage] of ["À faire", "En cours", "Terminé", ""].entries()) {
-    const id = "id" + i;
-    old
-      .prepare(
-        "INSERT INTO proposals(id,project,source,title,body,category,quote,version,scope,status,created,kanban) VALUES(?,'p','s','Titre','Texte','Question','Extrait','V1','Inclus','approved','date',?)",
-      )
-      .run(id, stage ? 1 : 0);
-    old
-      .prepare("INSERT INTO entries VALUES(?,'p',?,1,1,?)")
-      .run("e" + i, id, stage);
-  }
-  old.exec(readFileSync("drizzle/0002_ticket_exports.sql", "utf8"));
-  const tickets = old
-    .prepare("SELECT id,legacy_state FROM ticket_exports ORDER BY id")
-    .all();
-  assert.deepEqual(
-    tickets.map((t) => [t.id, t.legacy_state]),
-    [
-      ["id0", null],
-      ["id1", "En cours"],
-      ["id2", "Terminé"],
-    ],
-  );
-  assert.equal(old.prepare("SELECT count(*) n FROM entries").get().n, 4);
-  old.close();
 });

@@ -70,7 +70,7 @@ test("init installe arbitr dans un dépôt sans écraser l'existant", async () =
 
 test("une validation est écrite dans le dépôt, puis le dépôt fait foi", async (t) => {
   const r = await setup(t);
-  assert.equal((await r.state()).project, "portail-client");
+  assert.deepEqual([(await r.state()).project.id, (await r.state()).project.name], ["portail-client", "Portail client"]);
   const card = await r.submit("Clôture d'un dossier", "Seul le responsable clôture.");
   await r.approve(card);
   await r.sync();
@@ -351,4 +351,14 @@ test("documents clés et commentaire IA", async (t) => {
   // Propriété retirée.
   assert.equal(await call("/api/sources/key", { source: doc.source, key_document: false }), 200);
   assert.equal((await r.state()).sources.find((x) => x.id === doc.source).key_document, 0);
+});
+
+test("une base créée avant le schéma actuel est refusée avec un message clair", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { database } = await import("./sqlite.mjs");
+  const file = join(mkdtempSync(join(tmpdir(), "arbitr-")), "old.sqlite");
+  const old = new DatabaseSync(file);
+  old.exec("CREATE TABLE migrations(name TEXT PRIMARY KEY); INSERT INTO migrations VALUES('0001_imports.sql')");
+  old.close();
+  assert.throws(() => database(file), /version antérieure.*\.arbitr/s);
 });

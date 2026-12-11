@@ -1,6 +1,6 @@
 import { maxImportBytes, sizeError } from "../server/import-limits.js";
 
-export async function handleLocalRequest(req, res, port, worker, db) {
+export async function handleLocalRequest(req, res, port, worker, env) {
   function fail(status, error) {
     res.writeHead(status, {
       "Content-Type": "application/json; charset=utf-8",
@@ -40,8 +40,7 @@ export async function handleLocalRequest(req, res, port, worker, db) {
         body: chunks.length ? Buffer.concat(chunks, size) : undefined,
       },
     );
-    // db : la base seule, ou l'environnement complet du serveur arbitr.
-    const out = await worker.fetch(request, db.DB ? db : { DB: db });
+    const out = await worker.fetch(request, env);
     res.writeHead(out.status, Object.fromEntries(out.headers));
     res.end(Buffer.from(await out.arrayBuffer()));
   } catch (e) {
