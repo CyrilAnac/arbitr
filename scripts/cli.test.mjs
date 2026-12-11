@@ -1,0 +1,354 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+  existsSync,
+  rmSync,
+  cpSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { init } from "../cli/init.mjs";
+import { openProject, suggestDestination } from "../cli/project.mjs";
+import { execFileSync } from "node:child_process";
+import { syncWiki } from "../cli/wiki-files.mjs";
+
+function repo() {
+  const root = mkdtempSync(join(tmpdir(), "arbitr-"));
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "@acme/portail-client" }));
+  return root;
+}
+async function setup(t, root = repo()) {
+  await init(root, () => {});
+  const p = openProject(root);
+  t.after(() => p.db.close());
+  const get = async (path) => (await p.call(path)).json();
+  const state = () => get("/api/state");
+  const dir = join(root, "docs/arbitr");
+  const read = (file) => readFileSync(join(dir, file), "utf8");
+  const files = () => readdirSync(dir).sort();
+  async function approve(card, extra = {}) {
+    const res = await p.call("/api/review", {
+      ...card,
+      status: "approved",
+      wiki: true,
+      ticket: false,
+      ...extra,
+    });
+    assert.equal(res.status, 200, JSON.stringify(await res.json()));
+  }
+  async function submit(title, quote) {
+    await p.tool("submit_proposals", {
+      source: { title: "Atelier", transcript: quote },
+      points: [{ title, body: title + ".", category: "Règle métier", quote }],
+    });
+    return (await state()).proposals.find((x) => x.title === title);
+  }
+  return { root, p, dir, read, files, state, approve, submit, sync: () => syncWiki(p, (...m) => console.log("[sync]", ...m)) };
+}
+
+test("init installe arbitr dans un dépôt sans écraser l'existant", async () => {
+  const root = repo();
+  writeFileSync(join(root, "CLAUDE.md"), "Consignes existantes.\n");
+  await init(root, () => {});
+  await init(root, () => {});
+  const config = JSON.parse(readFileSync(join(root, "arbitr.config.json"), "utf8"));
+  assert.equal(config.name, "Portail client");
+  assert.equal(readFileSync(join(root, ".gitignore"), "utf8"), ".arbitr/\n");
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(root, ".mcp.json"), "utf8")).mcpServers.arbitr.args,
+    ["arbitr", "mcp"],
+  );
+  const claude = readFileSync(join(root, "CLAUDE.md"), "utf8");
+  assert.equal(claude.match(/^## arbitr$/gm).length, 1);
+  assert.ok(claude.startsWith("Consignes existantes."));
+  assert.ok(!existsSync(join(root, "AGENTS.md")));
+});
+
+test("une validation est écrite dans le dépôt, puis le dépôt fait foi", async (t) => {
+  const r = await setup(t);
+  assert.equal((await r.state()).project, "portail-client");
+  const card = await r.submit("Clôture d'un dossier", "Seul le responsable clôture.");
+  await r.approve(card);
+  await r.sync();
+  assert.deepEqual(r.files(), ["README.md", "cloture-d-un-dossier.md"]);
+  const fiche = r.read("cloture-d-un-dossier.md");
+  assert.match(fiche, /^---\narbitr: .+\nrevision: 1\n/);
+  assert.match(r.read("README.md"), /\[Clôture d'un dossier\]\(cloture-d-un-dossier\.md\)/);
+  assert.equal(await r.sync(), 0);
+  const id = fiche.match(/arbitr: (.+)/)[1];
+  const entry = async () => (await r.state()).entries.find((e) => e.entry_id === id);
+
+  // Retouche à la main : une carte à trancher, le fichier n'est pas écrasé.
+  const edited = fiche.replace("Clôture d'un dossier.", "Seul le responsable désigné clôture.");
+  writeFileSync(join(r.dir, "cloture-d-un-dossier.md"), edited);
+  await r.sync();
+  await r.sync();
+  let edits = (await r.state()).proposals.filter((x) => x.origin === "repo" && x.status === "pending");
+  assert.equal(edits.length, 1);
+  assert.equal(edits[0].body, "Seul le responsable désigné clôture.");
+  assert.equal(edits[0].target, id);
+  assert.equal(r.read("cloture-d-un-dossier.md"), edited);
+  assert.equal((await entry()).body, "Clôture d'un dossier.");
+
+  // Défaite à la main : la carte n'a plus d'objet.
+  writeFileSync(join(r.dir, "cloture-d-un-dossier.md"), fiche);
+  await r.sync();
+  assert.equal(
+    (await r.state()).proposals.filter((x) => x.origin === "repo" && x.status === "pending").length,
+    0,
+  );
+
+  // Refusée : le fichier reprend la version publiée.
+  writeFileSync(join(r.dir, "cloture-d-un-dossier.md"), edited);
+  await r.sync();
+  edits = (await r.state()).proposals.filter((x) => x.origin === "repo" && x.status === "pending");
+  assert.equal(edits.length, 1);
+  await r.approve(edits[0], { status: "rejected" });
+  await r.sync();
+  assert.equal(r.read("cloture-d-un-dossier.md"), fiche);
+
+  // Validée : la retouche devient la révision 2, avec la source d'origine.
+  writeFileSync(join(r.dir, "cloture-d-un-dossier.md"), edited);
+  await r.sync();
+  edits = (await r.state()).proposals.filter((x) => x.origin === "repo" && x.status === "pending");
+  await r.approve(edits[0]);
+  await r.sync();
+  const v2 = r.read("cloture-d-un-dossier.md");
+  assert.match(v2, /revision: 2/);
+  assert.match(v2, /source: "Atelier"/);
+  assert.match(v2, /Seul le responsable désigné clôture\./);
+  assert.equal(await r.sync(), 0);
+
+  // git pull : une révision plus récente est adoptée telle quelle.
+  const pulled = v2
+    .replace("revision: 2", "revision: 3")
+    .replace("# Clôture d'un dossier", "# Clôture par le responsable");
+  writeFileSync(join(r.dir, "cloture-d-un-dossier.md"), pulled);
+  await r.sync();
+  assert.equal((await entry()).entry_rev, 3);
+  assert.equal((await entry()).title, "Clôture par le responsable");
+  assert.equal((await r.state()).proposals.filter((x) => x.status === "pending").length, 0);
+  assert.match(r.read("README.md"), /Clôture par le responsable/);
+
+  // Changement de branche : la fiche disparaît puis revient.
+  rmSync(join(r.dir, "cloture-d-un-dossier.md"));
+  await r.sync();
+  assert.equal((await entry()).published, 0);
+  assert.match(r.read("README.md"), /Aucune fiche validée/);
+  writeFileSync(join(r.dir, "cloture-d-un-dossier.md"), pulled);
+  await r.sync();
+  assert.equal((await entry()).published, 1);
+  assert.equal((await r.state()).proposals.filter((x) => x.status === "pending").length, 0);
+
+  // Fichiers écrits par l'équipe : jamais touchés.
+  writeFileSync(join(r.dir, "notes.md"), "# Notes de l'équipe\n");
+  await r.sync();
+  assert.equal(r.read("notes.md"), "# Notes de l'équipe\n");
+});
+
+test("clone et git pull : les fiches du dépôt remplissent le wiki", async (t) => {
+  const a = await setup(t);
+  const card = await a.submit("Export CSV", "On prévoit un export CSV.");
+  await a.approve(card);
+  await a.sync();
+  // Un collègue clone le dépôt : même dossier docs/arbitr, base vide.
+  const clone = repo();
+  cpSync(a.dir, join(clone, "docs/arbitr"), { recursive: true });
+  const b = await setup(t, clone);
+  await b.sync();
+  const wiki = await (await b.p.call("/api/wiki")).json();
+  assert.deepEqual(
+    wiki.map((e) => [e.title, e.revision, e.source.title, e.source.quote]),
+    [["Export CSV", 1, "Atelier", "On prévoit un export CSV."]],
+  );
+  assert.equal(b.read("export-csv.md"), a.read("export-csv.md"));
+  assert.equal(await b.sync(), 0);
+  // La fiche adoptée se révise normalement dans le clone.
+  const e = (await b.state()).entries[0];
+  const s = await (await b.p.call("/api/source?id=" + e.source)).json();
+  await b.p.call("/api/import", {
+    source: { title: s.title, transcript: s.transcript },
+    points: [{ title: "Export CSV des dossiers", body: "Export CSV.", category: "Règle métier", quote: "On prévoit un export CSV.", target: e.entry_id, base_rev: 1 }],
+  });
+  const revision = (await b.state()).proposals.find((x) => x.status === "pending");
+  await b.approve(revision);
+  await b.sync();
+  assert.deepEqual(b.files(), ["README.md", "export-csv-des-dossiers.md"]);
+  assert.match(b.read("export-csv-des-dossiers.md"), /revision: 2/);
+
+  // Pendant ce temps, A valide aussi une révision 2 : au pull, le dépôt l'emporte.
+  const local = (await a.state()).entries[0];
+  const sa = await (await a.p.call("/api/source?id=" + local.source)).json();
+  await a.p.call("/api/import", {
+    source: { title: sa.title, transcript: sa.transcript },
+    points: [{ title: "Export CSV mensuel", body: "Export mensuel.", category: "Règle métier", quote: "On prévoit un export CSV.", target: local.entry_id, base_rev: 1 }],
+  });
+  await a.approve((await a.state()).proposals.find((x) => x.status === "pending"));
+  rmSync(join(a.dir, "export-csv.md"));
+  writeFileSync(
+    join(a.dir, "export-csv-des-dossiers.md"),
+    b.read("export-csv-des-dossiers.md").replace("revision: 2", "revision: 3"),
+  );
+  await a.sync();
+  assert.deepEqual(a.files(), ["README.md", "export-csv-des-dossiers.md"]);
+  assert.equal((await a.state()).entries[0].title, "Export CSV des dossiers");
+});
+
+test("la destination des tickets vit dans arbitr.config.json", async (t) => {
+  const r = await setup(t);
+  execFileSync("git", ["init", "-q"], { cwd: r.root });
+  execFileSync("git", ["remote", "add", "origin", "git@github.com:acme/portail-client.git"], { cwd: r.root });
+  assert.deepEqual(suggestDestination(r.root), {
+    tool: "GitHub Issues",
+    target: "acme/portail-client",
+    reason: "dépôt git origin",
+  });
+  await assert.rejects(r.p.tool("list_ready_tickets", {}), /acme\/portail-client/);
+  await r.p.tool("set_ticket_destination", {
+    tool: "GitHub Issues",
+    target: "acme/portail-client",
+    instructions: "Label « métier ».",
+  });
+  const config = JSON.parse(readFileSync(join(r.root, "arbitr.config.json"), "utf8"));
+  assert.equal(config.name, "Portail client");
+  assert.deepEqual(config.tickets, {
+    tool: "GitHub Issues",
+    target: "acme/portail-client",
+    instructions: "Label « métier ».",
+  });
+  // Modifiée à la main (ou par git) : relue immédiatement.
+  config.tickets.target = "acme/autre";
+  writeFileSync(join(r.root, "arbitr.config.json"), JSON.stringify(config));
+  assert.equal((await r.p.tool("list_ready_tickets", {})).destination.target, "acme/autre");
+  assert.equal((await r.state()).ticketDestination.target, "acme/autre");
+});
+
+test("export en un clic : file, réservation, échec, relance, confirmation", async (t) => {
+  const { exportTools } = await import("../cli/runner.mjs");
+  const r = await setup(t);
+  const a = await r.submit("Export CSV", "On prévoit un export CSV.");
+  await r.approve(a, { wiki: false, ticket: true });
+  const b = await r.submit("Relance par mail", "Une relance part après 7 jours.");
+  await r.approve(b, { wiki: false, ticket: true });
+  const post = async (path, body) => {
+    const res = await r.p.call(path, body);
+    return { status: res.status, body: await res.json() };
+  };
+  // Sans destination, rien ne part.
+  assert.equal((await post("/api/tickets/export", { ids: [a.id] })).status, 409);
+  await r.p.tool("set_ticket_destination", { tool: "GitHub Issues", target: "acme/portail-client" });
+  assert.deepEqual(exportTools({ tool: "GitHub Issues" }).length, 5);
+  assert.deepEqual(exportTools({ tool: "Linear", agentTools: ["mcp__linear"] }), ["mcp__linear"]);
+  await assert.rejects(
+    r.p.tool("set_ticket_destination", { tool: "Linear", target: "ENG", agent_tools: ["Bash"] }),
+    /agent_tools/,
+  );
+
+  assert.deepEqual((await post("/api/tickets/export", { ids: [a.id, b.id] })).body, { queued: 2 });
+  // Les tickets en file ne sont plus proposés à un agent interactif.
+  assert.deepEqual((await r.p.tool("list_ready_tickets", {})).tickets, []);
+  const first = await r.p.tool("claim_next_ticket_export", { operation_id: "op-1", runner: "test" });
+  assert.equal(first.job.id, a.id);
+  assert.equal(first.job.marker, "Arbitr:" + a.id);
+  assert.equal(first.destination.target, "acme/portail-client");
+  const second = await r.p.tool("claim_next_ticket_export", { operation_id: "op-2", runner: "test" });
+  assert.equal(second.job.id, b.id);
+  assert.equal((await r.p.tool("claim_next_ticket_export", { operation_id: "op-3" })).job, null);
+  let tickets = (await r.state()).tickets;
+  assert.deepEqual(tickets.map((x) => x.status), ["claimed", "claimed"]);
+
+  // Échec : le ticket reste prêt, avec l'erreur, et n'est pas repris seul.
+  await r.p.tool("fail_ticket_export", { id: a.id, operation_id: "op-1", error: "Accès refusé." });
+  tickets = (await r.state()).tickets;
+  assert.equal(tickets[0].status, "ready");
+  assert.equal(tickets[0].export_error, "Accès refusé.");
+  assert.equal((await r.p.tool("claim_next_ticket_export", { operation_id: "op-4" })).job, null);
+  // Relance.
+  await post("/api/tickets/export", { ids: [a.id] });
+  assert.equal((await r.state()).tickets[0].export_error, null);
+  const again = await r.p.tool("claim_next_ticket_export", { operation_id: "op-5" });
+  assert.equal(again.job.id, a.id);
+
+  // Confirmation par le runner.
+  await r.p.tool("confirm_ticket_export", {
+    id: b.id,
+    operation_id: "op-2",
+    tool: "GitHub Issues",
+    reference: "#12",
+    url: "https://github.com/acme/portail-client/issues/12",
+  });
+  const done = (await r.state()).tickets.find((x) => x.id === b.id);
+  assert.equal(done.status, "exported");
+  assert.equal(done.export_requested, null);
+  // Un ticket exporté ne repart pas.
+  assert.equal((await post("/api/tickets/export", { ids: [b.id] })).status, 409);
+});
+
+test("documents clés et commentaire IA", async (t) => {
+  const r = await setup(t);
+  const devis = "Devis V1\nLot 1 : export CSV des dossiers inclus.\nLot 2 : application mobile hors devis.";
+  // Un document clé se dépose sans carte, et se redépose sans doublon.
+  const doc = await r.p.tool("submit_proposals", {
+    source: { title: "Devis signé", transcript: devis, key_document: true },
+  });
+  assert.equal(doc.count, 0);
+  assert.equal((await r.p.tool("submit_proposals", { source: { title: "Devis signé", transcript: devis, key_document: true } })).source, doc.source);
+  await assert.rejects(r.p.tool("submit_proposals", { source: { title: "Note", transcript: "x" } }));
+  let s = await r.state();
+  assert.deepEqual(s.sources.map((x) => [x.title, x.key_document]), [["Devis signé", 1]]);
+
+  const fiche = await r.submit("Export CSV", "On prévoit un export CSV.");
+  await r.approve(fiche);
+  const entry = (await r.state()).entries[0];
+  const card = await r.submit("Application mobile", "Le client veut une application mobile.");
+  const call = async (path, body) => (await r.p.call(path, body)).status;
+
+  assert.equal(await call("/api/ai/request", { id: card.id }), 200);
+  const claim = await r.p.tool("claim_next_ai_review", { operation_id: "ai-1", runner: "test" });
+  assert.equal(claim.job.id, card.id);
+  assert.deepEqual(claim.key_documents.map((d) => [d.title, d.text]), [["Devis signé", devis]]);
+  assert.equal((await r.p.tool("claim_next_ai_review", { operation_id: "ai-2" })).job, null);
+
+  const review = await r.p.tool("report_ai_review", {
+    id: card.id,
+    operation_id: "ai-1",
+    review: {
+      recommendation: "À préciser",
+      summary: "Hors devis : le lot 2 exclut l'application mobile.",
+      wiki: [
+        { id: entry.entry_id, relation: "Complète", note: "Même périmètre fonctionnel." },
+        { id: "inventee", relation: "Confirme", note: "Fiche inexistante." },
+      ],
+      documents: [
+        { id: doc.source, note: "Le devis exclut le mobile.", quote: "Lot 2 : application mobile hors devis." },
+        { id: doc.source, note: "Citation inventée.", quote: "Le mobile est inclus." },
+        { id: "autre", note: "Document inconnu.", quote: "" },
+      ],
+    },
+  });
+  assert.deepEqual(review.wiki.map((w) => [w.title, w.relation]), [["Export CSV", "Complète"]]);
+  assert.deepEqual(review.documents.map((d) => [d.title, d.quote]), [
+    ["Devis signé", "Lot 2 : application mobile hors devis."],
+    ["Devis signé", ""],
+  ]);
+  s = await r.state();
+  const done = s.proposals.find((x) => x.id === card.id);
+  assert.equal(JSON.parse(done.ai_review).recommendation, "À préciser");
+  assert.equal(done.ai_claim, null);
+
+  // Relance, puis échec.
+  await call("/api/ai/request", { id: card.id });
+  assert.equal((await r.state()).proposals.find((x) => x.id === card.id).ai_review, null);
+  await r.p.tool("claim_next_ai_review", { operation_id: "ai-3" });
+  await r.p.tool("fail_ai_review", { id: card.id, operation_id: "ai-3", error: "Agent indisponible." });
+  assert.equal((await r.state()).proposals.find((x) => x.id === card.id).ai_error, "Agent indisponible.");
+  assert.equal((await r.p.tool("claim_next_ai_review", { operation_id: "ai-4" })).job, null);
+
+  // Propriété retirée.
+  assert.equal(await call("/api/sources/key", { source: doc.source, key_document: false }), 200);
+  assert.equal((await r.state()).sources.find((x) => x.id === doc.source).key_document, 0);
+});

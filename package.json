@@ -1,0 +1,28 @@
+{
+  "name": "arbitr",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "arbitr": "bin/arbitr.mjs"
+  },
+  "files": [
+    "bin/",
+    "cli/",
+    "dist/server/",
+    "drizzle/",
+    "scripts/sqlite.mjs",
+    "scripts/local-http.mjs",
+    "server/import-limits.js"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "node scripts/build.mjs && node scripts/local.mjs",
+    "test": "node scripts/build.mjs && node --test scripts/*.test.mjs",
+    "runner": "node scripts/arbitr-runner.mjs",
+    "prepare": "node scripts/build.mjs"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}

@@ -1,0 +1,214 @@
+// Synchronise le wiki d'arbitr avec les fiches Markdown du dépôt (docs/arbitr).
+//
+// Les fichiers font foi pour ce qui est publié : ils arrivent par git (pull,
+// changement de branche, clone) ou par une retouche à la main. La base locale
+// garde le travail d'arbitrage. Pour chaque fiche :
+// - la base a validé une révision pas encore écrite : on écrit le fichier ;
+// - sinon le fichier fait foi : révision différente → la base l'adopte ;
+//   même révision mais texte différent → retouche à la main, soumise à
+//   l'arbitrage ; fichier disparu → la fiche n'est plus publiée.
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { slug } from "./project.mjs";
+
+const yaml = (v) => JSON.stringify(String(v ?? ""));
+const noteLabel = "**Note d'arbitrage :** ";
+
+// e : { id, revision, title, body, category, version, scope, comment, source: { title, url, quote } }
+export function render(e) {
+  const lines = [
+    "---",
+    "arbitr: " + e.id,
+    "revision: " + e.revision,
+    "categorie: " + yaml(e.category),
+    "version: " + yaml(e.version),
+    "perimetre: " + yaml(e.scope),
+    "source: " + yaml(e.source.title),
+  ];
+  if (e.source.url) lines.push("lien: " + yaml(e.source.url));
+  lines.push("---", "", "# " + e.title, "", e.body, "");
+  lines.push(
+    ...e.source.quote.split("\n").map((l) => "> " + l),
+    "> — " + e.source.title,
+    "",
+  );
+  if (e.comment) lines.push(noteLabel + e.comment, "");
+  return lines.join("\n");
+}
+
+// Lecture tolérante : une fiche retouchée à la main reste lisible.
+export function parse(text) {
+  const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  if (!m) return null;
+  const meta = {};
+  for (const line of m[1].split(/\r?\n/)) {
+    const i = line.indexOf(":");
+    if (i < 0) continue;
+    let v = line.slice(i + 1).trim();
+    if (v.startsWith('"'))
+      try {
+        v = JSON.parse(v);
+      } catch {}
+    meta[line.slice(0, i).trim()] = v;
+  }
+  if (!meta.arbitr) return null;
+  const lines = m[2].split(/\r?\n/);
+  const t = lines.findIndex((l) => l.startsWith("# "));
+  const rest = lines.slice(t + 1);
+  const q = rest.findIndex((l) => l.startsWith(">"));
+  const n = rest.findIndex((l) => l.startsWith(noteLabel));
+  const bodyEnd = [q, n].filter((i) => i >= 0).reduce((a, b) => Math.min(a, b), rest.length);
+  const quoteLines = [];
+  for (let i = q; q >= 0 && i < rest.length && rest[i].startsWith(">"); i++)
+    quoteLines.push(rest[i].replace(/^> ?/, ""));
+  if (quoteLines.length > 1 && quoteLines.at(-1).startsWith("— ")) quoteLines.pop();
+  return {
+    id: meta.arbitr,
+    revision: Number(meta.revision),
+    title: t >= 0 ? lines[t].slice(2).trim() : "",
+    body: rest.slice(0, bodyEnd).join("\n").trim(),
+    category: meta.categorie,
+    version: meta.version,
+    scope: meta.perimetre,
+    source: meta.source,
+    url: meta.lien || "",
+    quote: quoteLines.join("\n"),
+    comment: n >= 0 ? rest[n].slice(noteLabel.length).trim() : "",
+  };
+}
+
+const sameFields = (a, b) =>
+  ["title", "body", "category", "version", "scope", "comment", "quote"].every(
+    (k) => (a[k] || "") === (b[k] || ""),
+  );
+const asEntry = (r) => ({
+  ...r,
+  source: { title: r.source_title, url: r.source_url, quote: r.quote },
+});
+
+function readFiches(dir) {
+  const fiches = new Map(),
+    names = new Map();
+  for (const file of readdirSync(dir)) {
+    if (!file.endsWith(".md")) continue;
+    const text = readFileSync(join(dir, file), "utf8");
+    const fiche = parse(text);
+    if (!fiche || fiche.id === "index") continue;
+    fiches.set(fiche.id, { ...fiche, file, text });
+    names.set(file, fiche.id);
+  }
+  return { fiches, names };
+}
+
+async function json(res) {
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error || "HTTP " + res.status);
+  return body;
+}
+
+async function run({ root, config, call }, log = () => {}) {
+  const dir = join(root, config.wiki);
+  mkdirSync(dir, { recursive: true });
+  const { fiches, names } = readFiches(dir);
+  const { entries, edits } = await json(await call("/api/repo/state"));
+  const ops = [],
+    writes = [],
+    removes = [];
+  const known = new Set();
+  for (const row of entries) {
+    const e = asEntry(row),
+      f = fiches.get(e.id);
+    known.add(e.id);
+    // Le dépôt a reçu une révision plus récente que celle validée ici (git pull
+    // pendant l'arbitrage) : la version du dépôt l'emporte.
+    if (f && e.synced_rev != null && f.revision > e.synced_rev && f.revision >= e.revision) {
+      if (e.revision > e.synced_rev)
+        log("« " + e.title + " » : la révision du dépôt remplace la validation locale.");
+      ops.push({ op: "adopt", fiche: f });
+      continue;
+    }
+    if (e.synced_rev == null || e.revision > e.synced_rev) {
+      // Validation faite dans arbitr : on l'écrit dans le dépôt.
+      if (e.wiki) writes.push(e);
+      else if (f) removes.push(f.file);
+      ops.push({ op: "synced", id: e.id, rev: e.revision });
+      continue;
+    }
+    if (!f) {
+      if (e.wiki) ops.push({ op: "unpublish", id: e.id });
+      continue;
+    }
+    if (f.revision !== e.revision || !e.wiki) {
+      ops.push({ op: "adopt", fiche: f });
+      continue;
+    }
+    const open = edits.filter((x) => x.target === e.id && x.status === "pending");
+    if (render(e) === f.text) {
+      for (const x of open) ops.push({ op: "cancel", proposal: x.id });
+      continue;
+    }
+    const same = edits.find(
+      (x) => x.target === e.id && x.base_rev === e.revision && sameFields(x, f),
+    );
+    if (same?.status === "rejected") {
+      writes.push(e);
+      ops.push({ op: "reverted", proposal: same.id });
+    }
+    else if (!same) ops.push({ op: "propose", fiche: f });
+  }
+  for (const f of fiches.values())
+    if (!known.has(f.id)) ops.push({ op: "adopt", fiche: f });
+
+  if (ops.length) {
+    const { errors } = await json(await call("/api/repo/apply", { ops }));
+    for (const e of errors) log("Fiche " + (e.id || "?") + " ignorée :", e.error);
+  }
+  for (const file of removes) {
+    rmSync(join(dir, file), { force: true });
+    names.delete(file);
+  }
+  for (const e of writes) {
+    const old = fiches.get(e.id)?.file;
+    if (old) names.delete(old);
+    let name = slug(e.title) + ".md",
+      n = 2;
+    while ((names.has(name) && names.get(name) !== e.id) || name === "README.md")
+      name = slug(e.title) + "-" + n++ + ".md";
+    if (old && old !== name) rmSync(join(dir, old), { force: true });
+    writeFileSync(join(dir, name), render(e));
+    names.set(name, e.id);
+  }
+
+  // Index des fiches publiées.
+  const published = new Map(
+    (await json(await call("/api/wiki"))).map((e) => [e.id, e]),
+  );
+  const categories = ["Règle métier", "Décision métier", "Glossaire", "Question"];
+  const listed = [...names]
+    .filter(([, id]) => published.has(id))
+    .map(([file, id]) => ({ file, e: published.get(id) }))
+    .sort((a, b) => a.e.title.localeCompare(b.e.title, "fr"));
+  const index = ["---", "arbitr: index", "---", "", "# Wiki du projet", ""];
+  if (!listed.length) index.push("Aucune fiche validée.", "");
+  for (const cat of categories) {
+    const items = listed.filter((x) => x.e.category === cat);
+    if (!items.length) continue;
+    index.push("## " + cat, "");
+    for (const { file, e } of items) index.push(`- [${e.title}](${file})`);
+    index.push("");
+  }
+  const text = index.join("\n");
+  let current = null;
+  try {
+    current = readFileSync(join(dir, "README.md"), "utf8");
+  } catch {}
+  if (current !== text) writeFileSync(join(dir, "README.md"), text);
+  return ops.length + writes.length + removes.length + (current !== text ? 1 : 0);
+}
+
+// Une synchronisation à la fois par projet.
+export function syncWiki(p, log) {
+  const next = (p.syncing ?? Promise.resolve()).catch(() => {}).then(() => run(p, log));
+  p.syncing = next;
+  return next;
+}

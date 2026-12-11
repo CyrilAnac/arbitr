@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="titre">
+  <title id="titre">Sifflet arbitr</title>
+  <rect width="64" height="64" fill="#cced63"/>
+  <path fill="#132849" fill-rule="evenodd" d="M22 22h12v5h5v-5h17v11H43l-9 12a15 15 0 1 1-12-23Zm0 10a5 5 0 1 0 0 10 5 5 0 0 0 0-10Z"/>
+</svg>
