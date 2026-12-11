@@ -66,7 +66,10 @@ export function openProject(root) {
   };
   const name = config.name || defaultName(root);
   mkdirSync(join(root, ".arbitr"), { recursive: true });
-  const db = database(join(root, ".arbitr", "arbitr.sqlite"));
+  // Base recréée pendant que ce processus tourne : le wiki du dépôt la remplit.
+  const db = database(join(root, ".arbitr", "arbitr.sqlite"), {
+    onReopen: () => project.afterChange?.(),
+  });
   // La destination des tickets se relit à chaque appel : elle peut changer
   // par git ou à la main.
   const TICKETS = {
@@ -104,5 +107,6 @@ export function openProject(root) {
     if (body.result?.isError) throw new Error(text);
     return JSON.parse(text);
   }
-  return { root, config, env, db, worker, call, tool, project: env.PROJECT };
+  const project = { root, config, env, db, worker, call, tool, project: env.PROJECT };
+  return project;
 }

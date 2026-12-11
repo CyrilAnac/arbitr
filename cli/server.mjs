@@ -47,6 +47,14 @@ export async function serve(p, log) {
         res.end(JSON.stringify({ root: p.root, project: p.project }));
         return;
       }
+      // Appel transmis par le serveur MCP d'un dépôt : il doit viser celui-ci.
+      const root = req.headers["x-arbitr-root"];
+      if (root !== undefined && root !== encodeURIComponent(p.root)) {
+        req.resume();
+        res.writeHead(421, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Autre dépôt arbitr." }));
+        return;
+      }
       await handleLocalRequest(req, res, port, p.worker, p.env);
       if (req.method === "POST") sync();
     });

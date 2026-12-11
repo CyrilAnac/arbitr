@@ -362,3 +362,62 @@ test("une base créée avant le schéma actuel est refusée avec un message clai
   old.close();
   assert.throws(() => database(file), /version antérieure.*\.arbitr/s);
 });
+
+test("base supprimée pendant que le processus tourne : rouverte, jamais un fichier fantôme", async (t) => {
+  const { database } = await import("./sqlite.mjs");
+  const dir = join(mkdtempSync(join(tmpdir(), "arbitr-")), ".arbitr");
+  const file = join(dir, "arbitr.sqlite");
+  const { mkdirSync } = await import("node:fs");
+  mkdirSync(dir);
+  let reopened = 0;
+  const db = database(file, { onReopen: () => reopened++ });
+  t.after(() => db.close());
+  db.prepare("INSERT INTO projects(id,name) VALUES(?,?)").bind("a", "A").run();
+  rmSync(dir, { recursive: true, force: true });
+  // Un autre processus recrée la base : celui-ci doit écrire dans la nouvelle.
+  db.prepare("INSERT INTO projects(id,name) VALUES(?,?)").bind("b", "B").run();
+  assert.equal(reopened, 1);
+  const other = database(file);
+  assert.deepEqual(other.prepare("SELECT id FROM projects").all().results.map((r) => r.id), ["b"]);
+  other.close();
+});
+
+test("arbitr mcp transmet ses appels à l'interface déjà ouverte", async (t) => {
+  const { spawn } = await import("node:child_process");
+  const { once } = await import("node:events");
+  const root = repo();
+  await init(root, () => {});
+  const port = 4800 + Math.floor(Math.random() * 500);
+  const config = JSON.parse(readFileSync(join(root, "arbitr.config.json"), "utf8"));
+  writeFileSync(join(root, "arbitr.config.json"), JSON.stringify({ ...config, port, agent: "aucun" }));
+  const bin = new URL("../bin/arbitr.mjs", import.meta.url).pathname;
+  const ui = spawn(process.execPath, [bin, "--no-open"], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+  t.after(() => ui.kill());
+  let out = "";
+  ui.stdout.on("data", (d) => (out += d));
+  while (!out.includes("http://")) await once(ui.stdout, "data");
+
+  // Le dossier .arbitr/ est recréé : l'interface rouvre la base, le MCP n'y touche pas.
+  const agent = spawn(process.execPath, [bin, "mcp"], { cwd: root, stdio: ["pipe", "pipe", "pipe"] });
+  t.after(() => agent.kill());
+  let replies = "",
+    logs = "";
+  agent.stdout.on("data", (d) => (replies += d));
+  agent.stderr.on("data", (d) => (logs += d));
+  const ask = async (id, name, args) => {
+    agent.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } }) + "\n");
+    while (!replies.includes('"id":' + id + ",")) await once(agent.stdout, "data");
+    return JSON.parse(replies.split("\n").find((l) => l.includes('"id":' + id + ",")));
+  };
+  await ask(1, "read_wiki", {});
+  rmSync(join(root, ".arbitr"), { recursive: true, force: true });
+  const sent = await ask(2, "submit_proposals", {
+    source: { title: "Réunion", transcript: "Clôture réservée au responsable." },
+    points: [{ title: "Clôture", body: "Réservée au responsable.", category: "Règle métier", quote: "Clôture réservée au responsable." }],
+  });
+  assert.ok(!sent.result.isError, JSON.stringify(sent));
+  const state = await (await fetch("http://127.0.0.1:" + port + "/api/state")).json();
+  assert.deepEqual(state.proposals.map((x) => x.title), ["Clôture"]);
+  assert.ok(existsSync(join(root, ".arbitr", "arbitr.sqlite")));
+  assert.match(logs, /Interface déjà ouverte/);
+});

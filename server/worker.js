@@ -87,16 +87,68 @@ async function ingest(db, p, b) {
     b.points.every((x) => x && typeof x === "object" && !Array.isArray(x)),
     "Chaque point doit être un objet JSON.",
   );
-  const items = b.points.map((x) => ({
-    title: str(x.title, "titre", 250),
-    body: str(x.body, "contenu"),
-    category: option(x.category, categories),
-    quote: str(x.quote, "extrait"),
-    version: option(x.version || versions[0], versions),
-    scope: option(x.scope || scopes[0], scopes),
-    target: x.target || null,
-    base_rev: x.base_rev ?? null,
-  }));
+  // Envoi tout ou rien : chaque point est contrôlé, et le refus liste toutes
+  // les erreurs, avec le numéro et le titre du point.
+  const errors = [];
+  const label = (x, i) =>
+    "Point " +
+    (i + 1) +
+    (typeof x.title === "string" && x.title.trim()
+      ? " « " + x.title.trim().slice(0, 120) + " »"
+      : "");
+  const items = [];
+  b.points.forEach((x, i) => {
+    const fields = [
+      () => str(x.title, "titre", 250),
+      () => str(x.body, "contenu"),
+      () => option(x.category, categories),
+      () => str(x.quote, "extrait"),
+      () => option(x.version || versions[0], versions),
+      () => option(x.scope || scopes[0], scopes),
+    ];
+    const problems = [];
+    const [title, body, category, quote, version, scope] = fields.map((f) => {
+      try {
+        return f();
+      } catch (e) {
+        if (!(e instanceof Problem)) throw e;
+        problems.push(e.message);
+      }
+    });
+    if (quote && !transcript.includes(quote))
+      problems.push("extrait absent de la transcription (citation exacte et contiguë attendue)");
+    const target = x.target ?? null,
+      baseRev = x.base_rev ?? null;
+    if (target !== null && (typeof target !== "string" || !target.trim()))
+      problems.push("target doit être l'id d'une fiche du wiki, ou absent pour une nouvelle carte");
+    else if (target !== null && !(Number.isInteger(baseRev) && baseRev > 0))
+      problems.push(
+        "base_rev manquant ou invalide : avec target, donner la révision de la fiche (revision dans read_wiki)",
+      );
+    else if (target === null && baseRev !== null)
+      problems.push("base_rev sans target : base_rev ne sert qu'à réviser une fiche existante");
+    if (problems.length) errors.push(label(x, i) + " : " + problems.join(" ; ") + ".");
+    else
+      items.push({
+        index: i,
+        title,
+        body,
+        category,
+        quote,
+        version,
+        scope,
+        target: target?.trim() || null,
+        base_rev: target ? baseRev : null,
+      });
+  });
+  const refuse = (conflict) => {
+    throw new Problem(
+      conflict ? 409 : 400,
+      (errors.length > 1 ? errors.length + " points refusés" : "Point refusé") +
+        ", aucun point enregistré :\n- " +
+        errors.join("\n- "),
+    );
+  };
   const fingerprint = async (value) => {
     const digest = await crypto.subtle.digest(
       "SHA-256",
@@ -106,7 +158,13 @@ async function ingest(db, p, b) {
       n.toString(16).padStart(2, "0"),
     ).join("");
   };
-  const key = await fingerprint([title, transcript, url, items, keyDocument]);
+  const key = await fingerprint([
+    title,
+    transcript,
+    url,
+    items.map(({ index, ...item }) => item),
+    keyDocument,
+  ]);
   const previous = () =>
     first(
       db,
@@ -114,33 +172,45 @@ async function ingest(db, p, b) {
       p,
       key,
     );
-  const existing = await previous();
-  if (existing) return { ...existing, duplicate: true };
-  const destinations = new Map();
-  const checkedQuotes = new Set();
-  for (const x of items) {
-    requireThat(
-      checkedQuotes.has(x.quote) || transcript.includes(x.quote),
-      "Extrait absent de la transcription : " + x.title,
-    );
-    checkedQuotes.add(x.quote);
-    if (x.target) {
-      const t =
-        destinations.get(x.target) ??
-        (await first(
-          db,
-          "SELECT rev,wiki FROM entries WHERE id=? AND project=?",
-          x.target,
-          p,
-        ));
-      requireThat(
-        t && t.rev === x.base_rev,
-        "Fiche cible modifiée ou inconnue.",
-        409,
-      );
-      destinations.set(x.target, t);
-    }
+  if (!errors.length) {
+    const existing = await previous();
+    if (existing) return { ...existing, duplicate: true };
   }
+  // target : id d'une fiche du wiki à réviser ; base_rev : sa révision lue.
+  const destinations = new Map();
+  let conflicts = 0;
+  for (const x of items) {
+    if (!x.target) continue;
+    const t =
+      destinations.get(x.target) ??
+      (await first(
+        db,
+        "SELECT e.rev,e.wiki,p.title FROM entries e JOIN proposals p ON p.id=e.proposal WHERE e.id=? AND e.project=?",
+        x.target,
+        p,
+      ));
+    if (!t)
+      errors.push(
+        label(x, x.index) +
+          " : target « " +
+          x.target.slice(0, 120) +
+          " » n'est l'id d'aucune fiche du wiki. target sert uniquement à réviser une fiche existante : son id dans read_wiki, ou son champ arbitr: dans le fichier Markdown. Pour une nouvelle carte, ne pas renseigner target.",
+      );
+    else if (t.rev !== x.base_rev) {
+      conflicts++;
+      errors.push(
+        label(x, x.index) +
+          " : la fiche « " +
+          t.title +
+          " » a été modifiée depuis la révision " +
+          x.base_rev +
+          " ; révision actuelle : " +
+          t.rev +
+          ". Relire la fiche avec read_wiki, puis proposer à nouveau.",
+      );
+    } else destinations.set(x.target, t);
+  }
+  if (errors.length) refuse(conflicts === errors.length);
   const sourceKey = await fingerprint([p, title, transcript, url]);
   const partLength = 128 * 1024;
   const large = transcript.length > partLength;
@@ -212,8 +282,9 @@ async function ingest(db, p, b) {
   for (const item of items) {
     const pointId = id();
     firstPoint ??= pointId;
+    const { index, ...point } = item;
     const value = JSON.stringify({
-      ...item,
+      ...point,
       id: pointId,
       wiki: destinations.get(item.target)?.wiki ?? 1,
     });
@@ -1199,7 +1270,7 @@ const toolDefs = [
   {
     name: "submit_proposals",
     description:
-      "Soumettre une transcription et ses propositions à la revue humaine.",
+      "Soumettre une transcription et ses propositions à la revue humaine. Envoi tout ou rien : si un point est invalide, aucun n'est enregistré et la réponse liste chaque point refusé avec la raison. Renvoyer le même lot ne crée pas de doublon.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1227,8 +1298,17 @@ const toolDefs = [
               category: { type: "string", enum: categories },
               version: { type: "string", enum: versions },
               scope: { type: "string", enum: scopes },
-              target: { type: "string" },
-              base_rev: { type: "integer" },
+              target: {
+                type: "string",
+                description:
+                  "Uniquement pour réviser une fiche validée existante : son id (champ id de read_wiki, ou arbitr: dans le fichier Markdown du wiki). Absent pour une nouvelle carte. Ce n'est pas un fichier de code.",
+              },
+              base_rev: {
+                type: "integer",
+                minimum: 1,
+                description:
+                  "Avec target, et seulement avec lui : révision de la fiche sur laquelle la modification se base (champ revision de read_wiki, ou revision: dans le fichier). Si la fiche a changé depuis, l'envoi est refusé.",
+              },
             },
             required: ["title", "body", "quote", "category"],
           },
@@ -1326,7 +1406,7 @@ Proposer des cartes (compte rendu, transcription, document client)
 - Une proposition autonome par information utile. Catégories : « Règle métier » (comportement ou contrainte), « Décision métier » (arbitrage), « Glossaire » (définition), « Question » (point ouvert). Conserve les incertitudes.
 - quote : citation exacte et contiguë du document. source.transcript : le document entier, retours à la ligne compris ; source.url si le lien d'origine est connu.
 - version parmi « À définir », « V1 », « V1.1 », « V2 » ; scope parmi « À préciser », « Inclus », « Hors devis ». Garde « À définir » et « À préciser » sans indication explicite.
-- Évite les doublons avec le wiki. Pour réviser une fiche, renseigne target avec son id et base_rev avec sa revision ; en cas de conflit, relis la fiche puis propose à nouveau.
+- Évite les doublons avec le wiki. Une nouvelle carte n'a ni target ni base_rev. Pour réviser une fiche validée, renseigne target avec son id et base_rev avec sa revision (read_wiki, ou arbitr: et revision: dans le fichier) ; target ne désigne jamais un fichier de code. En cas de conflit, relis la fiche puis propose à nouveau.
 - Envoie avec submit_proposals. Un humain tranche chaque carte dans l'interface : ne présente jamais une carte comme validée.
 - Un document de référence du projet (devis, cahier des charges, contrat…) se dépose avec source.key_document à true, avec ou sans propositions. set_key_document change cette propriété sur une source existante. Les documents clés servent au commentaire IA des cartes.
 

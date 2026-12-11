@@ -136,3 +136,52 @@ test("import, validation, wiki, export de tickets et mise à jour concurrente", 
     true,
   );
 });
+
+test("submit_proposals : refus tout ou rien, chaque point fautif nommé", async (t) => {
+  const { call, state, seed } = testEnv(t);
+  await seed(["approved"]);
+  const [entry] = (await state()).entries;
+  const submit = async (points) => {
+    const res = await call("/mcp", {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "submit_proposals",
+        arguments: { source: { title: "Revue", transcript: "Point A\nPoint B\nPoint C" }, points },
+      },
+    });
+    return { error: !!res.result.isError, text: res.result.content[0].text };
+  };
+  const point = (title, quote, extra = {}) => ({ title, body: "Contenu.", category: "Règle métier", quote, ...extra });
+  const before = (await state()).proposals.length;
+
+  const r = await submit([
+    point("Nouvelle règle", "Point A"),
+    point("Chemin de code", "Point B", { target: "src/domain/demandes.js", base_rev: 1 }),
+    point("Révision périmée", "Point C", { target: entry.entry_id, base_rev: 7 }),
+    point("Sans révision", "Point C", { target: entry.entry_id }),
+    point("Citation inventée", "Point Z"),
+    point("Révision orpheline", "Point A", { base_rev: 1 }),
+  ]);
+  assert.ok(r.error);
+  assert.match(r.text, /^5 points refusés, aucun point enregistré/);
+  assert.match(r.text, /Point 2 « Chemin de code » : target « src\/domain\/demandes\.js » n'est l'id d'aucune fiche/);
+  assert.match(r.text, /Point 3 « Révision périmée » : la fiche « Carte 0 » a été modifiée depuis la révision 7 ; révision actuelle : 1/);
+  assert.match(r.text, /Point 4 « Sans révision » : base_rev manquant/);
+  assert.match(r.text, /Point 5 « Citation inventée » : extrait absent/);
+  assert.match(r.text, /Point 6 « Révision orpheline » : base_rev sans target/);
+  assert.doesNotMatch(r.text, /Point 1/);
+  assert.equal((await state()).proposals.length, before);
+
+  // Seul conflit : 409, pour relire la fiche et proposer à nouveau.
+  const res = await call("/api/import", {
+    source: { title: "Revue", transcript: "Point C" },
+    points: [point("Révision périmée", "Point C", { target: entry.entry_id, base_rev: 2 })],
+  }, 409);
+  assert.match(res.error, /^Point refusé, aucun point enregistré :\n- Point 1 « Révision périmée » : la fiche/);
+
+  const ok = await submit([point("Nouvelle règle", "Point A"), point("Révision", "Point C", { target: entry.entry_id, base_rev: 1 })]);
+  assert.ok(!ok.error, ok.text);
+  assert.equal((await state()).proposals.length, before + 2);
+});

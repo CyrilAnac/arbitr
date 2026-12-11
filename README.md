@@ -31,7 +31,7 @@ La commande ne remplace aucun contenu existant et peut être relancée. Un proje
 
 Le serveur local lance aussi le runner, qui exécute les travaux demandés depuis l’interface avec l’agent configuré. Au démarrage, il vérifie que la commande répond (`claude --version`). Sinon, l’en-tête de l’interface indique « Agent indisponible » avec la raison, les actions qui dépendent de l’agent sont désactivées, et le runner refait le test toutes les 30 secondes. Une connexion manquante (`claude` installé mais pas connecté) ne se voit qu’au premier travail, dont l’échec affiche la réponse de l’agent.
 
-Une seule interface tourne par dépôt : un second lancement réutilise la première. Le port vient de la configuration (4173 par défaut) ; s’il est pris par autre chose, arbitr prend le suivant.
+Une seule interface tourne par dépôt : un second lancement réutilise la première. Seul le processus qui sert l’interface écrit dans la base : si elle est déjà ouverte, `npx arbitr mcp` lui transmet les appels de l’agent, et reprend la main si elle s’arrête. Si `.arbitr/` est supprimé ou recréé pendant que l’interface tourne, elle rouvre la base et relit le wiki depuis `docs/arbitr/`. Le port vient de la configuration (4173 par défaut) ; s’il est pris par autre chose, arbitr prend le suivant.
 
 ## Travailler avec l’agent
 
@@ -113,4 +113,4 @@ L’interface se trouve dans `public/`, le serveur dans `server/`, les migration
 
 Pour essayer une modification, lancer `npx arbitr` dans un dépôt qui installe ce dossier (`npm install --save-dev ../arbitr`), par exemple le projet d’essai `portail-client`, après `npm run build`.
 
-Le schéma de la base est dans une seule migration, `drizzle/0000_schema.sql`. Les évolutions suivantes s’ajoutent en nouvelles migrations numérotées. Une base `.arbitr/` créée par une version antérieure au schéma actuel est refusée avec un message : la supprimer suffit, le wiki publié est relu depuis `docs/arbitr/`.
+Le schéma de la base est dans une seule migration, `drizzle/0000_schema.sql`. Les évolutions suivantes s’ajoutent en nouvelles migrations numérotées. Une base `.arbitr/` créée par une version antérieure au schéma actuel est refusée avec un message : arrêter les processus arbitr du dépôt (interface et serveur MCP de l’agent), puis supprimer le dossier ; le wiki publié est relu depuis `docs/arbitr/`.
