@@ -52,7 +52,7 @@ const bookQuery =
 async function state(db, p) {
   await project(db, p);
   const [project_, sources, proposals, entries, tickets] = await Promise.all([
-    first(db, "SELECT id,name,runner_seen,runner_name FROM projects WHERE id=?", p),
+    first(db, "SELECT id,name,runner_seen,runner_name,runner_agent,runner_agent_error FROM projects WHERE id=?", p),
     rows(
       db,
       "SELECT id,title,url,created,key_document FROM sources WHERE project=? ORDER BY rowid DESC",
@@ -741,6 +741,24 @@ async function runnerSeen(db, p, name) {
     p,
   ).run();
 }
+// Le runner signale au démarrage si son agent répond, puis à chaque
+// changement ; tant qu'il est indisponible, ce signal tient lieu de présence.
+async function reportRunnerAgent(db, a) {
+  const p = str(a.project, "projet", 250);
+  await project(db, p);
+  const error = a.error ? str(a.error, "erreur", 600) : null;
+  const agent = !error && a.agent ? str(a.agent, "agent", 120) : null;
+  requireThat(agent || error, "Agent ou erreur attendu.");
+  await runnerSeen(db, p, a.runner);
+  await sql(
+    db,
+    "UPDATE projects SET runner_agent=?,runner_agent_error=? WHERE id=?",
+    agent,
+    error,
+    p,
+  ).run();
+  return { agent, error };
+}
 async function claimNextCheck(db, a) {
   const p = str(a.project, "projet", 250),
     key = str(a.operation_id, "operation_id", 160);
@@ -1079,6 +1097,12 @@ const toolDefs = [
     },
   },
   exportTool(
+    "report_runner_agent",
+    "Runner arbitr : signaler si l'agent qui exécute les travaux répond (agent : commande et version) ou pourquoi il est indisponible (error).",
+    ["runner", "agent", "error"],
+    ["agent", "error"],
+  ),
+  exportTool(
     "renew_code_check",
     "Prolonger la réservation d'une vérification en cours.",
     ["id", "operation_id", "runner"],
@@ -1344,6 +1368,7 @@ async function mcp(db, b, env = {}) {
       else if (name === "claim_next_code_check")
         result = await claimNextCheck(db, a);
       else if (name === "renew_code_check") result = await renewCheck(db, a);
+      else if (name === "report_runner_agent") result = await reportRunnerAgent(db, a);
       else if (name === "fail_code_check") result = await failCheck(db, a);
       else if (name === "list_ready_tickets") {
         await project(db, a.project);

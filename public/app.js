@@ -245,7 +245,8 @@ function render() {
     h(projectName()) +
     '</span><span class="sep">/</span><b>' +
     views[view][0] +
-    "</b></div>";
+    "</b></div>" +
+    agentStatus();
   main();
 }
 // Décompte pour un libellé féminin : « Aucune fiche validée », « 3 fiches validées ».
@@ -667,6 +668,33 @@ const runnerOnline = () => {
   const seen = data.project.runner_seen;
   return !!seen && Date.now() - Date.parse(seen) < 30000;
 };
+// Raison pour laquelle l'agent du runner ne peut pas travailler, sinon "".
+const agentError = () => (runnerOnline() && data.project.runner_agent_error) || "";
+const waitLabel = () =>
+  !runnerOnline() ? "Aucun runner connecté" : agentError() ? "Agent indisponible" : "En attente";
+// Attributs d'un bouton qui lance l'agent.
+const agentButton = () =>
+  agentError() ? ' disabled title="' + h(agentError()) + '"' : "";
+const agentNote = () =>
+  agentError() ? '<p class="agent-comment agent-off">' + h(agentError()) + "</p>" : "";
+function agentStatus() {
+  const off = !runnerOnline(),
+    error = agentError();
+  return (
+    '<span class="agent-status' +
+    (off || error ? " off" : "") +
+    '"' +
+    (error ? ' title="' + h(error) + '"' : "") +
+    ">" +
+    icon("spark", "mini") +
+    (off
+      ? "Aucun runner connecté"
+      : error
+        ? "Agent indisponible"
+        : h(data.project.runner_agent || "Agent")) +
+    "</span>"
+  );
+}
 const codeText = (text) =>
   h(text).replace(/`([^`\n]+)`/g, "<code>$1</code>");
 function checkState(card) {
@@ -684,16 +712,22 @@ function codeCheckInfo(card) {
   const relaunch =
     '<button class="outline" data-request-check="' +
     h(card.id) +
-    '">' +
+    '"' +
+    agentButton() +
+    ">" +
     icon("history") +
     "Relancer</button>";
   if (state === "none")
     return (
       '<div class="code-check"><button class="outline" data-request-check="' +
       h(card.id) +
-      '">' +
+      '"' +
+      agentButton() +
+      ">" +
       icon("code") +
-      "Vérifier dans le code</button></div>"
+      "Vérifier dans le code</button>" +
+      agentNote() +
+      "</div>"
     );
   const head = (label, extra = "") =>
     '<div class="excerpt-title">' +
@@ -726,16 +760,12 @@ function codeCheckInfo(card) {
     );
   return (
     '<div class="excerpt code-check">' +
-    head(
-      state === "running"
-        ? "En cours"
-        : runnerOnline()
-          ? "En attente"
-          : "Aucun runner connecté",
-    ) +
+    head(state === "running" ? "En cours" : waitLabel()) +
     '<div class="check-progress' +
     (state === "running" ? " on" : "") +
-    '"></div></div>'
+    '"></div>' +
+    (state === "running" ? "" : agentNote()) +
+    "</div>"
   );
 }
 // Commentaire IA : wiki, documents clés et vérification du code.
@@ -759,12 +789,16 @@ function aiReviewInfo(card) {
   const button = (label) =>
     '<button class="outline" data-request-ai="' +
     h(card.id) +
-    '">' +
+    '"' +
+    agentButton() +
+    ">" +
     icon(label === "Relancer" ? "history" : "spark") +
     label +
     "</button>";
   if (state === "none")
-    return '<div class="excerpt ai-review">' + head("") + button("Générer") + "</div>";
+    return (
+      '<div class="excerpt ai-review">' + head("") + button("Générer") + agentNote() + "</div>"
+    );
   if (state === "failed")
     return (
       '<div class="excerpt ai-review">' +
@@ -778,12 +812,12 @@ function aiReviewInfo(card) {
   if (state !== "done")
     return (
       '<div class="excerpt ai-review">' +
-      head(
-        state === "running" ? "En cours" : runnerOnline() ? "En attente" : "Aucun runner connecté",
-      ) +
+      head(state === "running" ? "En cours" : waitLabel()) +
       '<div class="check-progress' +
       (state === "running" ? " on" : "") +
-      '"></div></div>'
+      '"></div>' +
+      (state === "running" ? "" : agentNote()) +
+      "</div>"
     );
   const r = JSON.parse(card.ai_review);
   const tone = { Valider: "done", "À préciser": "running", Écarter: "failed" }[r.recommendation] || "";
@@ -905,7 +939,7 @@ function checksView() {
                       '</p><span class="check-state ' +
                       checkState(c) +
                       '">' +
-                      (checkState(c) === "running" ? "En cours" : "En attente") +
+                      (checkState(c) === "running" ? "En cours" : waitLabel()) +
                       "</span>") +
                 '<span class="meta">' +
                 icon("source", "mini") +
@@ -950,7 +984,9 @@ function ticketsView() {
           list.length +
           "</span>" +
           (state === "ready" && dest && batch.length > 1
-            ? '<button class="outline section-action" data-export-all>' +
+            ? '<button class="outline section-action" data-export-all' +
+              agentButton() +
+              ">" +
               icon("link") +
               "Tout exporter</button>"
             : "") +
@@ -1002,7 +1038,7 @@ function ticketAction(t) {
     '<button class="primary" data-export="' +
     h(t.id) +
     '"' +
-    (data.ticketDestination ? "" : " disabled") +
+    (data.ticketDestination ? agentButton() : " disabled") +
     ">" +
     icon(label === "Relancer" ? "history" : "link") +
     label +
@@ -1014,9 +1050,7 @@ function ticketAction(t) {
       '">' +
       (state === "running"
         ? "Export en cours"
-        : runnerOnline()
-          ? "En attente"
-          : "Aucun runner connecté") +
+        : waitLabel()) +
       '</span><div class="check-progress' +
       (state === "running" ? " on" : "") +
       '"></div></div>'
@@ -1522,6 +1556,8 @@ function signature(d) {
     d.ticketDestination,
     d.entries.map((e) => [e.entry_id, e.entry_rev, e.published, e.id]),
     !!seen && Date.now() - Date.parse(seen) < 30000,
+    d.project.runner_agent,
+    d.project.runner_agent_error,
   ]);
 }
 async function refresh() {

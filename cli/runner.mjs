@@ -156,6 +156,7 @@ function run(cmd, args, { cwd, timeout }) {
           e.code === "ENOENT"
             ? "Commande « " + cmd + " » introuvable sur cette machine."
             : e.message,
+        missing: e.code === "ENOENT",
       }),
     );
     child.on("close", (code) => {
@@ -252,6 +253,7 @@ const agents = {
     try {
       out = JSON.parse(res.out);
     } catch {}
+    if (res.missing) throw Object.assign(new Error(res.err), { missing: true });
     if (res.code !== 0 || out?.is_error || !out?.structured_output)
       throw new Error(
         "L'agent n'a pas rendu de réponse. " +
@@ -261,10 +263,57 @@ const agents = {
   },
 };
 
+// Disponibilité de l'agent sur cette machine : { agent } (nom et version) ou { error }.
+// Une connexion manquante ne se voit qu'au premier travail.
+const versions = { claude: ["claude", ["--version"]] };
+export async function checkAgent(agent, cwd) {
+  if (!versions[agent]) return { error: "Agent inconnu dans la configuration : " + agent };
+  const [cmd, args] = versions[agent];
+  const res = await run(cmd, args, { cwd, timeout: 15000 });
+  const line = res.out.trim().split("\n")[0];
+  if (res.code === 0 && line) return { agent: (cmd + " " + line).slice(0, 120) };
+  return {
+    error: (res.missing
+      ? res.err
+      : "« " + [cmd, ...args].join(" ") + " » a échoué : " +
+        (res.err.trim() || "code de sortie " + res.code)
+    ).slice(0, 600),
+  };
+}
+
 // tool(name, args) appelle un outil MCP d'arbitr ; le projet est fourni par l'appelant.
 export function startRunner({ tool, repo, agent = "claude", model, name, log }) {
   const ask = agents[agent];
   let stopped = false;
+  // Tant que l'agent est indisponible, le runner ne réserve aucun travail et
+  // refait le test toutes les 30 secondes.
+  let status = null,
+    checkedAt = 0,
+    reported = false;
+  async function agentReady() {
+    if (!status || (status.error && Date.now() - checkedAt >= 30000)) {
+      const next = await checkAgent(agent, repo);
+      checkedAt = Date.now();
+      if (next.agent !== status?.agent || next.error !== status?.error) {
+        log(next.agent ? "Agent : " + next.agent : "Agent indisponible : " + next.error);
+        reported = false;
+      }
+      status = next;
+    }
+    if (!reported || status.error) {
+      await tool("report_runner_agent", {
+        runner: name,
+        agent: status.agent || "",
+        error: status.error || "",
+      });
+      reported = true;
+    }
+    return !status.error;
+  }
+  // La commande a disparu depuis le dernier test : on refait le test.
+  const lost = (e) => {
+    if (e.missing) status = null;
+  };
   async function verify(job, key) {
     const rev = await run("git", ["rev-parse", "--short", "HEAD"], { cwd: repo });
     const revision = rev.code === 0 ? rev.out.trim() : "";
@@ -294,6 +343,7 @@ export function startRunner({ tool, repo, agent = "claude", model, name, log }) 
         log(answer.status + " :", job.title);
       }
     } catch (e) {
+      lost(e);
       log("Échec :", job.title, "—", e.message);
       await tool("fail_code_check", {
         id: job.id,
@@ -325,6 +375,7 @@ export function startRunner({ tool, repo, agent = "claude", model, name, log }) 
       await tool("report_ai_review", { id: job.id, operation_id: key, review });
       log("Commentaire IA (" + review.recommendation + ") :", job.title);
     } catch (e) {
+      lost(e);
       log("Commentaire IA en échec :", job.title, "—", e.message);
       await tool("fail_ai_review", { id: job.id, operation_id: key, error: e.message }).catch(() => {});
     } finally {
@@ -362,6 +413,7 @@ export function startRunner({ tool, repo, agent = "claude", model, name, log }) 
       });
       log((answer.status === "existing" ? "Déjà présent : " : "Exporté : ") + answer.reference, "—", job.title);
     } catch (e) {
+      lost(e);
       log("Export en échec :", job.title, "—", e.message);
       await fail(e.message);
     }
@@ -385,6 +437,12 @@ export function startRunner({ tool, repo, agent = "claude", model, name, log }) 
     let offline = false;
     while (!stopped) {
       try {
+        if (!(await agentReady())) {
+          if (offline) log("Connexion à arbitr rétablie.");
+          offline = false;
+          await pause(3000);
+          continue;
+        }
         const key = randomUUID();
         const { job } = await tool("claim_next_code_check", {
           operation_id: key,
@@ -415,6 +473,7 @@ export function startRunner({ tool, repo, agent = "claude", model, name, log }) 
       } catch (e) {
         if (!offline) log("arbitr injoignable :", e.message);
         offline = true;
+        reported = false;
       }
       await pause(3000);
     }

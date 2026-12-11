@@ -821,7 +821,8 @@ pre {
     min-height: 55px;
   }
   .crumb .space,
-  .crumb .sep {
+  .crumb .sep,
+  .agent-status:not(.off) {
     display: none;
   }
   main {
@@ -1232,6 +1233,23 @@ pre {
   margin: 10px 0 0;
   line-height: 1.5;
 }
+/* Agent du runner : commande et version, ou indisponible */
+.agent-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.agent-status.off {
+  background: #fff1d2;
+  border-color: #e5cd95;
+  color: var(--ink);
+}
 .destination-note {
   margin: 0 0 24px;
   padding: 10px 14px;
@@ -1347,4 +1365,10 @@ pre {
 }
 .ai-ref p + p {
   margin-top: 10px;
+}
+.code-check .agent-off,
+.ai-review .agent-off {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--muted);
 }

@@ -55,3 +55,42 @@ test("runner : réservation, renouvellement, échec, rapport et relance", async 
   await call("/api/review", { ...pending, status: "approved", wiki: true, ticket: false });
   assert.equal((await card(b.id)).check_code, 1);
 });
+
+test("runner : disponibilité de l'agent", async (t) => {
+  const { tool, state } = testEnv(t);
+  await tool("report_runner_agent", { runner: "mac" }, true);
+  await tool("report_runner_agent", { runner: "mac", error: "Commande « claude » introuvable sur cette machine." });
+  let project = (await state()).project;
+  assert.ok(project.runner_seen);
+  assert.equal(project.runner_name, "mac");
+  assert.equal(project.runner_agent, null);
+  assert.equal(project.runner_agent_error, "Commande « claude » introuvable sur cette machine.");
+  await tool("report_runner_agent", { runner: "mac", agent: "claude 2.1.0 (Claude Code)", error: "" });
+  project = (await state()).project;
+  assert.equal(project.runner_agent, "claude 2.1.0 (Claude Code)");
+  assert.equal(project.runner_agent_error, null);
+});
+
+test("runner : test de la commande de l'agent", async (t) => {
+  const { checkAgent } = await import("../cli/runner.mjs");
+  const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const bin = mkdtempSync(join(tmpdir(), "arbitr-bin-"));
+  const path = process.env.PATH;
+  t.after(() => {
+    process.env.PATH = path;
+    rmSync(bin, { recursive: true, force: true });
+  });
+  assert.match((await checkAgent("autre", bin)).error, /Agent inconnu/);
+
+  process.env.PATH = bin;
+  assert.equal((await checkAgent("claude", bin)).error, "Commande « claude » introuvable sur cette machine.");
+
+  const claude = join(bin, "claude");
+  writeFileSync(claude, "#!/bin/sh\necho '2.1.0 (Claude Code)'\n", { mode: 0o755 });
+  assert.deepEqual(await checkAgent("claude", bin), { agent: "claude 2.1.0 (Claude Code)" });
+
+  writeFileSync(claude, "#!/bin/sh\necho 'boom' >&2\nexit 3\n", { mode: 0o755 });
+  assert.equal((await checkAgent("claude", bin)).error, "« claude --version » a échoué : boom");
+});

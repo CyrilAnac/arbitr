@@ -4,7 +4,10 @@ Salle d’arbitrage installée dans le dépôt d’un projet. Les agents y dépo
 
 ## Installer arbitr dans un projet
 
-Avec Node.js 22.13+ :
+Prérequis :
+
+- Node.js 22.13+ ;
+- [Claude Code](https://claude.com/claude-code), installé et connecté sur la machine qui lance `npx arbitr`, pour les travaux lancés depuis l’interface : vérification du code, commentaire IA et export en un clic. Le reste d’arbitr (arbitrage, wiki, serveur MCP) fonctionne sans.
 
 ```
 npm install --save-dev arbitr   # prototype : npm install --save-dev ../arbitr
@@ -26,11 +29,13 @@ La commande ne remplace aucun contenu existant et peut être relancée. Un proje
 - `npx arbitr` ouvre l’interface (`--no-open` pour ne pas lancer le navigateur).
 - `npx arbitr mcp` est le serveur MCP de l’agent. Un agent qui lit `.mcp.json`, comme Claude Code, le démarre à l’ouverture du projet, et l’interface démarre avec lui.
 
+Le serveur local lance aussi le runner, qui exécute les travaux demandés depuis l’interface avec l’agent configuré. Au démarrage, il vérifie que la commande répond (`claude --version`). Sinon, l’en-tête de l’interface indique « Agent indisponible » avec la raison, les actions qui dépendent de l’agent sont désactivées, et le runner refait le test toutes les 30 secondes. Une connexion manquante (`claude` installé mais pas connecté) ne se voit qu’au premier travail, dont l’échec affiche la réponse de l’agent.
+
 Une seule interface tourne par dépôt : un second lancement réutilise la première. Le port vient de la configuration (4173 par défaut) ; s’il est pris par autre chose, arbitr prend le suivant.
 
 ## Travailler avec l’agent
 
-À la connexion, le serveur MCP transmet à l’agent les consignes d’arbitr : format des cartes, citations, catégories, révision d’une fiche, vérification du code et export des tickets. Dans un dépôt, le projet est implicite. Outils : `read_wiki`, `submit_proposals`, `list_pending_code_checks`, `report_code_check`, `list_ready_tickets`, `claim_ticket_export`, `confirm_ticket_export`, ainsi que `claim_next_code_check`, `renew_code_check` et `fail_code_check` pour les vérifications automatiques.
+À la connexion, le serveur MCP transmet à l’agent les consignes d’arbitr : format des cartes, citations, catégories, révision d’une fiche, vérification du code et export des tickets. Dans un dépôt, le projet est implicite. Outils : `read_wiki`, `submit_proposals`, `list_pending_code_checks`, `report_code_check`, `list_ready_tickets`, `claim_ticket_export`, `confirm_ticket_export`, ainsi que `claim_next_code_check`, `renew_code_check`, `fail_code_check` et `report_runner_agent` pour le runner.
 
 Exemple : « Ajoute à arbitr le compte rendu de l’atelier d’hier. » L’agent propose une carte par information utile, chacune avec une citation exacte du document. Les cartes arrivent dans un nouveau paquet de la salle d’arbitrage.
 
