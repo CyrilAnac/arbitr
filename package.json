@@ -1,6 +1,13 @@
 {
   "name": "arbitr",
   "version": "0.1.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CyrilAnac/arbitr.git"
+  },
+  "bugs": {
+    "url": "https://github.com/CyrilAnac/arbitr/issues"
+  },
   "private": true,
   "type": "module",
   "bin": {

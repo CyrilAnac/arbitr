@@ -1878,3 +1878,43 @@ kbd {
   color: var(--muted);
   border-style: dashed;
 }
+.feedback-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+.feedback-button:hover {
+  color: var(--ink);
+  border-color: var(--ink);
+}
+.toast-action {
+  margin-left: 12px;
+  padding: 2px 8px;
+  border: 1px solid #fff8;
+  background: transparent;
+  color: white;
+  font-weight: 700;
+}
+.issue-title {
+  margin: 4px 0 8px;
+}
+.issue-preview {
+  white-space: pre-wrap;
+  max-height: 320px;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--line);
+  background: var(--paper, #f4f1e6);
+  font: 12px/1.5 var(--mono, ui-monospace, monospace);
+}
+.issue-similar {
+  margin: 4px 0 12px;
+  padding-left: 18px;
+}

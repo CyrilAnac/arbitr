@@ -8,7 +8,7 @@ import { syncWiki } from "./wiki-files.mjs";
 const agentNote = (wiki) => `
 ## arbitr
 
-Les décisions validées du projet sont publiées par arbitr dans \`${wiki}/\`, une fiche par décision, avec la citation de la réunion ou du document d'origine. Consulte-les avant d'implémenter une règle métier. Ces fichiers sont générés : pour proposer une décision ou une modification, passe par le serveur MCP \`arbitr\`.
+Les décisions validées du projet sont publiées par arbitr dans \`${wiki}/\`, une fiche par décision, avec la citation de la réunion ou du document d'origine. Consulte-les avant d'implémenter une règle métier. Ces fichiers sont générés : pour proposer une décision ou une modification, passe par le serveur MCP \`arbitr\`. Une remarque, une suggestion ou un problème sur arbitr lui-même se remonte à son développeur avec \`report_arbitr_feedback\`, après accord de l'utilisateur.
 `;
 
 export function init(root, log) {

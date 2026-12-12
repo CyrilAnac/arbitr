@@ -107,7 +107,23 @@ export function openProject(root) {
   };
   // Historique partagé d'une fiche : les versions de son fichier dans git.
   const HISTORY = async (entry) => (await import("./wiki-history.mjs")).gitHistory(root, config.wiki, entry);
-  const env = { DB: db, PROJECT: { id: slug(name), name }, TICKETS, SETTINGS, AUTHOR: gitUser(root), HISTORY };
+  // Retours sur arbitr : issue GitHub dans le dépôt d'arbitr, créée avec gh.
+  const feedback = () => import("./feedback.mjs");
+  const FEEDBACK = {
+    repo: async () => (await feedback()).repo,
+    context: async () => (await feedback()).context(),
+    similar: async (title) => (await feedback()).similar(title),
+    create: async (issue) => (await feedback()).create(issue),
+  };
+  const env = {
+    DB: db,
+    PROJECT: { id: slug(name), name },
+    TICKETS,
+    SETTINGS,
+    AUTHOR: gitUser(root),
+    HISTORY,
+    FEEDBACK,
+  };
   // Appels internes au serveur arbitr, sans passer par le réseau.
   async function call(path, body) {
     const res = await worker.fetch(

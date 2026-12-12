@@ -1123,6 +1123,60 @@ async function ficheHistory(db, p, entry, env) {
   }
   return { git: !!shared, revisions: [...byRev.values()].sort((a, b) => b.rev - a.rev) };
 }
+// Retours sur arbitr (pas sur le projet) : une issue publique dans le dépôt
+// d'arbitr. send=false donne le texte exact et les issues proches ; l'envoi
+// passe par gh (env.FEEDBACK), sinon par un lien de création pré-rempli.
+const feedbackKinds = ["Bug", "Suggestion", "Remarque"];
+const feedbackOrigins = { agent: "agent (Claude Code)", ui: "interface d'arbitr" };
+async function feedback(db, p, b, env, origin) {
+  const kind = option(b.kind, feedbackKinds, "type de retour");
+  const title = str(b.title, "titre", 200);
+  const description = str(b.description, "description", 8000);
+  const extra = (k, label) => (b[k] ? str(b[k], label, 4000) : "");
+  const sections = [
+    ["Étapes", extra("steps", "étapes")],
+    ["Attendu", extra("expected", "attendu")],
+    ["Constaté", extra("actual", "constaté")],
+  ].filter(([, v]) => v);
+  const project_ = await first(db, "SELECT runner_agent FROM projects WHERE id=?", p);
+  const technical = env.FEEDBACK ? await env.FEEDBACK.context() : {};
+  const ui = b.context && typeof b.context === "object" ? b.context : {};
+  const context = [
+    ["arbitr", technical.arbitr],
+    ["Node", technical.node],
+    ["Système", technical.os],
+    ["Agent", project_?.runner_agent],
+    ["Vue", typeof ui.view === "string" ? ui.view.slice(0, 80) : ""],
+    ["Navigateur", typeof ui.browser === "string" ? ui.browser.slice(0, 300) : ""],
+    ["Envoyé depuis", feedbackOrigins[origin]],
+  ].filter(([, v]) => v);
+  const issue = {
+    title: "[" + kind + "] " + title,
+    body: [
+      description,
+      ...sections.map(([k, v]) => "### " + k + "\n\n" + v),
+      "### Contexte\n\n" + context.map(([k, v]) => "- " + k + " : " + v).join("\n"),
+    ].join("\n\n"),
+  };
+  const repo = (env.FEEDBACK && (await env.FEEDBACK.repo())) || "CyrilAnac/arbitr";
+  // Lien de création pré-rempli ; le contenu est raccourci pour tenir dans une URL.
+  const params = new URLSearchParams({
+    title: issue.title,
+    body: issue.body.length > 6000 ? issue.body.slice(0, 6000) + "\n\n…" : issue.body,
+  });
+  const manual_url = "https://github.com/" + repo + "/issues/new?" + params;
+  if (b.send !== true) {
+    let similar = [];
+    try {
+      similar = env.FEEDBACK ? await env.FEEDBACK.similar(title) : [];
+    } catch {}
+    return { issue, repo, public: true, similar, manual_url };
+  }
+  const sent = env.FEEDBACK ? await env.FEEDBACK.create(issue) : { reason: "Envoi direct indisponible ici." };
+  return sent.url
+    ? { sent: true, url: sent.url, repo }
+    : { sent: false, reason: sent.reason, manual_url, repo };
+}
 // Nom de l'arbitre sur cette machine : réglé dans les paramètres, sinon celui de git.
 async function me(db, env = {}) {
   const row = await first(db, "SELECT value FROM local_settings WHERE key='name'");
@@ -1646,6 +1700,28 @@ async function repoApply(db, p, ops) {
   return { errors };
 }
 const toolDefs = [
+  {
+    name: "report_arbitr_feedback",
+    description:
+      "Remonter au développeur d'arbitr une remarque, une suggestion ou un problème sur arbitr lui-même (son interface, ses outils, ses consignes), jamais sur le projet. Crée une issue publique sur GitHub. send=false : texte exact de l'issue (contexte technique joint) et issues proches, à montrer à l'utilisateur ; send=true seulement après son accord explicite sur ce texte. Si l'envoi direct échoue, manual_url permet de créer l'issue soi-même.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["Bug", "Suggestion", "Remarque"] },
+        title: { type: "string", description: "Résumé court, sans contenu du projet." },
+        description: {
+          type: "string",
+          description:
+            "Le retour, formulé de façon générique : pas de contenu du projet (sources, cartes, noms de clients ou de personnes) sans accord explicite de l'utilisateur.",
+        },
+        steps: { type: "string", description: "Bug : étapes pour le reproduire." },
+        expected: { type: "string", description: "Bug : comportement attendu." },
+        actual: { type: "string", description: "Bug : comportement constaté, message d'erreur compris." },
+        send: { type: "boolean", description: "false pour l'aperçu, true pour créer l'issue après accord." },
+      },
+      required: ["kind", "title", "description", "send"],
+    },
+  },
   exportTool(
     "list_pending_code_checks",
     "Lister les cartes sélectionnées à comparer au code du projet.",
@@ -1964,7 +2040,12 @@ Exporter les tickets vers un outil de suivi
 - list_ready_tickets donne la destination du projet (outil, cible, consignes) et les tickets prêts. Crée les tickets uniquement à cette destination, en respectant ses consignes, avec le connecteur de l'outil ; sans connecteur, fournis les tickets à copier.
 - Si aucune destination n'est configurée, demande à l'utilisateur où envoyer les tickets, vérifie ton accès, puis enregistre la destination avec set_ticket_destination. Ne change une destination existante qu'à la demande explicite de l'utilisateur. Pour un outil autre que GitHub Issues ou GitLab Issues, renseigne aussi agent_tools avec les outils qui te servent à lire et créer les tickets (par exemple mcp__linear) : l'export en un clic depuis arbitr les utilisera.
 - Pour chaque ticket : génère un operation_id unique et garde-le ; claim_ticket_export (réservation de 15 minutes, renouvelable avec le même operation_id) ; cherche le marqueur retourné (Arbitr:ID) dans la destination et réutilise le ticket existant ; sinon crée-le avec titre, contenu, commentaire, priorité, parties prenantes, périmètre, livraison, source et marqueur ; une fois la création vérifiée, confirm_ticket_export avec tool, reference et url. En cas de résultat incertain, réconcilie avec le marqueur avant toute nouvelle création.
-- Termine par les références confirmées et les tickets à reprendre.`;
+- Termine par les références confirmées et les tickets à reprendre.
+
+Retours sur arbitr
+- Quand l'utilisateur fait une remarque, une suggestion ou une plainte sur arbitr lui-même (interface, outils, consignes, fonctionnement), ou quand un outil arbitr se comporte de façon inattendue, propose-lui en une phrase de le remonter au développeur d'arbitr. Pas pour une question sur le contenu de son projet. Une seule proposition par sujet ; s'il refuse, n'insiste pas.
+- S'il accepte : formule le retour de façon générique, sans contenu du projet (sources, cartes, noms de clients ou de personnes) sauf accord explicite ; appelle report_arbitr_feedback avec send=false, montre-lui le titre et le texte exacts, signale les issues proches, et précise que l'issue sera publique. Appelle send=true seulement après son accord sur ce texte.
+- Donne ensuite le lien de l'issue créée ; si l'envoi direct a échoué, donne manual_url et la raison.`;
 async function mcp(db, b, env = {}) {
   const reply = (result) => json({ jsonrpc: "2.0", id: b.id, result });
   if (b.method === "initialize")
@@ -1995,6 +2076,7 @@ async function mcp(db, b, env = {}) {
         result = await claimNextCheck(db, a);
       else if (name === "renew_code_check") result = await renewCheck(db, a);
       else if (name === "report_runner_agent") result = await reportRunnerAgent(db, a);
+      else if (name === "report_arbitr_feedback") result = await feedback(db, a.project, a, env, "agent");
       else if (name === "fail_code_check") result = await failCheck(db, a);
       else if (name === "list_ready_tickets") {
         await project(db, a.project);
@@ -2148,6 +2230,7 @@ export default {
         return json(await requestCheck(db, p, str(b.id, "carte", 250)));
       if (path === "/api/review") return json(await review(db, p, b, env));
       if (path === "/api/tickets/create") return json(await createTicket(db, p, b));
+      if (path === "/api/feedback") return json(await feedback(db, p, b, env, "ui"));
       if (path === "/api/tickets/remove") return json(await removeTicket(db, p, b));
       if (path === "/api/wiki/create") return json(await createFiche(db, p, b, env));
       if (path === "/api/wiki/update") return json(await reviseFiche(db, p, b, env));

@@ -68,6 +68,15 @@ Depuis le **Wiki**, une fiche peut être révisée ; la version publiée reste e
 
 Les **vues** Maturité, Périmètre et Livraison rangent en colonnes les fiches du wiki (avec ou sans ticket), et en option les cartes à trancher. Elles se filtrent par partie prenante. Les cartes y sont triées par priorité. Déplacer une carte vers une autre colonne change sa propriété (glisser-déposer, ou Alt+← / Alt+→) ; pour une fiche du wiki, c’est une nouvelle révision, et une mise à jour en attente sur cette fiche suit le changement.
 
+## Retours sur arbitr
+
+Une remarque, une suggestion ou un problème sur arbitr lui-même devient une issue publique dans [CyrilAnac/arbitr](https://github.com/CyrilAnac/arbitr/issues) :
+
+- **Par l’agent** : quand on lui fait une remarque sur arbitr, il propose de la remonter, rédige l’issue (`report_arbitr_feedback`), montre le texte exact et les issues proches, et ne publie qu’après accord. Il n’y met pas de contenu du projet sans accord explicite.
+- **Par l’interface** : bouton « Retour » dans l’en-tête, avec un aperçu avant publication. Une erreur inattendue affichée dans l’interface propose « Signaler ».
+
+L’issue porte un contexte technique : versions d’arbitr et de Node, système, agent, et depuis l’interface la vue et le navigateur. Elle est créée avec la GitHub CLI (`gh`, connectée) ; sans elle, un lien ouvre le formulaire de création pré-rempli sur GitHub.
+
 ## Raccourcis clavier
 
 « ? », ou le bouton « ? » en haut à droite, affiche la liste. Dans une pile : ← / → pour changer de carte, W (Wiki), T (Wiki + ticket), X (Écarter), S (Enregistrer). Partout : / pour la recherche de la page. Dans les vues et les paramètres, les raccourcis visent la carte ou la valeur sous la souris, sinon celle sélectionnée avec Tab : Alt+← / Alt+→ pour la déplacer, Entrée pour ouvrir une carte. Après un déplacement au clavier, la même carte reste visée tant que la souris ne bouge pas. Les raccourcis à une touche sont inactifs pendant une saisie.

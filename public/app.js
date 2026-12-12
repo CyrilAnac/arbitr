@@ -44,6 +44,7 @@ const paths = {
   box: "m3 7 9-4 9 4v10l-9 4-9-4z M3 7l9 4 9-4 M12 11v10",
   users: "M12 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M3 20c0-3 3-5 6-5s6 2 6 5 M16 5a3 3 0 0 1 0 6 M18 15c2 .6 3 2.2 3 5",
   flag: "M5 21V4 M5 4h12l-2.5 4L17 12H5",
+  megaphone: "M3 10v4 M3 10l12-5v14L3 14 M7 15v4h3v-3 M18 9.5a3 3 0 0 1 0 5",
   arrow: "M5 12h14 M13 6l6 6-6 6",
 };
 const icon = (name, cls = "") =>
@@ -251,8 +252,9 @@ async function api(url, body) {
     );
     text = await r.text();
   } catch {
-    throw Error(
-      "Connexion à arbitr interrompue. Vérifie que le serveur est lancé, puis réessaie.",
+    throw Object.assign(
+      Error("Connexion à arbitr interrompue. Vérifie que le serveur est lancé, puis réessaie."),
+      { status: 0 },
     );
   }
   let result;
@@ -280,10 +282,11 @@ async function load() {
   data = d;
   render();
 }
-function toast(msg) {
-  $("#toast").textContent = msg;
+// action : bouton joint au message (HTML), qui laisse le message affiché plus longtemps.
+function toast(msg, action = "") {
+  $("#toast").innerHTML = h(msg) + action;
   clearTimeout(timer);
-  timer = setTimeout(() => ($("#toast").textContent = ""), 3500);
+  timer = setTimeout(() => ($("#toast").innerHTML = ""), action ? 10000 : 3500);
 }
 function go(v, sourceId = "") {
   document.body.classList.remove("side-open");
@@ -378,6 +381,9 @@ function render() {
     views[view][0] +
     '</b></div><div class="top-actions">' +
     agentStatus() +
+    '<button class="feedback-button" data-act="feedback" aria-label="Retour sur arbitr : bug, suggestion, remarque">' +
+    icon("megaphone") +
+    "Retour</button>" +
     '<button class="help-key" data-act="shortcuts" aria-label="Raccourcis clavier" aria-keyshortcuts="?">?</button></div>';
   main();
 }
@@ -1719,9 +1725,86 @@ function modal(title, body) {
 function closeModal() {
   $("#dialog").close();
 }
+// Erreur inattendue (serveur ou interface, pas une saisie refusée) : elle peut
+// être signalée au développeur d'arbitr.
+let lastError = "";
 function warn(e) {
-  if ($("#dialog").open && $("#err")) $("#err").textContent = e.message;
-  else toast(e.message);
+  if ($("#dialog").open && $("#err")) {
+    $("#err").textContent = e.message;
+    return;
+  }
+  const unexpected = e.status === undefined || e.status >= 500;
+  lastError = unexpected ? e.message : "";
+  toast(
+    e.message,
+    unexpected ? '<button class="toast-action" data-act="feedback" data-from-error="1">Signaler</button>' : "",
+  );
+}
+// Retour sur arbitr : formulaire, aperçu exact de l'issue publique, envoi.
+let feedbackDraft = null;
+function feedbackModal(draft) {
+  feedbackDraft = draft;
+  modal(
+    "Retour sur arbitr",
+    '<div class="field"><span>Type</span>' +
+      segmented("feedback-kind", ["Bug", "Suggestion", "Remarque"], draft.kind) +
+      "</div>" +
+      '<label class="field"><span>Titre</span><input id="fb-title" class="full" maxlength="200" value="' +
+      h(draft.title) +
+      '"></label><label class="field"><span>Description</span><textarea id="fb-description" rows="6">' +
+      h(draft.description) +
+      '</textarea></label><p class="meta">Issue publique sur GitHub · contexte technique joint : versions d’arbitr et de Node, système, agent, vue « ' +
+      h(draft.context.view) +
+      " », navigateur</p>" +
+      '<div class="actions"><button class="primary" data-act="feedback-preview">' +
+      icon("megaphone") +
+      "Aperçu de l’issue</button></div>",
+  );
+}
+function readFeedback() {
+  const draft = {
+    ...feedbackDraft,
+    kind: $('#dialog input[name="feedback-kind"]:checked')?.value || "Bug",
+    title: $("#fb-title").value.trim(),
+    description: $("#fb-description").value.trim(),
+  };
+  if (!draft.title || !draft.description) throw Error("Renseigne le titre et la description.");
+  return draft;
+}
+function feedbackPreview(r) {
+  modal(
+    "Aperçu de l’issue",
+    '<p class="meta">Publique · github.com/' +
+      h(r.repo) +
+      '</p><h3 class="issue-title">' +
+      h(r.issue.title) +
+      '</h3><pre class="issue-preview">' +
+      h(r.issue.body) +
+      "</pre>" +
+      (r.similar.length
+        ? '<div class="label">Issues proches</div><ul class="issue-similar">' +
+          r.similar
+            .map(
+              (x) =>
+                '<li><a href="' +
+                h(x.url) +
+                '" target="_blank" rel="noopener noreferrer">#' +
+                x.number +
+                " " +
+                h(x.title) +
+                '</a> <span class="meta">' +
+                (x.state === "OPEN" ? "ouverte" : "fermée") +
+                "</span></li>",
+            )
+            .join("") +
+          "</ul>"
+        : "") +
+      '<div class="actions"><button class="button" data-act="feedback-edit">' +
+      icon("edit") +
+      'Modifier</button><button class="primary" data-act="feedback-send">' +
+      icon("megaphone") +
+      "Publier l’issue</button></div>",
+  );
 }
 async function sourceModal(id) {
   const s = await api(
@@ -2240,6 +2323,52 @@ document.addEventListener("click", async (e) => {
       case "shortcuts":
         shortcutsModal();
         break;
+      case "feedback":
+        feedbackModal({
+          kind: d.fromError ? "Bug" : "Suggestion",
+          title: "",
+          description: d.fromError && lastError ? "Erreur affichée : « " + lastError + " »" : "",
+          context: { view: views[view][0], browser: navigator.userAgent },
+        });
+        break;
+      case "feedback-edit":
+        feedbackModal(feedbackDraft);
+        break;
+      case "feedback-preview": {
+        busy = true;
+        const draft = readFeedback();
+        const r = await api("/api/feedback", { ...draft, send: false });
+        feedbackDraft = draft;
+        feedbackPreview(r);
+        break;
+      }
+      case "feedback-send": {
+        busy = true;
+        const r = await api("/api/feedback", { ...feedbackDraft, send: true });
+        if (r.sent) {
+          modal(
+            "Issue publiée",
+            '<p><a href="' +
+              h(r.url) +
+              '" target="_blank" rel="noopener noreferrer">' +
+              h(r.url) +
+              "</a></p>",
+          );
+          feedbackDraft = null;
+          toast("Retour publié sur GitHub.");
+        } else
+          modal(
+            "Envoi direct impossible",
+            '<p class="meta">' +
+              h(r.reason || "") +
+              '</p><div class="actions"><a class="primary" href="' +
+              h(r.manual_url) +
+              '" target="_blank" rel="noopener noreferrer">' +
+              icon("megaphone") +
+              "Créer l’issue sur GitHub</a></div>",
+          );
+        break;
+      }
       case "menu":
         document.body.classList.toggle("side-open");
         break;
