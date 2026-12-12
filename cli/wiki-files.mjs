@@ -14,24 +14,39 @@ import { slug } from "./project.mjs";
 const yaml = (v) => JSON.stringify(String(v ?? ""));
 const noteLabel = "**Note d'arbitrage :** ";
 
-// e : { id, revision, title, body, category, version, scope, comment, source: { title, url, quote } }
+const sourceLabel = "**Source :** ";
+const parties = (v) => (Array.isArray(v) ? v : JSON.parse(v || "[]"));
+// Dernier ticket exporté : { tool, ref, url, at } en base, clés françaises dans le fichier.
+const ticketOf = (v) => (typeof v === "string" ? JSON.parse(v) : v || null);
+const newer = (a, b) => !!a && (!b || a.at > b.at);
+
+// e : { id, revision, title, body, category, maturity, priority, stakeholders,
+//       scope, delivery, comment, external_ticket, source: { title, url, quote } }
 export function render(e) {
   const lines = [
     "---",
     "arbitr: " + e.id,
     "revision: " + e.revision,
     "categorie: " + yaml(e.category),
-    "version: " + yaml(e.version),
+    "maturite: " + yaml(e.maturity),
+    "priorite: " + yaml(e.priority),
+    "parties: " + JSON.stringify(parties(e.stakeholders)),
     "perimetre: " + yaml(e.scope),
-    "source: " + yaml(e.source.title),
   ];
+  if (e.scope === "Inclus") lines.push("livraison: " + yaml(e.delivery));
+  lines.push("source: " + yaml(e.source.title));
   if (e.source.url) lines.push("lien: " + yaml(e.source.url));
+  const t = ticketOf(e.external_ticket);
+  if (t)
+    lines.push("ticket: " + JSON.stringify({ outil: t.tool, reference: t.ref, lien: t.url || "", date: t.at }));
   lines.push("---", "", "# " + e.title, "", e.body, "");
-  lines.push(
-    ...e.source.quote.split("\n").map((l) => "> " + l),
-    "> — " + e.source.title,
-    "",
-  );
+  if (e.source.quote)
+    lines.push(
+      ...e.source.quote.split("\n").map((l) => "> " + l),
+      "> — " + e.source.title,
+      "",
+    );
+  else lines.push(sourceLabel + e.source.title, "");
   if (e.comment) lines.push(noteLabel + e.comment, "");
   return lines.join("\n");
 }
@@ -45,7 +60,7 @@ export function parse(text) {
     const i = line.indexOf(":");
     if (i < 0) continue;
     let v = line.slice(i + 1).trim();
-    if (v.startsWith('"'))
+    if (v.startsWith('"') || v.startsWith("[") || v.startsWith("{"))
       try {
         v = JSON.parse(v);
       } catch {}
@@ -57,7 +72,8 @@ export function parse(text) {
   const rest = lines.slice(t + 1);
   const q = rest.findIndex((l) => l.startsWith(">"));
   const n = rest.findIndex((l) => l.startsWith(noteLabel));
-  const bodyEnd = [q, n].filter((i) => i >= 0).reduce((a, b) => Math.min(a, b), rest.length);
+  const sl = rest.findIndex((l) => l.startsWith(sourceLabel));
+  const bodyEnd = [q, n, sl].filter((i) => i >= 0).reduce((a, b) => Math.min(a, b), rest.length);
   const quoteLines = [];
   for (let i = q; q >= 0 && i < rest.length && rest[i].startsWith(">"); i++)
     quoteLines.push(rest[i].replace(/^> ?/, ""));
@@ -68,19 +84,31 @@ export function parse(text) {
     title: t >= 0 ? lines[t].slice(2).trim() : "",
     body: rest.slice(0, bodyEnd).join("\n").trim(),
     category: meta.categorie,
-    version: meta.version,
-    scope: meta.perimetre,
+    // Propriété absente (fiche d'une version antérieure) : celle de la base.
+    maturity: meta.maturite,
+    priority: meta.priorite,
+    stakeholders: meta.parties === undefined ? undefined : parties(meta.parties),
+    scope: meta.perimetre === "Hors devis" ? "Non inclus" : meta.perimetre,
+    delivery: meta.livraison ?? meta.version,
     source: meta.source,
     url: meta.lien || "",
     quote: quoteLines.join("\n"),
     comment: n >= 0 ? rest[n].slice(noteLabel.length).trim() : "",
+    ticket:
+      meta.ticket && typeof meta.ticket === "object"
+        ? { tool: meta.ticket.outil, ref: meta.ticket.reference, url: meta.ticket.lien || "", at: meta.ticket.date }
+        : null,
   };
 }
 
+// b : fiche lue dans le dépôt ; une propriété qu'elle ne porte pas ne compte pas.
 const sameFields = (a, b) =>
-  ["title", "body", "category", "version", "scope", "comment", "quote"].every(
-    (k) => (a[k] || "") === (b[k] || ""),
-  );
+  ["title", "body", "category", "maturity", "priority", "scope", "comment", "quote"].every(
+    (k) => b[k] === undefined || (a[k] || "") === (b[k] || ""),
+  ) &&
+  (b.scope !== "Inclus" || b.delivery === undefined || a.delivery === b.delivery) &&
+  (b.stakeholders === undefined ||
+    JSON.stringify(parties(a.stakeholders)) === JSON.stringify(b.stakeholders));
 const asEntry = (r) => ({
   ...r,
   source: { title: r.source_title, url: r.source_url, quote: r.quote },
@@ -119,6 +147,11 @@ async function run({ root, config, call }, log = () => {}) {
     const e = asEntry(row),
       f = fiches.get(e.id);
     known.add(e.id);
+    // Ticket exporté ailleurs (reçu par git) : le plus récent l'emporte.
+    if (f && newer(f.ticket, ticketOf(e.external_ticket))) {
+      ops.push({ op: "ticket", id: e.id, ticket: f.ticket });
+      e.external_ticket = f.ticket;
+    }
     // Le dépôt a reçu une révision plus récente que celle validée ici (git pull
     // pendant l'arbitrage) : la version du dépôt l'emporte.
     if (f && e.synced_rev != null && f.revision > e.synced_rev && f.revision >= e.revision) {
@@ -145,6 +178,12 @@ async function run({ root, config, call }, log = () => {}) {
     const open = edits.filter((x) => x.target === e.id && x.status === "pending");
     if (render(e) === f.text) {
       for (const x of open) ops.push({ op: "cancel", proposal: x.id });
+      continue;
+    }
+    // Même contenu dans un autre format (fiche écrite par une version
+    // antérieure) : on réécrit le fichier, sans retouche à arbitrer.
+    if (sameFields(e, f) && !open.length) {
+      writes.push(e);
       continue;
     }
     const same = edits.find(

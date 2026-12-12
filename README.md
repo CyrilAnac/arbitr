@@ -37,20 +37,51 @@ Une seule interface tourne par dépôt : un second lancement réutilise la premi
 
 À la connexion, le serveur MCP transmet à l’agent les consignes d’arbitr : format des cartes, citations, catégories, révision d’une fiche, vérification du code et export des tickets. Dans un dépôt, le projet est implicite. Outils : `read_wiki`, `submit_proposals`, `list_pending_code_checks`, `report_code_check`, `list_ready_tickets`, `claim_ticket_export`, `confirm_ticket_export`, ainsi que `claim_next_code_check`, `renew_code_check`, `fail_code_check` et `report_runner_agent` pour le runner.
 
-Exemple : « Ajoute à arbitr le compte rendu de l’atelier d’hier. » L’agent propose une carte par information utile, chacune avec une citation exacte du document. Les cartes arrivent dans un nouveau paquet de la salle d’arbitrage.
+Exemple : « Ajoute à arbitr le compte rendu de l’atelier d’hier. » L’agent propose une carte par information utile, chacune avec une citation exacte du document et ses propriétés quand la source les indique. Les cartes arrivent dans une nouvelle pile du backlog.
+
+## Propriétés d’une carte
+
+- **Type** : règle métier, décision métier, glossaire ou question.
+- **Maturité** : réflexion, décidé, prêt à implémenter.
+- **Priorité** : P1, P2, P3 par défaut.
+- **Parties prenantes** : une ou plusieurs.
+- **Périmètre** : inclus, non inclus ou à préciser.
+- **Livraison** : V1, V2, V3 par défaut, seulement pour un périmètre inclus.
+
+Les priorités, livraisons, parties prenantes et catégories de sources se règlent dans **Paramètres**. Leur ordre se change par glisser-déposer. Elles sont enregistrées dans `arbitr.config.json` (`priorities`, `deliveries`, `stakeholders`, `sourceKinds`) et partagées avec l’équipe par git. Une valeur retirée des paramètres reste sur les cartes qui la portent. Le schéma de `submit_proposals` propose aux agents les valeurs des paramètres, et le serveur refuse les autres.
 
 ## Arbitrer
 
-Chaque source forme un paquet. Dans un paquet, les cartes s’empilent ; les flèches du clavier passent d’une carte à l’autre. Pour chaque carte : vérifier l’extrait, modifier si besoin le contenu et la catégorie, choisir la version, le périmètre et les destinations, puis valider ou écarter. « Enregistrer » garde un brouillon.
+**Arbitrage** montre le backlog : une pile par source qui a encore des cartes à trancher. Dans une pile, les cartes s’empilent ; les flèches du clavier passent d’une carte à l’autre. Pour chaque carte : vérifier l’extrait, modifier si besoin le contenu et le type, régler les propriétés, puis choisir la sortie. « Enregistrer » garde un brouillon. Une pile disparaît du backlog quand toutes ses cartes sont traitées ; elle reste consultable depuis Sources.
 
-- **Wiki du projet** : la carte devient une fiche, ou une nouvelle révision d’une fiche existante.
-- **Préparer un ticket** : la carte rejoint « Tickets à exporter », indépendamment du wiki.
+- **Wiki** : la carte devient une fiche, ou une nouvelle révision d’une fiche existante.
+- **Wiki + ticket** : la même chose, avec un ticket pour l’implémenter.
+- **Écarter**.
 
-Depuis le wiki, une fiche peut être révisée ; la version publiée reste en place pendant l’arbitrage.
+Un ticket part toujours d’une fiche du wiki, et une fiche a au plus un ticket ouvert. On en crée aussi depuis une fiche (« Créer un ticket ») ou à la création d’une fiche. Tant qu’il n’est pas exporté, le ticket montre la version courante de sa fiche ; une fois exporté, il garde la version envoyée.
+
+**Tickets** sépare les tickets « Prêt à implémenter », prêts à exporter, de ceux à retravailler. Retravailler un ticket, c’est modifier sa fiche : chaque enregistrement en fait une nouvelle révision. « Retirer le ticket » laisse la fiche dans le wiki. Seul un ticket prêt s’exporte.
+
+Depuis le **Wiki**, une fiche peut être révisée ; la version publiée reste en place pendant l’arbitrage. « Nouvelle fiche » publie directement une fiche, rattachée à une source existante (extrait facultatif, vérifié dans la source) ou à la source du jour « Arbitrage <nom> – <date> », qui regroupe les fiches créées ce jour-là. Le nom de l’arbitre vient de `git config user.name` et se change dans Paramètres, pour cette machine seulement.
+
+**Sources** regroupe les documents clés, puis les sources par catégorie. **Journal** liste les révisions des fiches, avec ce qui a changé d’une révision à l’autre, les cartes écartées, et les tickets créés et exportés.
+
+Les **vues** Maturité, Périmètre et Livraison rangent en colonnes les fiches du wiki (avec ou sans ticket), et en option les cartes à trancher. Elles se filtrent par partie prenante. Les cartes y sont triées par priorité. Déplacer une carte vers une autre colonne change sa propriété (glisser-déposer, ou Alt+← / Alt+→) ; pour une fiche du wiki, c’est une nouvelle révision, et une mise à jour en attente sur cette fiche suit le changement.
+
+## Raccourcis clavier
+
+« ? », ou le bouton « ? » en haut à droite, affiche la liste. Dans une pile : ← / → pour changer de carte, W (Wiki), T (Wiki + ticket), X (Écarter), S (Enregistrer). Partout : / pour la recherche de la page. Dans les vues et les paramètres, les raccourcis visent la carte ou la valeur sous la souris, sinon celle sélectionnée avec Tab : Alt+← / Alt+→ pour la déplacer, Entrée pour ouvrir une carte. Après un déplacement au clavier, la même carte reste visée tant que la souris ne bouge pas. Les raccourcis à une touche sont inactifs pendant une saisie.
 
 ## Le wiki dans le dépôt
 
-Le travail d’arbitrage (sources, cartes, brouillons, vérifications) reste dans `.arbitr/`, qui n’est pas versionné. Les fiches validées vivent dans `docs/arbitr/`, une par fichier Markdown, avec leur citation et un index `README.md`. Ce dossier fait foi pour le wiki publié : il se partage par git, et les agents le lisent comme le reste du code. On committe ces fichiers quand on le souhaite, par exemple avec la modification de code qui les concerne.
+Le travail d’arbitrage (sources, cartes, brouillons, vérifications) reste dans `.arbitr/`, qui n’est pas versionné. Les fiches validées vivent dans `docs/arbitr/`, une par fichier Markdown, avec leurs propriétés en en-tête (`maturite`, `priorite`, `parties`, `perimetre`, `livraison`), leur citation et un index `README.md`. Une fiche écrite par une version antérieure (`version`, « Hors devis ») reste lisible et est réécrite au nouveau format, sans retouche à arbitrer.
+
+Ce qui est partagé passe par ces fichiers :
+
+- **Historique** : chaque fiche affiche ses révisions. Celles qui ont été commitées viennent de git (`git log` du fichier, avec l’auteur et le commit) et sont les mêmes pour toute l’équipe ; celles validées ici et pas encore commitées sont marquées « non commitée », celles remplacées avant d’être commitées « jamais commitée ». Hors d’un dépôt git, seul l’historique local est affiché.
+- **Ticket exporté** : sa référence est écrite dans l’en-tête de la fiche (`ticket: {"outil", "reference", "lien", "date"}`), sans nouvelle révision. Reçue par git, la référence la plus récente l’emporte.
+
+Le reste (sources, cartes à trancher ou écartées, tickets pas encore exportés, journal) est le travail d’arbitrage de chacun et reste dans `.arbitr/`. Ce dossier fait foi pour le wiki publié : il se partage par git, et les agents le lisent comme le reste du code. On committe ces fichiers quand on le souhaite, par exemple avec la modification de code qui les concerne.
 
 arbitr suit ce dossier tant que l’interface est ouverte, et le relit à chaque démarrage :
 
@@ -89,7 +120,7 @@ La destination des tickets est fixée une fois pour le projet, dans `arbitr.conf
 }
 ```
 
-Tant qu’elle n’est pas configurée, l’agent ne peut pas exporter : il demande où envoyer les tickets, en proposant les issues du dépôt git d’origine s’il est sur GitHub ou GitLab, vérifie qu’il y a accès, puis l’enregistre (`set_ticket_destination`). On peut aussi l’écrire à la main. Arbitrer une carte vers un ticket reste possible sans destination ; le ticket attend dans « Tickets à exporter ».
+Tant qu’elle n’est pas configurée, l’agent ne peut pas exporter : il demande où envoyer les tickets, en proposant les issues du dépôt git d’origine s’il est sur GitHub ou GitLab, vérifie qu’il y a accès, puis l’enregistre (`set_ticket_destination`). On peut aussi l’écrire à la main. Elle se règle aussi dans Paramètres. Créer un ticket reste possible sans destination ; il attend dans « Tickets ».
 
 ### Export en un clic
 
@@ -105,7 +136,7 @@ L’agent n’a accès qu’aux outils de la destination :
 
 Avec un agent connecté à arbitr et au connecteur de l’outil : « Exporte les tickets prêts. » L’agent réserve chaque ticket, cherche son marqueur stable (`Arbitr:ID`) dans la destination, le crée si besoin en suivant les consignes, puis enregistre la référence et le lien dans arbitr. Les réservations expirent après 15 minutes.
 
-Pour un transfert manuel, ouvrir « Tickets à exporter », copier le contenu, créer le ticket puis saisir sa référence. L’historique conserve le contenu validé au moment de la demande d’export.
+Pour un transfert manuel, ouvrir « Tickets », copier le contenu, créer le ticket puis saisir sa référence. L’historique conserve le contenu validé au moment de la demande d’export.
 
 ## Développement
 
@@ -113,4 +144,4 @@ L’interface se trouve dans `public/`, le serveur dans `server/`, les migration
 
 Pour essayer une modification, lancer `npx arbitr` dans un dépôt qui installe ce dossier (`npm install --save-dev ../arbitr`), par exemple le projet d’essai `portail-client`, après `npm run build`.
 
-Le schéma de la base est dans une seule migration, `drizzle/0000_schema.sql`. Les évolutions suivantes s’ajoutent en nouvelles migrations numérotées. Une base `.arbitr/` créée par une version antérieure au schéma actuel est refusée avec un message : arrêter les processus arbitr du dépôt (interface et serveur MCP de l’agent), puis supprimer le dossier ; le wiki publié est relu depuis `docs/arbitr/`.
+Le schéma de la base part de `drizzle/0000_schema.sql` ; les évolutions s’ajoutent en nouvelles migrations numérotées et s’appliquent au démarrage. Une base `.arbitr/` créée par une version antérieure au schéma actuel est refusée avec un message : arrêter les processus arbitr du dépôt (interface et serveur MCP de l’agent), puis supprimer le dossier ; le wiki publié est relu depuis `docs/arbitr/`.

@@ -36,7 +36,7 @@ test("import, validation, wiki, export de tickets et mise à jour concurrente", 
   await review(x, "pending", { comment: "À vérifier" });
   await review(x, "approved", {}, 409);
   [x] = (await state()).proposals;
-  await review(x, "approved");
+  await review(x, "approved", { maturity: "Prêt à implémenter" });
   await review(x, "approved", {}, 409);
   let [entry] = await wiki();
   assert.equal(entry.comment, "À vérifier");
@@ -59,7 +59,7 @@ test("import, validation, wiki, export de tickets et mise à jour concurrente", 
   assert.deepEqual((await state()).ticketDestination, { tool: "Outil test", target: "PM" });
   assert.deepEqual((await mcp("list_ready_tickets", {})).destination, { tool: "Outil test", target: "PM" });
   const [ticket] = await ready();
-  assert.equal(ticket.id, x.id);
+  assert.equal(ticket.entry_id, entry.id);
   assert.equal(ticket.comment, "À vérifier");
   assert.equal(ticket.quote, point.quote);
   const claim = { id: ticket.id, operation_id: "op-a" };
@@ -94,12 +94,21 @@ test("import, validation, wiki, export de tickets et mise à jour concurrente", 
   const pending = (await state()).proposals.filter(
     (x) => x.status === "pending",
   );
-  await review(pending[0], "approved", { ticket: false });
-  await review(pending[1], "approved", {}, 409);
+  // Une mise à jour de fiche peut ouvrir un nouveau ticket : l'ancien est exporté.
+  await review(pending[0], "approved", { wiki: false }, 400);
+  await review(pending[0], "approved");
+  await review(pending[1], "approved", { ticket: false }, 409);
   assert.equal((await wiki()).length, 1);
   assert.equal((await wiki())[0].title, pending[0].title);
-  assert.equal((await state()).tickets.length, 1);
-  assert.equal((await state()).tickets[0].title, point.title);
+  const tickets = (await state()).tickets;
+  // Le ticket exporté garde la version envoyée ; le nouveau suit la fiche.
+  assert.deepEqual(
+    tickets.map((x) => [x.title, x.status, x.entry_id]),
+    [
+      [point.title, "exported", entry.id],
+      [pending[0].title, "ready", entry.id],
+    ],
+  );
   assert.deepEqual(await ready(), []);
   await review(pending[1], "rejected");
   const tools = await call("/mcp", {
@@ -119,20 +128,30 @@ test("import, validation, wiki, export de tickets et mise à jour concurrente", 
   const ticketOnly = (await state()).proposals.find(
     (x) => x.title === "Seulement un ticket",
   );
-  await review(ticketOnly, "approved", { wiki: false });
-  assert.equal((await wiki()).length, 1);
-  await mcp("claim_ticket_export", { id: ticketOnly.id, operation_id: "lost" });
+  await review(ticketOnly, "approved", { wiki: false }, 400);
+  await review(ticketOnly, "approved");
+  assert.equal((await wiki()).length, 2);
+  // À retravailler : ni proposé aux agents, ni réservable.
+  assert.deepEqual(await ready(), []);
+  const rework = (await state()).tickets.find((t) => t.title === "Seulement un ticket");
+  await mcp("claim_ticket_export", { id: rework.id, operation_id: "early" }, true);
+  await call("/api/wiki/update", {
+    entry: rework.entry_id,
+    base_rev: rework.entry_rev,
+    changes: { maturity: "Prêt à implémenter" },
+  });
+  await mcp("claim_ticket_export", { id: rework.id, operation_id: "lost" });
   db.prepare("UPDATE ticket_exports SET expires=? WHERE id=?")
-    .bind("2000-01-01", ticketOnly.id)
+    .bind("2000-01-01", rework.id)
     .run();
-  assert.equal((await ready())[0].id, ticketOnly.id);
+  assert.equal((await ready())[0].id, rework.id);
   await mcp("claim_ticket_export", {
-    id: ticketOnly.id,
+    id: rework.id,
     operation_id: "retry",
   });
   await mcp(
     "confirm_ticket_export",
-    { ...receipt, id: ticketOnly.id, operation_id: "lost" },
+    { ...receipt, id: rework.id, operation_id: "lost" },
     true,
   );
 });

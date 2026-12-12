@@ -11,8 +11,9 @@ arbitr est un paquet npm installé dans le dépôt d'un projet (`npx arbitr init
 - `cli/` : commandes `arbitr` (init, ui, mcp), serveur local, synchronisation du wiki avec `docs/arbitr/`, runner.
 - `cli/runner.mjs` : exécute les travaux lancés depuis l'interface (vérification du code, commentaire IA, export de tickets) avec `claude -p`, en limitant strictement les outils autorisés.
 - `drizzle/` : migrations SQL numérotées, séparées par `--> statement-breakpoint`, appliquées au démarrage. `0000_schema.sql` est le schéma complet ; une évolution s'ajoute en nouvelle migration, sans modifier les précédentes. Toujours lister les colonnes dans les `INSERT`.
+- Carte : `category` (type), `maturity`, `priority`, `stakeholders` (JSON), `scope`, `delivery` (seulement si « Inclus »). Sortie d'une pile : wiki, wiki + ticket ou écartée. Un ticket (`ticket_exports`) part toujours d'une fiche (`entry`) : son contenu est la version courante de la fiche, puis `proposal` (version envoyée) une fois exporté. Listes paramétrables dans `arbitr.config.json` (`env.SETTINGS`), validées par `properties()` dans `server/worker.js`.
 - Un seul projet par instance : celui du dépôt, fourni par le CLI (`env.PROJECT`). Les routes et les outils MCP n'ont pas de paramètre `project`.
-- Données d'un projet : `.arbitr/` (base locale, non versionnée) et `docs/arbitr/*.md` (wiki publié, versionné, fait foi après git).
+- Données d'un projet : `.arbitr/` (base locale, non versionnée) et `docs/arbitr/*.md` (wiki publié, versionné, fait foi après git). Ce qui doit être vu par toute l'équipe passe par ces fichiers : l'historique d'une fiche se lit dans git (`cli/wiki-history.mjs`, `env.HISTORY`), la référence du ticket exporté est dans l'en-tête (`entries.external_ticket`).
 
 ## Travailler
 

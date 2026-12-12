@@ -231,15 +231,32 @@ test("export en un clic : file, réservation, échec, relance, confirmation", as
   const { exportTools } = await import("../cli/runner.mjs");
   const r = await setup(t);
   const a = await r.submit("Export CSV", "On prévoit un export CSV.");
-  await r.approve(a, { wiki: false, ticket: true });
+  await r.approve(a, { ticket: true, maturity: "Prêt à implémenter" });
   const b = await r.submit("Relance par mail", "Une relance part après 7 jours.");
-  await r.approve(b, { wiki: false, ticket: true });
+  await r.approve(b, { ticket: true });
+  const ticketOf = async (card) => (await r.state()).tickets.find((x) => x.title === card.title);
+  const A = (await ticketOf(a)).id,
+    B = (await ticketOf(b)).id;
   const post = async (path, body) => {
     const res = await r.p.call(path, body);
     return { status: res.status, body: await res.json() };
   };
+  // Un ticket à retravailler ne part pas ; il se retravaille dans sa fiche.
+  await r.p.tool("set_ticket_destination", { tool: "GitHub Issues", target: "acme/portail-client" });
+  assert.equal((await post("/api/tickets/export", { ids: [B] })).status, 409);
+  const rework = (await r.state()).tickets.find((x) => x.id === B);
+  assert.equal(rework.maturity, "Réflexion");
+  const ripen = (base_rev) =>
+    post("/api/wiki/update", { entry: rework.entry_id, base_rev, changes: { maturity: "Prêt à implémenter" } });
+  assert.equal((await ripen(rework.entry_rev + 1)).status, 409);
+  assert.equal((await ripen(rework.entry_rev)).status, 200);
+  assert.equal((await r.state()).tickets.find((x) => x.id === B).maturity, "Prêt à implémenter");
+  writeFileSync(
+    join(r.root, "arbitr.config.json"),
+    JSON.stringify({ ...JSON.parse(readFileSync(join(r.root, "arbitr.config.json"), "utf8")), tickets: undefined }),
+  );
   // Sans destination, rien ne part.
-  assert.equal((await post("/api/tickets/export", { ids: [a.id] })).status, 409);
+  assert.equal((await post("/api/tickets/export", { ids: [A] })).status, 409);
   await r.p.tool("set_ticket_destination", { tool: "GitHub Issues", target: "acme/portail-client" });
   assert.deepEqual(exportTools({ tool: "GitHub Issues" }).length, 5);
   assert.deepEqual(exportTools({ tool: "Linear", agentTools: ["mcp__linear"] }), ["mcp__linear"]);
@@ -248,44 +265,44 @@ test("export en un clic : file, réservation, échec, relance, confirmation", as
     /agent_tools/,
   );
 
-  assert.deepEqual((await post("/api/tickets/export", { ids: [a.id, b.id] })).body, { queued: 2 });
+  assert.deepEqual((await post("/api/tickets/export", { ids: [A, B] })).body, { queued: 2 });
   // Les tickets en file ne sont plus proposés à un agent interactif.
   assert.deepEqual((await r.p.tool("list_ready_tickets", {})).tickets, []);
   const first = await r.p.tool("claim_next_ticket_export", { operation_id: "op-1", runner: "test" });
-  assert.equal(first.job.id, a.id);
-  assert.equal(first.job.marker, "Arbitr:" + a.id);
+  assert.equal(first.job.id, A);
+  assert.equal(first.job.marker, "Arbitr:" + A);
   assert.equal(first.destination.target, "acme/portail-client");
   const second = await r.p.tool("claim_next_ticket_export", { operation_id: "op-2", runner: "test" });
-  assert.equal(second.job.id, b.id);
+  assert.equal(second.job.id, B);
   assert.equal((await r.p.tool("claim_next_ticket_export", { operation_id: "op-3" })).job, null);
   let tickets = (await r.state()).tickets;
   assert.deepEqual(tickets.map((x) => x.status), ["claimed", "claimed"]);
 
   // Échec : le ticket reste prêt, avec l'erreur, et n'est pas repris seul.
-  await r.p.tool("fail_ticket_export", { id: a.id, operation_id: "op-1", error: "Accès refusé." });
+  await r.p.tool("fail_ticket_export", { id: A, operation_id: "op-1", error: "Accès refusé." });
   tickets = (await r.state()).tickets;
   assert.equal(tickets[0].status, "ready");
   assert.equal(tickets[0].export_error, "Accès refusé.");
   assert.equal((await r.p.tool("claim_next_ticket_export", { operation_id: "op-4" })).job, null);
   // Relance.
-  await post("/api/tickets/export", { ids: [a.id] });
+  await post("/api/tickets/export", { ids: [A] });
   assert.equal((await r.state()).tickets[0].export_error, null);
   const again = await r.p.tool("claim_next_ticket_export", { operation_id: "op-5" });
-  assert.equal(again.job.id, a.id);
+  assert.equal(again.job.id, A);
 
   // Confirmation par le runner.
   await r.p.tool("confirm_ticket_export", {
-    id: b.id,
+    id: B,
     operation_id: "op-2",
     tool: "GitHub Issues",
     reference: "#12",
     url: "https://github.com/acme/portail-client/issues/12",
   });
-  const done = (await r.state()).tickets.find((x) => x.id === b.id);
+  const done = (await r.state()).tickets.find((x) => x.id === B);
   assert.equal(done.status, "exported");
   assert.equal(done.export_requested, null);
   // Un ticket exporté ne repart pas.
-  assert.equal((await post("/api/tickets/export", { ids: [b.id] })).status, 409);
+  assert.equal((await post("/api/tickets/export", { ids: [B] })).status, 409);
 });
 
 test("documents clés et commentaire IA", async (t) => {
@@ -420,4 +437,102 @@ test("arbitr mcp transmet ses appels à l'interface déjà ouverte", async (t) =
   assert.deepEqual(state.proposals.map((x) => x.title), ["Clôture"]);
   assert.ok(existsSync(join(root, ".arbitr", "arbitr.sqlite")));
   assert.match(logs, /Interface déjà ouverte/);
+});
+
+test("fiche écrite par une version antérieure : réécrite sans retouche à arbitrer", async (t) => {
+  const r = await setup(t);
+  const card = await r.submit("Clôture", "Seul le responsable clôture.");
+  await r.approve(card);
+  await r.sync();
+  const fiche = r.read("cloture.md");
+  const id = fiche.match(/arbitr: (.+)/)[1];
+  const legacy = `---\narbitr: ${id}\nrevision: 1\ncategorie: "Règle métier"\nversion: "À définir"\nperimetre: "À préciser"\nsource: "Atelier"\n---\n\n# Clôture\n\nClôture.\n\n> Seul le responsable clôture.\n> — Atelier\n`;
+  writeFileSync(join(r.dir, "cloture.md"), legacy);
+  await r.sync();
+  assert.equal(r.read("cloture.md"), fiche);
+  assert.deepEqual((await r.state()).proposals.filter((x) => x.status === "pending"), []);
+  // Une vraie différence reste une retouche à arbitrer.
+  writeFileSync(join(r.dir, "cloture.md"), legacy.replace("perimetre: \"À préciser\"", "perimetre: \"Hors devis\""));
+  await r.sync();
+  const [edit] = (await r.state()).proposals.filter((x) => x.status === "pending");
+  assert.equal(edit.scope, "Non inclus");
+});
+
+test("historique d'une fiche lu dans git ; ticket exporté écrit dans la fiche", async (t) => {
+  const r = await setup(t);
+  const git = (...args) => execFileSync("git", args, { cwd: r.root, encoding: "utf8" });
+  git("init", "-q");
+  const commit = (author) => {
+    git("add", "-A");
+    git("-c", "user.name=" + author, "-c", "user.email=test@example.org", "commit", "-q", "-m", "Wiki");
+  };
+  const card = await r.submit("Clôture d'un dossier", "Seul le responsable clôture.");
+  await r.approve(card, { ticket: true, maturity: "Prêt à implémenter" });
+  await r.sync();
+  commit("Alice");
+  const update = async (changes) => {
+    const e = (await r.state()).entries[0];
+    const res = await r.p.call("/api/wiki/update", { entry: e.entry_id, base_rev: e.entry_rev, changes });
+    assert.equal(res.status, 200);
+    await r.sync();
+  };
+  await update({ priority: "P1" });
+  commit("Alice");
+  // Révision 3 validée ici, jamais commitée ; un collègue committe la révision 4.
+  await update({ scope: "Inclus" });
+  const file = "cloture-d-un-dossier.md";
+  writeFileSync(
+    join(r.dir, file),
+    r.read(file).replace("revision: 3", "revision: 4").replace("Clôture d'un dossier.", "Seul le responsable clôture un dossier."),
+  );
+  commit("Bob");
+  await r.sync();
+  const entry = (await r.state()).entries[0];
+  assert.equal(entry.entry_rev, 4);
+  const history = async () => (await r.p.call("/api/wiki/history?entry=" + entry.entry_id)).json();
+  let h = await history();
+  assert.equal(h.git, true);
+  assert.deepEqual(
+    h.revisions.map((v) => [v.rev, v.committed, v.author ?? null, v.origin]),
+    [
+      [4, true, "Bob", "repo"],
+      [3, false, null, "direct"],
+      [2, true, "Alice", "direct"],
+      [1, true, "Alice", "arbitrage"],
+    ],
+  );
+  assert.equal(h.revisions[0].body, "Seul le responsable clôture un dossier.");
+
+  // Ticket exporté : sa référence est écrite dans la fiche, sans nouvelle révision.
+  await r.p.tool("set_ticket_destination", { tool: "GitHub Issues", target: "acme/portail-client" });
+  const [ticket] = (await r.state()).tickets;
+  await r.p.tool("claim_ticket_export", { id: ticket.id, operation_id: "op-1" });
+  await r.p.tool("confirm_ticket_export", {
+    id: ticket.id,
+    operation_id: "op-1",
+    tool: "GitHub Issues",
+    reference: "#12",
+    url: "https://github.com/acme/portail-client/issues/12",
+  });
+  await r.sync();
+  assert.match(r.read(file), /^revision: 4$/m);
+  assert.match(r.read(file), /^ticket: \{"outil":"GitHub Issues","reference":"#12","lien":"https:\/\/github.com\/acme\/portail-client\/issues\/12","date":"[^"]+"\}$/m);
+  assert.equal(await r.sync(), 0);
+  assert.equal((await r.state()).proposals.filter((x) => x.status === "pending").length, 0);
+
+  // Ticket plus récent reçu par git : adopté ; plus ancien : la fiche garde le sien.
+  const withTicket = (ref, date) =>
+    writeFileSync(
+      join(r.dir, file),
+      r.read(file).replace(/^ticket: .*$/m, "ticket: " + JSON.stringify({ outil: "GitHub Issues", reference: ref, lien: "", date })),
+    );
+  withTicket("#15", "2999-01-01T00:00:00.000Z");
+  await r.sync();
+  assert.equal(JSON.parse((await r.state()).entries[0].external_ticket).ref, "#15");
+  assert.match(r.read(file), /"reference":"#15"/);
+  withTicket("#9", "2000-01-01T00:00:00.000Z");
+  await r.sync();
+  assert.equal(JSON.parse((await r.state()).entries[0].external_ticket).ref, "#15");
+  assert.match(r.read(file), /"reference":"#15"/);
+  assert.equal((await r.state()).proposals.filter((x) => x.status === "pending").length, 0);
 });

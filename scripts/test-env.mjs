@@ -7,10 +7,13 @@ export function testEnv(t) {
   const db = database(":memory:");
   t?.after(() => db.close());
   let destination = null;
+  let settings = { stakeholders: ["Client", "Équipe"] };
   const env = {
     DB: db,
     PROJECT: { id: "test", name: "Projet test" },
     TICKETS: { get: () => destination, set: (d) => (destination = d), suggest: () => null },
+    SETTINGS: { get: () => settings, set: (v) => (settings = { ...settings, ...v }) },
+    AUTHOR: "Cyril",
   };
   async function call(path, body, expected = 200) {
     const res = await worker.fetch(

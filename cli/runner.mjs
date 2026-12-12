@@ -67,6 +67,22 @@ const aiSchema = {
   additionalProperties: false,
 };
 
+// Propriétés d'une carte, sur une ligne.
+export function facts(c) {
+  const parties = JSON.parse(c.stakeholders || "[]");
+  return [
+    "Type : " + c.category,
+    "Maturité : " + c.maturity,
+    c.priority ? "Priorité : " + c.priority : "",
+    parties.length ? "Parties prenantes : " + parties.join(", ") : "",
+    "Périmètre : " + c.scope + (c.scope === "Inclus" ? " · Livraison : " + c.delivery : ""),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+const excerptLine = (job) =>
+  job.quote ? `Extrait de la source « ${job.source_title} » : « ${job.quote} »` : `Source : « ${job.source_title} »`;
+
 function aiPrompt(job, docs) {
   const code = job.code_status
     ? `Vérification du code déjà faite : « ${job.code_status} ». Constat : ${job.code_comment}`
@@ -74,9 +90,9 @@ function aiPrompt(job, docs) {
   return `Tu prépares un commentaire pour aider un humain à arbitrer une carte issue d'une réunion ou d'un document client. Tu ne tranches pas à sa place : tu éclaires la décision.
 
 Carte (${job.status === "approved" ? "déjà validée" : "à trancher"}) : ${job.title}
-Catégorie : ${job.category} · Version : ${job.version} · Périmètre : ${job.scope}
+${facts(job)}
 Contenu : ${job.body}
-${job.review_note ? "Note d'arbitrage : " + job.review_note + "\n" : ""}${job.target ? "Cette carte révise la fiche du wiki d'id " + job.target + ".\n" : ""}Extrait de la source « ${job.source_title} » : « ${job.quote} »
+${job.review_note ? "Note d'arbitrage : " + job.review_note + "\n" : ""}${job.target ? "Cette carte révise la fiche du wiki d'id " + job.target + ".\n" : ""}${excerptLine(job)}
 ${code}
 
 Le dossier courant contient :
@@ -89,8 +105,7 @@ Rends :
 - wiki : les fiches liées à la carte (au plus 5), avec relation « Confirme », « Complète », « Contredit » ou « Doublon » et une note d'une phrase. Liste vide si rien n'est lié.
 - documents : ce que disent les documents clés sur ce point (au plus 5), avec une note d'une phrase et quote, une citation exacte et contiguë du document (300 caractères au plus ; vide si aucune). Signale en particulier ce qui est hors devis, contraire au cahier des charges ou non prévu. Liste vide si rien n'est lié.
 - recommendation : « Valider », « À préciser », « Écarter » ou « Sans avis » si les éléments manquent.
-Les valeurs possibles d'une carte sont, pour la version : « À définir », « V1 », « V1.1 », « V2 » ; pour le périmètre du devis : « À préciser », « Inclus », « Hors devis ». N'en propose pas d'autres.
-- summary : ton avis en français, 120 mots maximum. Commence par la conclusion, puis justifie avec le wiki, les documents clés et la vérification du code s'il y en a une. Signale les contradictions, doublons, écarts de périmètre ou de version, et les questions à poser.`;
+- summary : ton avis en français, 120 mots maximum. Commence par la conclusion, puis justifie avec le wiki, les documents clés et la vérification du code s'il y en a une. Signale les contradictions, doublons, écarts de périmètre ou de livraison, une maturité qui ne correspond pas au contenu, et les questions à poser.`;
 }
 
 // Dossier de travail du commentaire IA : wiki publié et documents clés.
@@ -170,9 +185,9 @@ function prompt(job, revision) {
   return `Tu vérifies, en lecture seule, si le dépôt du dossier courant implémente une carte validée lors d'une revue de projet.
 
 Carte : ${job.title}
-Catégorie : ${job.category} · Version : ${job.version} · Périmètre : ${job.scope}
+${facts(job)}
 Contenu : ${job.body}
-${job.review_note ? "Note d'arbitrage : " + job.review_note + "\n" : ""}Extrait de la source « ${job.source_title} » : « ${job.quote} »
+${job.review_note ? "Note d'arbitrage : " + job.review_note + "\n" : ""}${excerptLine(job)}
 ${revision ? "Révision examinée : " + revision + "\n" : ""}
 Suis le parcours concerné dans le code, y compris les conditions et les tests pertinents. Ne modifie rien.
 
@@ -190,10 +205,10 @@ function ticketText(t) {
   return [
     t.title,
     t.body,
-    t.category + " · " + t.version + " · " + t.scope,
+    facts(t),
     t.comment ? "Note d'arbitrage : " + t.comment : "",
     "Source : " + t.source_title + (t.source_url ? " — " + t.source_url : ""),
-    "« " + t.quote + " »",
+    t.quote ? "« " + t.quote + " »" : "",
     t.marker,
   ]
     .filter(Boolean)

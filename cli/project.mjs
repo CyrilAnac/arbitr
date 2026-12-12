@@ -57,6 +57,21 @@ export function suggestDestination(root) {
   return { tool: hosts[m[1]], target: m[2], reason: "dépôt git origin" };
 }
 
+// Nom de la personne d'après git : nom de l'arbitre par défaut.
+function gitUser(root) {
+  try {
+    return execFileSync("git", ["config", "user.name"], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    })
+      .trim()
+      .split(/\s+/)[0];
+  } catch {
+    return "";
+  }
+}
+
 export function openProject(root) {
   const config = {
     wiki: "docs/arbitr",
@@ -81,7 +96,18 @@ export function openProject(root) {
     },
     suggest: () => suggestDestination(root),
   };
-  const env = { DB: db, PROJECT: { id: slug(name), name }, TICKETS };
+  // Paramètres partagés du projet (parties prenantes, priorités, livraisons,
+  // catégories de sources), dans la configuration versionnée.
+  const SETTINGS = {
+    get: () => readConfig(root),
+    set(values) {
+      const current = readConfig(root);
+      writeFileSync(join(root, configFile), JSON.stringify({ ...current, ...values }, null, 2) + "\n");
+    },
+  };
+  // Historique partagé d'une fiche : les versions de son fichier dans git.
+  const HISTORY = async (entry) => (await import("./wiki-history.mjs")).gitHistory(root, config.wiki, entry);
+  const env = { DB: db, PROJECT: { id: slug(name), name }, TICKETS, SETTINGS, AUTHOR: gitUser(root), HISTORY };
   // Appels internes au serveur arbitr, sans passer par le réseau.
   async function call(path, body) {
     const res = await worker.fetch(
