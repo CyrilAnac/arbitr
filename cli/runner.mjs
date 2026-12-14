@@ -208,7 +208,10 @@ Lis toute la source, puis les fiches du wiki qui portent sur les mêmes sujets.
 ${rules}
 - quote est recopié tel quel depuis source.txt : mêmes mots, même ponctuation, sans « … » ni retouche, sur un seul passage.
 
-Rends points : les cartes proposées ; liste vide si la source n'apporte rien de nouveau au wiki.${
+Le dossier contient aussi questions.json : les questions déjà ouvertes ou répondues du projet.
+
+Rends points : les cartes proposées ; liste vide si la source n'apporte rien de nouveau au wiki.
+Rends questions : les points à éclaircir que la source laisse ouverts, absents de questions.json ; quote est alors un extrait exact de source.txt, ou vide. Liste vide s'il n'y en a pas.${
     refused
       ? `
 
@@ -219,12 +222,15 @@ Corrige ou retire les points concernés, et rends la liste complète.`
       : ""
   }`;
 }
-// Schéma de réponse : la liste des cartes, au format de submit_proposals.
-function pointsSchema(point) {
+// Schéma de réponse : la liste des cartes, au format de submit_proposals, et
+// les questions ouvertes pour éclaircir la source.
+function pointsSchema(point, question) {
+  const properties = { points: { type: "array", items: { ...point, additionalProperties: false } } };
+  if (question) properties.questions = { type: "array", items: { ...question, additionalProperties: false } };
   return {
     type: "object",
-    properties: { points: { type: "array", items: { ...point, additionalProperties: false } } },
-    required: ["points"],
+    properties,
+    required: Object.keys(properties),
     additionalProperties: false,
   };
 }
@@ -562,7 +568,8 @@ export function startRunner({ tool, repo, agent = "claude", model, name, log }) 
       }
       writeFileSync(join(dir, "source.txt"), text);
       await writeWiki(tool, dir);
-      const output = pointsSchema(claim.point_schema);
+      writeFileSync(join(dir, "questions.json"), JSON.stringify(await tool("list_questions", {}), null, 2));
+      const output = pointsSchema(claim.point_schema, claim.question_schema);
       let refused = "";
       for (let attempt = 1; ; attempt++) {
         const answer = await ask(sourcePrompt(job, claim.rules, refused), {
@@ -576,9 +583,14 @@ export function startRunner({ tool, repo, agent = "claude", model, name, log }) 
           id: job.id,
           operation_id: key,
           points: answer.points,
+          questions: answer.questions ?? [],
         });
         if (!r.refused) {
-          log("Source analysée (" + r.count + " carte" + (r.count > 1 ? "s" : "") + ") :", job.title);
+          log(
+            "Source analysée (" + r.count + " carte" + (r.count > 1 ? "s" : "") +
+              (r.questions ? ", " + r.questions + " question" + (r.questions > 1 ? "s" : "") : "") + ") :",
+            job.title,
+          );
           break;
         }
         if (attempt === 2) throw new Error(r.refused);

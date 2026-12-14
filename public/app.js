@@ -60,7 +60,6 @@ const cats = {
   "Règle métier": "rule",
   "Décision projet": "decision",
   Glossaire: "term",
-  "Question ouverte": "question",
 };
 // Propriétés qui s'appliquent à chaque type (les autres restent vides).
 const allProps = ["maturity", "priority", "stakeholders", "scope", "delivery"];
@@ -69,7 +68,6 @@ const typeProps = {
   "Règle métier": allProps,
   "Décision projet": ["maturity", "priority", "stakeholders"],
   Glossaire: [],
-  "Question ouverte": ["priority", "stakeholders"],
 };
 const takes = (x, k) => (typeProps[x.category] ?? allProps).includes(k);
 // Propriétés d'une carte. Les listes paramétrables viennent de data.settings.
@@ -80,6 +78,7 @@ const maturities = ["Réflexion", "Décidé", "Implémenté"],
   decided = "Décidé";
 const views = {
   review: ["Arbitrage", "inbox"],
+  questions: ["Questions", "question"],
   wiki: ["Wiki", "book"],
   sources: ["Sources", "source"],
   journal: ["Journal", "history"],
@@ -315,6 +314,7 @@ function go(v, sourceId = "") {
   document.body.classList.remove("side-open");
   view = v;
   deckId = sourceId;
+  questionDeck = null;
   search = "";
   category = "";
   const hash = "#" + v + (deckId ? "/" + deckId : "");
@@ -324,6 +324,7 @@ function go(v, sourceId = "") {
 window.addEventListener("hashchange", () => {
   readRoute();
   selected = "";
+  questionDeck = null;
   search = "";
   category = "";
   status = "pending";
@@ -361,7 +362,12 @@ function sourceName(id) {
 }
 const projectName = () => data.project.name;
 function nav(k) {
-  const n = k === "review" ? data.proposals.filter((x) => x.status === "pending").length : 0;
+  const n =
+    k === "review"
+      ? data.proposals.filter((x) => x.status === "pending").length
+      : k === "questions"
+        ? data.questions.filter((q) => q.status === "open").length
+        : 0;
   return (
     '<button class="nav ' +
     (view === k ? "active" : "") +
@@ -404,7 +410,7 @@ function render() {
     "</b>" +
     currentDelivery() +
     '</div></div><div class="navlabel">Espace projet</div>' +
-    ["review", "wiki", "sources", "journal", "checks"].map(nav).join("") +
+    ["review", "questions", "wiki", "sources", "journal", "checks"].map(nav).join("") +
     '<div class="navlabel">Vues</div>' +
     boards.map(nav).join("") +
     '<div class="nav-foot">' +
@@ -481,6 +487,7 @@ function matches(r) {
 function main() {
   if (view === "review") reviewView();
   if (view === "wiki") wikiView();
+  if (view === "questions") questionsView();
   if (view === "checks") checksView();
   if (view === "sources") sourcesView();
   if (view === "journal") journalView();
@@ -1279,6 +1286,294 @@ function linkModal(entryId) {
       '">Enregistrer le lien</button></div>',
   );
 }
+// Questions ouvertes : origine (qui demande) et destinataire (pour qui), une
+// pile par destinataire pour y répondre. Une réponse clôt la question et
+// devient une source, dont le runner propose des cartes à arbitrer.
+const agentOrigin = "Agent",
+  allWho = "*";
+let questionTab = "open",
+  questionFrom = allWho,
+  questionTo = allWho,
+  questionDeck = null,
+  questionIndex = 0;
+const answerDrafts = new Map();
+const who = (v) => v || "À définir";
+function questionMatches(q) {
+  return (
+    (questionFrom === allWho || q.asked_by === questionFrom) &&
+    (questionTo === allWho || q.asked_to === questionTo) &&
+    (!search ||
+      (q.title + " " + q.body + " " + q.answer).toLocaleLowerCase("fr").includes(search.toLocaleLowerCase("fr")))
+  );
+}
+// Destinataires dans l'ordre des paramètres, « À définir » en dernier.
+function recipients(list) {
+  const order = data.settings.stakeholders;
+  const rank = (v) => (v ? (order.includes(v) ? order.indexOf(v) : order.length) : order.length + 1);
+  return [...new Set(list.map((q) => q.asked_to))].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "fr"));
+}
+const byQuestionPriority = (a, b) => priorityRank(a.priority) - priorityRank(b.priority) || a.created.localeCompare(b.created);
+function whoSelect(id, label, values, current) {
+  return (
+    '<select id="' +
+    id +
+    '" aria-label="' +
+    label +
+    '"><option value="' +
+    allWho +
+    '">' +
+    label +
+    " : toutes</option>" +
+    values
+      .map((v) => '<option value="' + h(v) + '"' + (v === current ? " selected" : "") + ">" + label + " : " + h(who(v)) + "</option>")
+      .join("") +
+    "</select>"
+  );
+}
+function questionChips(q) {
+  return (
+    '<span class="chips"><span class="chip party">' +
+    icon("users", "mini") +
+    "De : " +
+    h(who(q.asked_by)) +
+    '</span><span class="chip party">' +
+    icon("arrow", "mini") +
+    "Pour : " +
+    h(who(q.asked_to)) +
+    "</span>" +
+    (q.priority
+      ? '<span class="chip priority' + (priorityRank(q.priority) === 0 ? " top" : "") + '">' + icon("flag", "mini") + h(q.priority) + "</span>"
+      : "") +
+    "</span>"
+  );
+}
+function questionsView() {
+  if (questionDeck) return questionDeckView();
+  const all = data.questions,
+    open = all.filter((q) => q.status === "open");
+  const tabs = { open: "Ouvertes", answered: "Répondues", dropped: "Sans suite" };
+  const shown = all.filter((q) => q.status === questionTab && questionMatches(q));
+  const origins = [...new Set(["", ...data.settings.stakeholders, agentOrigin, ...all.map((q) => q.asked_by)])];
+  const targets = [...new Set(["", ...data.settings.stakeholders, ...all.map((q) => q.asked_to)])];
+  let body;
+  if (questionTab === "open")
+    body =
+      recipients(shown)
+        .map((to) => {
+          const list = shown.filter((q) => q.asked_to === to).sort(byQuestionPriority);
+          return (
+            '<h2 class="section-title">' +
+            icon("arrow") +
+            "Pour : " +
+            h(who(to)) +
+            ' <span class="count">' +
+            list.length +
+            '</span><button class="primary section-action" data-question-deck="' +
+            h(to) +
+            '">' +
+            icon("layers") +
+            "Répondre</button></h2><div class=\"cards\">" +
+            list
+              .map(
+                (q) =>
+                  '<button class="tile" data-question-deck="' +
+                  h(to) +
+                  '" data-question="' +
+                  h(q.id) +
+                  '"><h3>' +
+                  h(q.title) +
+                  "</h3>" +
+                  (q.body ? "<p>" + h(q.body) + "</p>" : "") +
+                  questionChips(q) +
+                  "</button>",
+              )
+              .join("") +
+            "</div>"
+          );
+        })
+        .join("") || '<p class="empty">Aucune question ouverte pour cette sélection.</p>';
+  else
+    body =
+      '<div class="cards">' +
+      (shown
+        .sort((a, b) => (b.answered_at || b.created).localeCompare(a.answered_at || a.created))
+        .map(
+          (q) =>
+            '<article class="tile"><h3>' +
+            h(q.title) +
+            "</h3>" +
+            (q.status === "answered" ? '<p class="answer">' + h(q.answer) + "</p>" : q.body ? "<p>" + h(q.body) + "</p>" : "") +
+            questionChips(q) +
+            '<div class="meta">' +
+            (q.status === "answered"
+              ? answerState(q)
+              : '<button class="outline" data-question-reopen="' + h(q.id) + '">' + icon("history") + "Rouvrir</button>") +
+            "</div></article>",
+        )
+        .join("") || '<p class="empty">Aucune question pour cette sélection.</p>') +
+      "</div>";
+  $("#main").innerHTML =
+    hero(
+      "Questions",
+      count(open.length, "question ouverte", "questions ouvertes"),
+      '<div class="hero-action"><button class="primary" data-act="new-question">' + icon("plus") + "Nouvelle question</button></div>",
+    ) +
+    '<div class="toolbar"><div class="tabs">' +
+    Object.entries(tabs)
+      .map(
+        ([k, v]) =>
+          '<button class="tab ' +
+          (questionTab === k ? "on" : "") +
+          '" data-question-tab="' +
+          k +
+          '">' +
+          v +
+          ' <span class="count">' +
+          all.filter((q) => q.status === k && questionMatches(q)).length +
+          "</span></button>",
+      )
+      .join("") +
+    '</div><div class="actions">' +
+    findBox("Rechercher une question") +
+    whoSelect("question-from", "Origine", origins, questionFrom) +
+    whoSelect("question-to", "Destinataire", targets, questionTo) +
+    "</div></div>" +
+    body;
+}
+// Réponse donnée : où en sont les cartes proposées à partir d'elle.
+function answerState(q) {
+  const job = data.source_jobs.find((j) => j.source === q.answer_source);
+  const cards = data.proposals.filter((p) => p.source === q.answer_source);
+  const date = new Date(q.answered_at).toLocaleDateString("fr-FR");
+  if (job && jobInFlight(job)) return "Répondue le " + date + " · " + h(jobState(job) === "running" ? "Analyse en cours" : waitLabel());
+  if (job && jobState(job) === "failed") return "Répondue le " + date + " · Analyse en échec";
+  return (
+    "Répondue le " +
+    date +
+    " · " +
+    (cards.length
+      ? '<button class="source-link" data-deck="' + h(q.answer_source) + '">' + icon("layers", "mini") + count(cards.length, "carte proposée", "cartes proposées") + "</button>"
+      : "Aucune carte proposée")
+  );
+}
+// Pile d'un destinataire : les questions ouvertes de la sélection, une à la fois.
+function openQuestionDeck(to, first) {
+  const ids = data.questions
+    .filter((q) => q.status === "open" && q.asked_to === to && questionMatches(q))
+    .sort(byQuestionPriority)
+    .map((q) => q.id);
+  questionDeck = { to, ids };
+  questionIndex = Math.max(0, ids.indexOf(first));
+  main();
+}
+function questionDeckView() {
+  const items = questionDeck.ids.map((id) => data.questions.find((q) => q.id === id)).filter((q) => q?.status === "open");
+  questionIndex = Math.min(questionIndex, Math.max(0, items.length - 1));
+  const q = items[questionIndex],
+    total = questionDeck.ids.length,
+    done = total - items.length;
+  const under = Math.min(2, Math.max(0, items.length - questionIndex - 1));
+  $("#main").innerHTML =
+    '<div class="deck-bar"><button class="outline" data-question-back>' +
+    icon("question") +
+    "Questions</button><h1>Pour : " +
+    h(who(questionDeck.to)) +
+    '</h1><span class="deck-progress"><span class="subnum">' +
+    done +
+    " / " +
+    total +
+    '</span><progress aria-label="Questions traitées" value="' +
+    done +
+    '" max="' +
+    Math.max(1, total) +
+    '"></progress></span></div><div class="stack-zone"><div class="stack" data-under="' +
+    under +
+    '">' +
+    (q
+      ? '<i class="stack-sheet s2"></i><i class="stack-sheet s1"></i><section id="detail" class="panel stack-card">' +
+        questionDetail(q, questionIndex + 1, items.length) +
+        "</section>"
+      : '<section id="detail" class="panel stack-card"><div class="empty"><h2>Pile traitée</h2><p>' +
+        count(done, "question traitée", "questions traitées") +
+        '.</p><button class="outline" data-question-back>Questions</button></div></section>') +
+    "</div>" +
+    (items.length > 1
+      ? '<div class="stack-nav"><button class="outline" data-question-step="-1" ' +
+        (questionIndex <= 0 ? "disabled" : "") +
+        ' aria-keyshortcuts="ArrowLeft">← Précédente</button><span class="subnum">' +
+        (questionIndex + 1) +
+        " / " +
+        items.length +
+        '</span><button class="outline" data-question-step="1" ' +
+        (questionIndex >= items.length - 1 ? "disabled" : "") +
+        ' aria-keyshortcuts="ArrowRight">Suivante →</button></div>'
+      : "") +
+    "</div>";
+}
+function questionDetail(q, n, total) {
+  return (
+    '<div class="detail-head"><span class="row"><i class="pending-mark"></i>Question ouverte</span><span class="mono">' +
+    String(n).padStart(2, "0") +
+    " / " +
+    String(total).padStart(2, "0") +
+    '</span></div><div class="detail-body"><div class="row">' +
+    questionChips(q) +
+    '<button class="button push" data-question-edit="' +
+    h(q.id) +
+    '" aria-label="Modifier la question">' +
+    icon("edit") +
+    'Modifier</button></div><h2 class="detail-title">' +
+    h(q.title).replace(/ ([?!:;»])/g, "&nbsp;$1") +
+    "</h2>" +
+    (q.body ? '<p class="summary">' + h(q.body) + "</p>" : "") +
+    (q.source ? excerpt(q) : "") +
+    '<label class="field answer-field"><span>Réponse</span><textarea id="answer" data-answer="' +
+    h(q.id) +
+    '" rows="4">' +
+    h(answerDrafts.get(q.id) || "") +
+    '</textarea></label></div><div class="detail-foot"><button class="button" data-question-drop="' +
+    h(q.id) +
+    '">' +
+    icon("close") +
+    'Sans suite</button><button class="primary push" data-question-answer="' +
+    h(q.id) +
+    '">' +
+    icon("check") +
+    "Répondre</button></div>"
+  );
+}
+// Nouvelle question, ou question modifiée (id).
+function questionModal(id) {
+  const q = id ? data.questions.find((x) => x.id === id) : { title: "", body: "", asked_by: "", asked_to: questionDeck?.to ?? "", priority: "" };
+  const choice = (name, label, values, v) =>
+    '<label class="field"><span>' +
+    label +
+    '</span><select id="' +
+    name +
+    '">' +
+    values.map((x) => '<option value="' + h(x) + '"' + (x === v ? " selected" : "") + ">" + h(who(x)) + "</option>").join("") +
+    "</select></label>";
+  const parties = data.settings.stakeholders;
+  modal(
+    id ? "Modifier la question" : "Nouvelle question",
+    '<label class="field"><span>Question</span><input id="question-title" class="full" maxlength="500" value="' +
+      h(q.title) +
+      '"></label><label class="field"><span>Contexte</span><textarea id="question-body" rows="3">' +
+      h(q.body) +
+      '</textarea></label><div class="form-grid">' +
+      choice("q-by", "Origine", [...new Set(["", ...parties, agentOrigin, q.asked_by])], q.asked_by) +
+      choice("q-to", "Destinataire", [...new Set(["", ...parties, q.asked_to])], q.asked_to) +
+      choice("q-priority", "Priorité", [...new Set(["", ...data.settings.priorities, q.priority])], q.priority).replace(
+        ">À définir<",
+        ">Aucune<",
+      ) +
+      '</div><div class="actions"><button class="primary" data-question-save="' +
+      h(id || "") +
+      '">' +
+      icon("save") +
+      "Enregistrer</button></div>",
+  );
+}
 // Sources : documents clés en tête, puis une section par catégorie.
 // Sources déposées dans l'interface : transcription (PDF) et cartes proposées par le runner.
 function jobState(j) {
@@ -1508,8 +1803,8 @@ function wordText(xml) {
   }
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
-// Journal : révisions des fiches, cartes écartées, tickets créés ; du plus
-// récent au plus ancien.
+// Journal : révisions des fiches, cartes écartées, tickets créés, questions
+// ouvertes et répondues ; du plus récent au plus ancien.
 const fieldNames = {
   title: "Titre",
   body: "Contenu",
@@ -1581,11 +1876,34 @@ function journalEvents() {
         open: t.entry_id ? 'data-entry="' + h(t.entry_id) + '"' : "",
         live: true,
       });
+  for (const q of data.questions) {
+    events.push({
+      at: q.created,
+      kind: "question",
+      symbol: "question",
+      label: "Question ouverte",
+      title: q.title,
+      details: ["De : " + who(q.asked_by) + " · Pour : " + who(q.asked_to)],
+      open: "",
+      live: true,
+    });
+    if (q.answered_at)
+      events.push({
+        at: q.answered_at,
+        kind: "question",
+        symbol: "check",
+        label: "Question répondue",
+        title: q.title,
+        details: [q.answer],
+        open: q.answer_source ? 'data-deck="' + h(q.answer_source) + '"' : "",
+        live: true,
+      });
+  }
   return events.sort((a, b) => b.at.localeCompare(a.at));
 }
 function journalView() {
   const all = journalEvents();
-  const filters = { "": "Tout", wiki: "Wiki", ticket: "Tickets", rejected: "Écartées" };
+  const filters = { "": "Tout", wiki: "Wiki", ticket: "Tickets", question: "Questions", rejected: "Écartées" };
   const shown = all.filter(
     (e) =>
       (!journalFilter || e.kind === journalFilter) &&
@@ -2137,6 +2455,7 @@ document.addEventListener("input", (e) => {
     const field = t.form?.querySelector("[data-delivery]");
     if (field) field.hidden = t.value !== "Inclus";
   }
+  if (t.dataset.answer) answerDrafts.set(t.dataset.answer, t.value);
   if (t.closest("#detail") && t.name)
     changeDraft(
       t.name,
@@ -2150,6 +2469,11 @@ document.addEventListener("change", async (e) => {
   try {
     if (t.id === "category") {
       category = t.value;
+      main();
+    }
+    if (t.id === "question-from" || t.id === "question-to") {
+      if (t.id === "question-from") questionFrom = t.value;
+      else questionTo = t.value;
       main();
     }
     if (t.id === "board-party") {
@@ -2375,6 +2699,73 @@ document.addEventListener("click", async (e) => {
       await createTicket(entry);
       return;
     }
+    if (d.questionTab) {
+      questionTab = d.questionTab;
+      main();
+      return;
+    }
+    if (d.questionDeck !== undefined) {
+      openQuestionDeck(d.questionDeck, d.question);
+      return;
+    }
+    if (d.questionBack !== undefined) {
+      questionDeck = null;
+      main();
+      return;
+    }
+    if (d.questionStep) {
+      questionIndex += Number(d.questionStep);
+      main();
+      return;
+    }
+    if (d.questionEdit) {
+      questionModal(d.questionEdit);
+      return;
+    }
+    if (d.questionSave !== undefined) {
+      busy = true;
+      const q = data.questions.find((x) => x.id === d.questionSave);
+      const fields = {
+        title: $("#question-title").value,
+        body: $("#question-body").value,
+        asked_by: $("#q-by").value,
+        asked_to: $("#q-to").value,
+        priority: $("#q-priority").value,
+      };
+      if (q) await api("/api/questions/update", { id: q.id, rev: q.rev, ...fields });
+      else {
+        const r = await api("/api/questions/open", fields);
+        questionDeck?.ids.push(r.id);
+      }
+      await load();
+      closeModal();
+      toast(q ? "Question modifiée." : "Question ouverte.");
+      return;
+    }
+    if (d.questionAnswer) {
+      busy = true;
+      const q = data.questions.find((x) => x.id === d.questionAnswer);
+      const answer = $("#answer").value.trim();
+      if (!answer) throw Error("Réponse vide.");
+      const play = leaveCard();
+      await api("/api/questions/answer", { id: q.id, rev: q.rev, answer });
+      answerDrafts.delete(q.id);
+      await load();
+      play();
+      toast("Réponse enregistrée.");
+      poll(1500);
+      return;
+    }
+    if (d.questionDrop || d.questionReopen) {
+      busy = true;
+      const q = data.questions.find((x) => x.id === (d.questionDrop || d.questionReopen));
+      const play = d.questionDrop && questionDeck ? leaveCard() : () => {};
+      await api("/api/questions/status", { id: q.id, rev: q.rev, status: d.questionDrop ? "dropped" : "open" });
+      await load();
+      play();
+      toast(d.questionDrop ? "Question classée sans suite." : "Question rouverte.");
+      return;
+    }
     if (d.journal !== undefined) {
       journalFilter = d.journal;
       main();
@@ -2522,6 +2913,9 @@ document.addEventListener("click", async (e) => {
         break;
       case "new-fiche":
         newFicheModal();
+        break;
+      case "new-question":
+        questionModal();
         break;
       case "create-fiche": {
         busy = true;
@@ -2844,6 +3238,17 @@ document.addEventListener("keydown", (e) => {
   e.preventDefault();
   step(e.key === "ArrowRight" ? 1 : -1);
 });
+// Pile de questions : → question suivante, ← question précédente.
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  if (view !== "questions" || !questionDeck || busy || $("#dialog").open) return;
+  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  if (e.target.closest("input, textarea, select, [contenteditable]")) return;
+  const button = $('[data-question-step="' + (e.key === "ArrowRight" ? 1 : -1) + '"]');
+  if (!button || button.disabled) return;
+  e.preventDefault();
+  button.click();
+});
 // Les sources envoyées par un agent et les résultats des vérifications
 // apparaissent sans recharger la page. Pendant une saisie, seul le bloc de
 // vérification de la carte affichée est mis à jour.
@@ -2866,6 +3271,7 @@ function signature(d) {
     !!seen && Date.now() - Date.parse(seen) < 30000,
     d.project.runner_agent,
     d.project.runner_agent_error,
+    d.questions.map((q) => [q.id, q.rev, q.status]),
   ]);
 }
 async function refresh() {

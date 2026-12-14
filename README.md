@@ -35,7 +35,7 @@ Une seule interface tourne par dépôt : un second lancement réutilise la premi
 
 ## Travailler avec l’agent
 
-À la connexion, le serveur MCP transmet à l’agent les consignes d’arbitr : format des cartes, citations, catégories, révision d’une fiche, vérification du code et export des tickets. Dans un dépôt, le projet est implicite. Outils : `read_wiki`, `submit_proposals`, `list_pending_code_checks`, `report_code_check`, `list_ready_tickets`, `claim_ticket_export`, `confirm_ticket_export`, ainsi que `claim_next_code_check`, `renew_code_check`, `fail_code_check` et `report_runner_agent` pour le runner.
+À la connexion, le serveur MCP transmet à l’agent les consignes d’arbitr : format des cartes, citations, catégories, révision d’une fiche, vérification du code et export des tickets. Dans un dépôt, le projet est implicite. Outils : `read_wiki`, `submit_proposals`, `open_questions`, `list_questions`, `list_pending_code_checks`, `report_code_check`, `list_ready_tickets`, `claim_ticket_export`, `confirm_ticket_export`, ainsi que `claim_next_code_check`, `renew_code_check`, `fail_code_check` et `report_runner_agent` pour le runner.
 
 Exemple : « Ajoute à arbitr le compte rendu de l’atelier d’hier. » L’agent propose une carte par information utile, chacune avec une citation exacte du document et ses propriétés quand la source les indique. Les cartes arrivent dans une nouvelle pile du backlog.
 
@@ -43,7 +43,7 @@ Exemple : « Ajoute à arbitr le compte rendu de l’atelier d’hier. » L’ag
 
 Dans **Sources**, « Ajouter une source » reçoit un fichier, un texte collé ou un lien. Un fichier peut aussi être glissé sur la vue. Formats acceptés : texte, Markdown, sous-titres (`.vtt`, `.srt`), Word (`.docx`) et PDF. On choisit le titre, la catégorie, et si la source est un document clé ou doit donner des cartes.
 
-Le texte d’un fichier texte ou `.docx` est lu dans le navigateur et devient tout de suite une source. Un PDF est transcrit par le runner, dix pages à la fois ; les citations des cartes sont ensuite comparées à cette transcription. Un lien seul (Notion, Google Docs, page web) est lu par le runner, qui reprend le titre de la page si aucun n’est donné ; avec un fichier ou un texte, le lien est celui de la source originale. Le runner ne reçoit que les outils de lecture du site : `notion-fetch` du connecteur Notion, la lecture de Google Docs et Drive, ou pour un autre site la lecture web limitée à son domaine. Une page Notion ou Google demande que le connecteur soit actif dans Claude Code sur la machine du runner (`claude mcp list`). Avec « Proposer des cartes », le runner lit la source et le wiki publié, puis propose des cartes selon les mêmes règles que les agents. Elles passent par les contrôles de `submit_proposals` : une citation introuvable est renvoyée une fois à l’agent pour correction. Les cartes arrivent ensuite dans le backlog. Une source déjà enregistrée peut être analysée de nouveau depuis sa fenêtre.
+Le texte d’un fichier texte ou `.docx` est lu dans le navigateur et devient tout de suite une source. Un PDF est transcrit par le runner, dix pages à la fois ; les citations des cartes sont ensuite comparées à cette transcription. Un lien seul (Notion, Google Docs, page web) est lu par le runner, qui reprend le titre de la page si aucun n’est donné ; avec un fichier ou un texte, le lien est celui de la source originale. Le runner ne reçoit que les outils de lecture du site : `notion-fetch` du connecteur Notion, la lecture de Google Docs et Drive, ou pour un autre site la lecture web limitée à son domaine. Une page Notion ou Google demande que le connecteur soit actif dans Claude Code sur la machine du runner (`claude mcp list`). Avec « Proposer des cartes », le runner lit la source et le wiki publié, puis propose des cartes selon les mêmes règles que les agents. Elles passent par les contrôles de `submit_proposals` : une citation introuvable est renvoyée une fois à l’agent pour correction. Les cartes arrivent ensuite dans le backlog. Le runner ouvre aussi les questions que la source laisse en suspens, s’il ne les trouve pas déjà parmi les questions du projet. Une source déjà enregistrée peut être analysée de nouveau depuis sa fenêtre.
 
 Tant que le travail n’est pas terminé, la source apparaît sous « En cours », avec son état (en attente, transcription ou analyse en cours, échec). Un travail en échec peut être relancé, et un travail qui n’est pas en cours peut être retiré.
 
@@ -53,8 +53,9 @@ Tant que le travail n’est pas terminé, la source apparaît sous « En cours �
   - **Fonctionnalité** : ce que l’utilisateur peut faire, un parcours ;
   - **Règle métier** : une contrainte, un calcul, une condition ;
   - **Décision projet** : technique, organisation, planning, contrat ;
-  - **Glossaire** : ce que veut dire un terme dans le projet ;
-  - **Question ouverte** : ce qui reste à trancher. Une fois tranchée, la fiche est révisée et change de type.
+  - **Glossaire** : ce que veut dire un terme dans le projet.
+
+Un point qui reste à éclaircir n’est pas une carte : c’est une question ouverte (voir **Questions**).
 
 Les propriétés dépendent du type : maturité pour les fonctionnalités, règles métier et décisions projet ; périmètre et livraison pour les fonctionnalités et règles métier ; priorité et parties prenantes pour tous sauf le glossaire. Les autres restent vides, et ne s’écrivent pas dans le fichier de la fiche. Les vues Maturité, Périmètre et Livraison ne montrent que les cartes concernées.
 
@@ -67,6 +68,12 @@ Les propriétés dépendent du type : maturité pour les fonctionnalités, règl
 Les priorités, livraisons, parties prenantes et catégories de sources se règlent dans **Paramètres**. Leur ordre se change par glisser-déposer. Elles sont enregistrées dans `arbitr.config.json` (`priorities`, `deliveries`, `stakeholders`, `sourceKinds`) et partagées avec l’équipe par git. Une valeur retirée des paramètres reste sur les cartes qui la portent. Le schéma de `submit_proposals` propose aux agents les valeurs des paramètres, et le serveur refuse les autres.
 
 La **version en cours** du projet est l’une des livraisons. Elle s’affiche sous le nom du projet, où elle se change, et est enregistrée dans `arbitr.config.json` (`currentDelivery`).
+
+## Questions
+
+**Questions** regroupe les points à éclaircir. Une question a une origine (qui la pose : une partie prenante ou l’agent) et un destinataire (à qui elle est posée : une partie prenante), un contexte et éventuellement une priorité. Elle s’ouvre depuis la page, ou par un agent avec `open_questions` : elle arrive alors directement, sans arbitrage, avec l’origine « Agent ». Une question déjà ouverte avec le même texte n’est pas reposée.
+
+Les questions ouvertes sont groupées par destinataire et filtrées par origine, par destinataire ou les deux. « Répondre » ouvre la pile d’un destinataire : une question à la fois, avec son contexte et l’extrait de la source qui l’a soulevée. Une réponse clôt la question et devient une source (« Réponse – … ») ; le runner en propose des cartes, qui arrivent dans le backlog. Une question peut aussi être classée sans suite, puis rouverte. Les agents lisent les questions et leurs réponses avec `list_questions`.
 
 ## Arbitrer
 

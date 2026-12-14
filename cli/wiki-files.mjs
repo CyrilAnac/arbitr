@@ -53,12 +53,11 @@ export function render(e) {
   return lines.join("\n");
 }
 
-const legacyTypes = { "Décision métier": "Règle métier", Question: "Question ouverte" };
+const legacyTypes = { "Décision métier": "Règle métier" };
 // Propriétés sans objet selon le type (voir typeProps dans server/worker.js).
 const unused = {
   "Décision projet": ["scope", "delivery"],
   Glossaire: ["maturity", "priority", "stakeholders", "scope", "delivery"],
-  "Question ouverte": ["maturity", "scope", "delivery"],
 };
 // Lecture tolérante : une fiche retouchée à la main reste lisible.
 export function parse(text) {
@@ -236,7 +235,7 @@ async function run({ root, config, call }, log = () => {}) {
   const published = new Map(
     (await json(await call("/api/wiki"))).map((e) => [e.id, e]),
   );
-  const categories = ["Fonctionnalité", "Règle métier", "Décision projet", "Glossaire", "Question ouverte"];
+  const categories = ["Fonctionnalité", "Règle métier", "Décision projet", "Glossaire"];
   const listed = [...names]
     .filter(([, id]) => published.has(id))
     .map(([file, id]) => ({ file, e: published.get(id) }))

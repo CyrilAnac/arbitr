@@ -1967,3 +1967,25 @@ kbd {
 .ticket-destination .button {
   padding: 2px 4px;
 }
+
+/* Questions : bouton d'une pile dans le titre de section, réponse donnée. */
+.section-title:has(.section-action) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.section-action {
+  margin-left: auto;
+  font-size: 13px;
+  padding: 4px 10px;
+}
+.answer-field {
+  margin-top: 18px;
+}
+.tile .answer {
+  border-left: 3px solid var(--line);
+  padding-left: 10px;
+}
+.journal-item.question .journal-mark {
+  background: #fff1d2;
+}

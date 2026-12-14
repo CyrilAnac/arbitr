@@ -262,30 +262,40 @@ test("migrations : livraison, « Non inclus », un ticket part d'une fiche, « P
     VALUES('a','p','s','A','A','Règle métier','x','V1','Hors devis','approved',1,0,'2026-01-02'),
     ('b','p','s','B','B','Règle métier','x','V2','Inclus','approved',0,1,'2026-01-03'),
     ('c','p','s','C','C','Question','x','À définir','À préciser','pending',1,0,'2026-01-04'),
-    ('d','p','s','D','D','Décision métier','x','À définir','À préciser','pending',1,0,'2026-01-05');
-    INSERT INTO entries(id,project,proposal,rev,wiki) VALUES('e','p','a',2,1);
+    ('d','p','s','D','D','Décision métier','x','À définir','À préciser','pending',1,0,'2026-01-05'),
+    ('f','p','s','F','F','Question','x','À définir','À préciser','approved',1,0,'2026-01-06');
+    INSERT INTO entries(id,project,proposal,rev,wiki) VALUES('e','p','a',2,1),('q','p','f',1,1);
     INSERT INTO ticket_exports(id,project,exported_at,external_ref,export_requested) VALUES('b','p',NULL,NULL,'2026-01-03'),
     ('a','p',NULL,NULL,NULL);`);
   old.close();
   const db = database(file);
   const rows = db.prepare("SELECT id,category,delivery,scope,maturity,decided_at FROM proposals ORDER BY id").all().results;
-  // « Question » devient « Question ouverte », sans maturité ni périmètre ;
-  // « Décision métier » devient « Règle métier ».
+  // « Décision métier » devient « Règle métier ». Les questions deviennent des
+  // questions ouvertes : la carte à trancher est écartée, la fiche quitte le wiki.
   assert.deepEqual(
-    rows.map((r) => [r.id, r.category, r.delivery, r.scope, r.maturity, r.decided_at]),
+    rows.map((r) => [r.id, r.category, r.delivery, r.scope, r.maturity, r.id === "c" ? !!r.decided_at : r.decided_at]),
     [
       ["a", "Règle métier", "V1", "Non inclus", "Décidé", "2026-01-02"],
       ["b", "Règle métier", "V2", "Inclus", "Décidé", "2026-01-03"],
-      ["c", "Question ouverte", "À définir", "", "", null],
+      ["c", "Question ouverte", "À définir", "", "", true],
       ["d", "Règle métier", "À définir", "À préciser", "Réflexion", null],
+      ["f", "Question ouverte", "À définir", "", "", "2026-01-06"],
+    ],
+  );
+  assert.equal(db.prepare("SELECT status FROM proposals WHERE id='c'").first().status, "rejected");
+  assert.deepEqual(
+    db.prepare("SELECT title,status,source FROM questions ORDER BY title").all().results.map((r) => ({ ...r })),
+    [
+      { title: "C", status: "open", source: "s" },
+      { title: "F", status: "open", source: "s" },
     ],
   );
   // La carte mise dans Tickets sans être publiée devient une fiche ; son ticket la suit.
   // Un ticket ouvert sans création demandée disparaît.
   const entries = db.prepare("SELECT id,proposal,rev,wiki FROM entries ORDER BY proposal").all().results;
-  assert.deepEqual(entries.map((e) => [e.proposal, e.rev, e.wiki]), [["a", 2, 1], ["b", 1, 1]]);
+  assert.deepEqual(entries.map((e) => [e.proposal, e.rev, e.wiki]), [["a", 2, 1], ["b", 1, 1], ["f", 2, 0]]);
   assert.deepEqual(
-    db.prepare("SELECT entry,rev,origin FROM revisions ORDER BY rev DESC").all().results.map((r) => ({ ...r })),
+    db.prepare("SELECT entry,rev,origin FROM revisions WHERE entry<>'q' ORDER BY rev DESC").all().results.map((r) => ({ ...r })),
     [
       { entry: "e", rev: 2, origin: "arbitrage" },
       { entry: entries[1].id, rev: 1, origin: "arbitrage" },
@@ -349,7 +359,6 @@ test("propriétés selon le type ; anciens types encore acceptés", async (t) =>
         priority: "P1",
         stakeholders: ["Client"],
       }),
-      point("Validation", "Qui valide ?", { category: "Question", priority: "P1", stakeholders: ["Client"], scope: "Inclus" }),
       point("Paiement", "Paiement par Stripe.", { category: "Décision projet", maturity: "Décidé", scope: "Inclus" }),
     ],
   });
@@ -357,17 +366,26 @@ test("propriétés selon le type ; anciens types encore acceptés", async (t) =>
   const props = (c) => [c.category, c.maturity, c.priority, JSON.parse(c.stakeholders), c.scope, c.delivery];
   assert.deepEqual(cards.map(props), [
     ["Glossaire", "", "", [], "", "À définir"],
-    ["Question ouverte", "", "P1", ["Client"], "", "À définir"],
     ["Décision projet", "Décidé", "", [], "", "À définir"],
   ]);
-  // Question tranchée : elle change de type et reprend les valeurs par défaut.
-  const question = cards.find((c) => c.title === "Validation");
-  await call("/api/review", { ...question, category: "Fonctionnalité", status: "approved", wiki: true, ticket: false });
+  // Une question ouverte n'est pas une carte.
+  await tool(
+    "submit_proposals",
+    { source: { title: "Atelier", transcript }, points: [point("Validation", "Qui valide ?", { category: "Question ouverte" })] },
+    true,
+  );
+  // Type changé : les propriétés reprennent leurs valeurs par défaut.
+  const glossary = cards.find((c) => c.title === "Dossier");
+  await call("/api/review", { ...glossary, category: "Fonctionnalité", priority: "P1", status: "approved", wiki: true, ticket: false });
   const fiche = (await state()).entries[0];
-  assert.deepEqual(props(fiche), ["Fonctionnalité", "Réflexion", "P1", ["Client"], "À préciser", "À définir"]);
+  assert.deepEqual(props(fiche), ["Fonctionnalité", "Réflexion", "P1", [], "À préciser", "À définir"]);
   // Un glossaire n'a pas de ticket (pas de maturité).
   await call("/api/tickets/destination", { tool: "GitHub Issues", target: "acme/app" });
-  const term = cards.find((c) => c.title === "Dossier");
+  await tool("submit_proposals", {
+    source: { title: "Lexique", transcript: "Un client est une entreprise." },
+    points: [point("Client", "Un client est une entreprise.", { category: "Glossaire" })],
+  });
+  const term = (await state()).proposals.find((c) => c.title === "Client");
   await call("/api/review", { ...term, status: "approved", wiki: true, ticket: true }, 409);
 });
 
@@ -390,11 +408,11 @@ test("fiche Markdown : seules les propriétés du type ; anciens types lus", () 
   assert.doesNotMatch(text, /maturite|priorite|parties|perimetre|livraison/);
   const back = parse(text);
   assert.deepEqual([back.category, back.maturity, back.scope], ["Glossaire", undefined, undefined]);
-  const question = render({ ...e, category: "Question ouverte", priority: "P1", stakeholders: '["Client"]' });
-  assert.match(question, /priorite: "P1"/);
-  assert.doesNotMatch(question, /maturite|perimetre/);
+  const decision = render({ ...e, category: "Décision projet", maturity: "Décidé", priority: "P1", stakeholders: '["Client"]' });
+  assert.match(decision, /priorite: "P1"/);
+  assert.match(decision, /maturite: "Décidé"/);
+  assert.doesNotMatch(decision, /perimetre/);
   assert.equal(parse(text.replace('"Glossaire"', '"Décision métier"')).category, "Règle métier");
-  assert.equal(parse(text.replace('"Glossaire"', '"Question"')).category, "Question ouverte");
   // Écrite avant : la maturité d'un glossaire est ignorée.
   const old = parse(text.replace('categorie: "Glossaire"', 'categorie: "Glossaire"\nmaturite: "Décidé"\nperimetre: "Inclus"'));
   assert.deepEqual([old.maturity, old.scope], [undefined, undefined]);
