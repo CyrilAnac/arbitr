@@ -1,5 +1,5 @@
 // Type et propriétés d'une carte, tags.
-import { allProps, categories, maturities, scopes, typeProps, undecided } from "../shared/model.js";
+import { allProps, categories, maturities, maxTags, normalTag, scopes, typeProps, undecided } from "../shared/model.js";
 import { option, Problem, requireThat } from "./core.js";
 import { settings } from "./settings.js";
 
@@ -11,9 +11,8 @@ export function cardType(c) {
   );
   return option(c, categories, "type (category)");
 }
-// Tags : thèmes libres d'une carte, pour tous les types. Minuscules, espaces
-// réduits, sans « # » ; doublons retirés. Liste JSON en base.
-const maxTags = 10;
+// Tags normalisés (normalTag), doublons retirés. Liste JSON en base. strict :
+// un tag trop long ou un tag de trop est refusé, sinon coupé.
 export function tagList(v, strict = true) {
   if (typeof v === "string")
     try {
@@ -26,7 +25,7 @@ export function tagList(v, strict = true) {
   const tags = [];
   for (const t of v) {
     requireThat(typeof t === "string", "Tags : texte attendu.");
-    const tag = t.replace(/\s+/g, " ").trim().replace(/^#+\s*/, "").toLocaleLowerCase("fr");
+    const tag = normalTag(t);
     if (!tag) continue;
     requireThat(!strict || tag.length <= 40, "Tag trop long (40 caractères au plus) : « " + tag.slice(0, 60) + " »");
     if (!tags.includes(tag.slice(0, 40))) tags.push(tag.slice(0, 40));

@@ -13,6 +13,7 @@
 // dans son sous-dossier reflexion/, avec leur propre index.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { allProps, categories, maxTags, normalTag, reflection, typeProps, wikiRef } from "../shared/model.js";
 import { slug } from "./project.mjs";
 
 const yaml = (v) => JSON.stringify(String(v ?? ""));
@@ -21,7 +22,7 @@ const archiveLabel = "**Fiche archivée";
 // Ligne sous le titre d'une fiche en réflexion.
 const reflectionLabel = "**En réflexion**";
 export const reflectionDir = "reflexion";
-const inReflection = (e) => e.maturity === "Réflexion";
+const inReflection = (e) => e.maturity === reflection;
 // Chemin d'une fiche, relatif au dossier du wiki.
 export const ficheFolder = (e) => (inReflection(e) ? reflectionDir + "/" : "");
 const day = (iso) => String(iso).slice(0, 10);
@@ -35,8 +36,6 @@ const tagsOf = (v) => (Array.isArray(v) ? v : typeof v === "string" && v.startsW
 const ticketOf = (v) => (typeof v === "string" ? JSON.parse(v) : v || null);
 const newer = (a, b) => !!a && (!b || a.at > b.at);
 
-// Identifiant court d'une fiche (entries.ref), absent pour le glossaire.
-const wikiRef = (n) => (n ? "WIKI-" + n : "");
 
 // Commentaires : section « ## Commentaires » en fin de fichier. Chaque
 // commentaire commence par une ligne lisible (auteur, date, révision) qui porte
@@ -154,21 +153,18 @@ export function render(e) {
   return lines.join("\n");
 }
 
-// Propriétés sans objet selon le type (voir typeProps dans shared/model.js).
-const unused = {
-  "Décision projet": ["scope", "delivery"],
-  Glossaire: ["maturity", "priority", "stakeholders", "scope", "delivery"],
-};
+// Propriétés sans objet selon le type.
+const unused = (category) => allProps.filter((k) => !(typeProps[category] ?? allProps).includes(k));
 // Tags lus dans un fichier, écrits comme le serveur les enregistre (tagList
-// dans server/properties.js) : minuscules, espaces réduits, sans « # », sans doublon.
+// dans server/properties.js), sans doublon.
 const normalTags = (list) => [
   ...new Set(
     list
       .filter((t) => typeof t === "string")
-      .map((t) => t.replace(/\s+/g, " ").trim().replace(/^#+\s*/, "").toLocaleLowerCase("fr").slice(0, 40))
+      .map((t) => normalTag(t).slice(0, 40))
       .filter(Boolean),
   ),
-].slice(0, 10);
+].slice(0, maxTags);
 // Lecture tolérante : une fiche retouchée à la main reste lisible.
 // En-tête d'un fichier (meta) et la suite (rest) ; null sans en-tête.
 function frontMatter(text) {
@@ -234,7 +230,7 @@ export function parse(text) {
         : null,
   };
   // Propriété sans objet pour le type (écrite à la main) : ignorée.
-  for (const k of unused[fiche.category] ?? []) fiche[k] = undefined;
+  for (const k of unused(fiche.category)) fiche[k] = undefined;
   return fiche;
 }
 
@@ -659,7 +655,6 @@ function writeQuestionIndex(qdir, questions, names) {
 }
 
 // Index d'un dossier de fiches : par type, puis les archivées. Rend 1 s'il a changé.
-const categories = ["Fonctionnalité", "Règle métier", "Décision projet", "Glossaire"];
 function writeIndex(dir, title, all, none, intro) {
   const listed = all.filter((x) => !x.e.archived_at),
     archived = all.filter((x) => x.e.archived_at);

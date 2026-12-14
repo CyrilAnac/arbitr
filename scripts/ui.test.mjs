@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-// public/app.js est un script classique : un nom déclaré au premier niveau
+// Dans public/app.js (module), un nom déclaré au premier niveau
 // masque l'objet du navigateur du même nom (history.pushState, location…).
 test("interface : aucun nom global du navigateur masqué", () => {
   const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8");

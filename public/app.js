@@ -1,4 +1,15 @@
-"use strict";
+import {
+  allProps,
+  decided,
+  maturities,
+  questionRef as questionNumber,
+  reflection,
+  scopes,
+  takes,
+  typeProps,
+  undecided,
+  wikiRef,
+} from "/shared/model.js";
 const $ = (s) => document.querySelector(s);
 const h = (v) =>
   String(v ?? "").replace(
@@ -64,25 +75,11 @@ const cats = {
   "Décision projet": "decision",
   Glossaire: "term",
 };
-// Propriétés qui s'appliquent à chaque type (les autres restent vides).
-const allProps = ["maturity", "priority", "stakeholders", "scope", "delivery"];
-const typeProps = {
-  Fonctionnalité: allProps,
-  "Règle métier": allProps,
-  "Décision projet": ["maturity", "priority", "stakeholders"],
-  Glossaire: [],
-};
-const takes = (x, k) => (typeProps[x.category] ?? allProps).includes(k);
 // Fiche ou carte en réflexion : rien n'est décidé. Ces fiches sont rangées à
 // part (page En réflexion, dossier reflexion/) ; le wiki ne garde que le décidé.
-const reflectionMaturity = "Réflexion";
-const isReflection = (x) => takes(x, "maturity") && (x.maturity || reflectionMaturity) === reflectionMaturity;
-// Propriétés d'une carte. Les listes paramétrables viennent de data.settings.
-// Un ticket se crée depuis une fiche « Décidé ».
-const maturities = ["Réflexion", "Décidé", "Implémenté"],
-  scopes = ["À préciser", "Inclus", "Non inclus"],
-  undecided = "À définir",
-  decided = "Décidé";
+// Les propriétés d'une carte dépendent de son type (takes, shared/model.js) ;
+// les listes paramétrables viennent de data.settings.
+const isReflection = (x) => takes(x, "maturity") && (x.maturity || reflection) === reflection;
 const views = {
   review: ["Arbitrage", "inbox"],
   questions: ["Questions", "question"],
@@ -115,9 +112,9 @@ const hasTicket = (e) => !!e.external_ticket || !!openTicket(e.entry_id);
 // carte met à jour), Q-<n> pour une question.
 function ficheRef(x) {
   const e = x.entry_id ? x : data.entries.find((r) => r.entry_id === x.target || r.id === x.id);
-  return e?.ref ? "WIKI-" + e.ref : "";
+  return wikiRef(e?.ref);
 }
-const questionRef = (q) => (q.ref ? "Q-" + q.ref : "");
+const questionRef = (q) => questionNumber(q.ref);
 const refTag = (ref) => (ref ? '<span class="ref">' + h(ref) + "</span>" : "");
 const ticketChip = () => '<span class="chip ticket-chip">' + icon("link", "mini") + "Ticket</span>";
 const badge = (cat) =>
@@ -1207,7 +1204,7 @@ function wikiView() {
           '<button class="quick-filter" aria-pressed="' + !!wikiQuick[k] + '" data-wiki-quick="' + k + '">' + h(label) + "</button>",
       )
       .join("") +
-    (space === "wiki" && props.includes("maturity") ? select("maturity", "Maturité", maturities.filter((m) => m !== reflectionMaturity)) : "") +
+    (space === "wiki" && props.includes("maturity") ? select("maturity", "Maturité", maturities.filter((m) => m !== reflection)) : "") +
     (props.includes("priority") ? select("priority", "Priorité", values("priority", data.settings.priorities)) : "") +
     (props.includes("delivery") ? select("delivery", "Livraison", values("delivery", data.settings.deliveries)) : "") +
     (props.includes("stakeholders")
@@ -2686,7 +2683,7 @@ function partyView() {
   const fiches = data.entries
     .filter(
       (e) =>
-        e.published && !e.archived_at && takes(e, "maturity") && (e.maturity || maturities[0]) === "Réflexion" && parties(e).includes(party),
+        e.published && !e.archived_at && takes(e, "maturity") && (e.maturity || reflection) === reflection && parties(e).includes(party),
     )
     .sort(byPriority);
   const section = (symbol, title, list, body, empty) =>
@@ -3936,7 +3933,7 @@ document.addEventListener("click", async (e) => {
         );
         break;
       case "new-fiche":
-        newFicheModal(view === "reflection" ? reflectionMaturity : decided);
+        newFicheModal(view === "reflection" ? reflection : decided);
         break;
       case "new-question":
         questionModal();

@@ -44,15 +44,16 @@ const posts = merge(
 );
 const gets = merge(stateReads, ficheReads, sourceReads, repoReads);
 
-// Interface : fichiers de public/, relus à chaque demande.
+// Interface : fichiers de public/ et modèle commun, relus à chaque demande.
 const assets = {
-  "/": ["index.html", "text/html"],
-  "/arbitre.svg": ["arbitre.svg", "image/svg+xml"],
-  "/app.js": ["app.js", "text/javascript"],
-  "/styles.css": ["styles.css", "text/css"],
+  "/": ["public/index.html", "text/html"],
+  "/arbitre.svg": ["public/arbitre.svg", "image/svg+xml"],
+  "/app.js": ["public/app.js", "text/javascript"],
+  "/styles.css": ["public/styles.css", "text/css"],
+  "/shared/model.js": ["shared/model.js", "text/javascript"],
 };
 const asset = ([file, type]) =>
-  new Response(readFileSync(new URL("../public/" + file, import.meta.url)), {
+  new Response(readFileSync(new URL("../" + file, import.meta.url)), {
     headers: { "Content-Type": type + "; charset=utf-8", "X-Content-Type-Options": "nosniff" },
   });
 
