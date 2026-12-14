@@ -252,6 +252,78 @@ test("identifiants WIKI-<n> : attribués à la publication, stables, doublons r�
   assert.equal(await b.sync(), 0);
 });
 
+test("archivage : la fiche reste lisible, marquée, partagée par git, puis restaurée", async (t) => {
+  const a = await setup(t);
+  await a.approve(await a.submit("Export PDF", "Export PDF des dossiers."));
+  await a.approve(await a.submit("Relance", "Relance après 7 jours."));
+  await a.sync();
+  const fiche = async (x, title) => (await x.state()).entries.find((e) => e.title === title);
+  let e = await fiche(a, "Export PDF");
+  // Une mise à jour en attente sur la fiche est écartée par l'archivage.
+  await a.p.tool("submit_proposals", {
+    source: { title: "Atelier", transcript: "Export PDF des dossiers." },
+    points: [{ title: "Export PDF mensuel", body: "Mensuel.", category: "Règle métier", quote: "Export PDF des dossiers.", target: "WIKI-1", base_rev: 1 }],
+  });
+  const post = (path, body) => a.p.call(path, body);
+  assert.equal((await post("/api/wiki/archive", { entry: e.entry_id, base_rev: 1, archived: true, reason: "Remplacé par l'export CSV." })).status, 200);
+  assert.equal((await post("/api/wiki/archive", { entry: e.entry_id, base_rev: 2, archived: true })).status, 409);
+  const s = await a.state();
+  e = s.entries.find((x) => x.entry_id === e.entry_id);
+  assert.deepEqual([e.entry_rev, e.ref, !!e.archived_at, e.archive_reason], [2, 1, true, "Remplacé par l'export CSV."]);
+  const update = s.proposals.find((x) => x.title === "Export PDF mensuel");
+  assert.deepEqual([update.status, update.comment], ["rejected", "Fiche archivée."]);
+
+  // Plus de mise à jour ni de révision directe ; une carte qui la cible est refusée.
+  assert.equal((await post("/api/wiki/update", { entry: e.entry_id, base_rev: 2, changes: { title: "Autre" } })).status, 409);
+  await assert.rejects(
+    a.p.tool("submit_proposals", {
+      source: { title: "Atelier", transcript: "Export PDF des dossiers." },
+      points: [{ title: "Export PDF", body: "Retour.", category: "Règle métier", quote: "Export PDF des dossiers.", target: "WIKI-1", base_rev: 2 }],
+    }),
+    /archivée/,
+  );
+
+  // Les agents la lisent toujours, marquée, après les fiches en vigueur.
+  const wiki = await a.p.tool("read_wiki", {});
+  assert.deepEqual(
+    wiki.map((x) => [x.ref, x.status, x.archive_reason]),
+    [["WIKI-2", "en vigueur", undefined], ["WIKI-1", "archivée", "Remplacé par l'export CSV."]],
+  );
+
+  // Dans le dépôt : le fichier reste, avec l'archivage en en-tête et sous le titre.
+  await a.sync();
+  const file = a.read("export-pdf.md");
+  assert.match(file, /\narchivee: "\d{4}-\d\d-\d\d"\nmotif_archivage: "Remplacé par l'export CSV\."\n/);
+  assert.match(file, /# Export PDF\n\n\*\*Fiche archivée le \d\d\/\d\d\/\d{4}\*\*, elle n'est plus en vigueur\. Motif : Remplacé par l'export CSV\.\n\nExport PDF\.\n/);
+  const index = a.read("README.md");
+  assert.match(index, /## Archivées\n\n- WIKI-1 · \[Export PDF\]\(export-pdf\.md\) — archivée le /);
+  assert.doesNotMatch(index.split("## Archivées")[0], /Export PDF/);
+  assert.equal(await a.sync(), 0);
+
+  // Un collègue récupère le dépôt : la fiche arrive archivée, sans retouche à trancher.
+  const clone = repo();
+  cpSync(a.dir, join(clone, "docs/arbitr"), { recursive: true });
+  const b = await setup(t, clone);
+  await b.sync();
+  const got = await fiche(b, "Export PDF");
+  assert.deepEqual([got.ref, !!got.archived_at, got.archive_reason], [1, true, "Remplacé par l'export CSV."]);
+  assert.equal((await b.state()).proposals.filter((x) => x.status === "pending").length, 0);
+  assert.equal(b.read("export-pdf.md"), file);
+
+  // Restaurée : nouvelle révision, le fichier redevient une fiche en vigueur.
+  assert.equal((await post("/api/wiki/archive", { entry: e.entry_id, base_rev: 2, archived: false })).status, 200);
+  await a.sync();
+  assert.doesNotMatch(a.read("export-pdf.md"), /archivee|Fiche archivée/);
+  assert.match(a.read("export-pdf.md"), /\nrevision: 3\n/);
+  cpSync(a.dir, b.dir, { recursive: true });
+  await b.sync();
+  assert.equal((await fiche(b, "Export PDF")).archived_at, null);
+  assert.deepEqual(
+    (await (await a.p.call("/api/wiki/history?entry=" + e.entry_id)).json()).revisions.map((v) => [v.rev, v.origin, !!v.archived_at]),
+    [[3, "restore", false], [2, "archive", true], [1, "arbitrage", false]],
+  );
+});
+
 test("la destination des tickets vit dans arbitr.config.json", async (t) => {
   const r = await setup(t);
   execFileSync("git", ["init", "-q"], { cwd: r.root });

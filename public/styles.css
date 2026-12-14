@@ -522,6 +522,25 @@ h1 {
   margin-right: 0.55em;
   white-space: nowrap;
 }
+.tile.archived {
+  background: var(--paper);
+}
+.tile.archived h3 {
+  color: var(--muted);
+}
+.archived-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.archived-note .ico {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
 .badge .ico {
   width: 13px;
   height: 13px;

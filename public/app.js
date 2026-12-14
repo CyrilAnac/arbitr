@@ -801,16 +801,34 @@ function detail(original, n, total) {
 }
 function wikiView() {
   const published = data.entries.filter((x) => x.published);
-  const entries = published.filter(matches);
+  const live = published.filter((x) => !x.archived_at),
+    archived = published.filter((x) => x.archived_at);
+  if (!archived.length) wikiTab = "live";
+  const entries = (wikiTab === "archived" ? archived : live).filter(matches);
+  const tab = (k, label, list) =>
+    '<button class="tab ' +
+    (wikiTab === k ? "on" : "") +
+    '" data-wiki-tab="' +
+    k +
+    '">' +
+    label +
+    ' <span class="count">' +
+    list.filter(matches).length +
+    "</span></button>";
   $("#main").innerHTML =
     hero(
       "Wiki du projet",
-      count(published.length, "fiche validée", "fiches validées"),
+      count(live.length, "fiche validée", "fiches validées") +
+        (archived.length ? " · " + archived.length + " archivée" + (archived.length > 1 ? "s" : "") : ""),
       '<div class="hero-action"><button class="primary" data-act="new-fiche">' +
         icon("plus") +
         "Nouvelle fiche</button></div>",
     ) +
-    '<div class="toolbar"><div class="actions">' +
+    '<div class="toolbar">' +
+    (archived.length
+      ? '<div class="tabs">' + tab("live", "En vigueur", live) + tab("archived", "Archivées", archived) + "</div>"
+      : "") +
+    '<div class="actions">' +
     findBox("Rechercher une fiche") +
     '<select id="category" aria-label="Type"><option value="">Tous les types</option>' +
     opts(Object.keys(cats), category) +
@@ -818,14 +836,18 @@ function wikiView() {
     (entries
       .map(
         (x) =>
-          '<button class="tile" data-entry="' +
+          '<button class="tile' +
+          (x.archived_at ? " archived" : "") +
+          '" data-entry="' +
           h(x.entry_id) +
           '">' +
           badge(x.category) +
           "<h3>" +
           refTag(ficheRef(x)) +
           h(x.title) +
-          "</h3><p>" +
+          "</h3>" +
+          (x.archived_at ? archivedNote(x) : "") +
+          "<p>" +
           h(x.body) +
           "</p>" +
           chips(x) +
@@ -1383,6 +1405,8 @@ function linkModal(entryId) {
 // devient une source, dont le runner propose des cartes à arbitrer.
 const agentOrigin = "Agent",
   allWho = "*";
+// Wiki : fiches en vigueur ou archivées.
+let wikiTab = "live";
 let questionTab = "open",
   questionFrom = allWho,
   questionTo = allWho,
@@ -1941,10 +1965,14 @@ function journalEvents() {
       label:
         r.rev === 1
           ? { wiki: "Fiche créée dans le wiki", repo: "Fiche reprise du dépôt", arbitrage: "Fiche publiée" }[r.origin]
-          : "Révision " + r.rev + (r.origin === "repo" ? " (dépôt)" : r.origin === "direct" ? " (directe)" : ""),
+          : r.origin === "archive"
+            ? "Fiche archivée"
+            : r.origin === "restore"
+              ? "Fiche restaurée"
+              : "Révision " + r.rev + (r.origin === "repo" ? " (dépôt)" : r.origin === "direct" ? " (directe)" : ""),
       title: p.title,
       ref: ficheRef({ target: r.entry }),
-      details: before ? changes(before, p) : [],
+      details: r.origin === "archive" ? [p.archive_reason].filter(Boolean) : before ? changes(before, p) : [],
       open: 'data-entry="' + h(r.entry) + '"',
       live: data.entries.some((e) => e.entry_id === r.entry && e.published),
     });
@@ -2076,7 +2104,7 @@ let boardSets = ["wiki", "ticket"],
   boardParty = "";
 function boardCards() {
   const cards = [];
-  for (const e of data.entries.filter((x) => x.published)) {
+  for (const e of data.entries.filter((x) => x.published && !x.archived_at)) {
     const kind = hasTicket(e) ? "ticket" : "wiki";
     if (boardSets.includes(kind))
       cards.push({ ...e, kind, move: "wiki", key: e.entry_id, open: 'data-entry="' + h(e.entry_id) + '"' });
@@ -2415,6 +2443,8 @@ const historyDate = new Intl.DateTimeFormat("fr-FR", {
 function revisionOrigin(r) {
   if (r.origin === "repo") return "Reçue par git";
   if (r.origin === "direct") return "Modification directe";
+  if (r.origin === "archive") return "Archivée" + (r.archive_reason ? " · " + r.archive_reason : "");
+  if (r.origin === "restore") return "Restaurée";
   if (r.origin === "wiki") return "Créée dans le wiki";
   return (r.rev === 1 ? "Arbitrage · " : "Mise à jour arbitrée · ") + (r.source_title || "");
 }
@@ -2465,6 +2495,7 @@ async function loadHistory() {
           (details.length ? '<span class="history-changes">' + details.map(h).join("<br>") + "</span>" : "") +
           '</summary><div class="history-body">' +
           (cats[v.category] ? badge(v.category) : "") +
+          (v.archived_at ? archivedNote(v) : "") +
           "<strong>" +
           h(v.title) +
           "</strong><p>" +
@@ -2478,11 +2509,21 @@ async function loadHistory() {
       .join("") +
     "</ol>";
 }
+// Fiche archivée : date et motif.
+const archivedNote = (x) =>
+  '<p class="archived-note">' +
+  icon("box", "mini") +
+  "Archivée le " +
+  h(new Date(x.archived_at).toLocaleDateString("fr-FR")) +
+  (x.archive_reason ? " · " + h(x.archive_reason) : "") +
+  "</p>";
 function entryModal(id) {
-  const x = data.entries.find((r) => r.entry_id === id);
+  const x = data.entries.find((r) => r.entry_id === id),
+    archived = !!x.archived_at;
   modal(
     refTag(ficheRef(x)) + h(x.title),
     badge(x.category) +
+      (archived ? archivedNote(x) : "") +
       '<p class="section-title">' +
       h(x.body) +
       "</p>" +
@@ -2491,16 +2532,44 @@ function entryModal(id) {
       (x.comment
         ? '<div class="label">Note d’arbitrage</div><p>' + h(x.comment) + "</p>"
         : "") +
-      codeCheckInfo(x) +
+      (archived ? "" : codeCheckInfo(x)) +
       historyZone(id) +
-      ficheTicket(x) +
-      '<div class="actions"><button class="outline" data-revise="' +
-      h(id) +
-      '">' +
-      icon("edit") +
-      "Proposer une mise à jour</button></div>",
+      (archived && !x.external_ticket ? "" : ficheTicket(x)) +
+      '<div class="actions">' +
+      (archived
+        ? '<button class="outline" data-restore="' + h(id) + '">' + icon("history") + "Restaurer</button>"
+        : '<button class="outline" data-revise="' +
+          h(id) +
+          '">' +
+          icon("edit") +
+          'Proposer une mise à jour</button><button class="outline" data-archive="' +
+          h(id) +
+          '">' +
+          icon("box") +
+          "Archiver</button>") +
+      "</div>",
   );
   loadHistory();
+}
+function archiveModal(id) {
+  const x = data.entries.find((r) => r.entry_id === id);
+  modal(
+    "Archiver " + (ficheRef(x) ? h(ficheRef(x)) + " · " : "") + h(x.title),
+    '<label class="field"><span>Motif</span><textarea id="archive-reason" rows="3" maxlength="2000" placeholder="Remplacée, abandonnée, hors projet…"></textarea></label>' +
+      '<div class="actions"><button class="primary" data-archive-confirm="' +
+      h(id) +
+      '">' +
+      icon("box") +
+      "Archiver</button></div>",
+  );
+  $("#archive-reason").focus();
+}
+async function setArchived(id, archived, reason = "") {
+  const x = data.entries.find((r) => r.entry_id === id);
+  await api("/api/wiki/archive", { entry: id, base_rev: x.entry_rev, archived, reason });
+  await load();
+  entryModal(id);
+  toast((ficheRef(x) || "Fiche") + (archived ? " archivée." : " restaurée."));
 }
 async function createTicket(entry) {
   await api("/api/tickets/create", { entry });
@@ -2819,6 +2888,25 @@ document.addEventListener("click", async (e) => {
     if (d.questionTab) {
       questionTab = d.questionTab;
       main();
+      return;
+    }
+    if (d.wikiTab) {
+      wikiTab = d.wikiTab;
+      main();
+      return;
+    }
+    if (d.archive) {
+      archiveModal(d.archive);
+      return;
+    }
+    if (d.archiveConfirm) {
+      busy = true;
+      await setArchived(d.archiveConfirm, true, $("#archive-reason").value.trim());
+      return;
+    }
+    if (d.restore) {
+      busy = true;
+      await setArchived(d.restore, false);
       return;
     }
     if (d.questionDeck !== undefined) {

@@ -13,6 +13,10 @@ import { slug } from "./project.mjs";
 
 const yaml = (v) => JSON.stringify(String(v ?? ""));
 const noteLabel = "**Note d'arbitrage :** ";
+// Ligne lisible sous le titre d'une fiche archivée (l'en-tête fait foi).
+const archiveLabel = "**Fiche archivée";
+const day = (iso) => String(iso).slice(0, 10);
+const frenchDay = (iso) => day(iso).split("-").reverse().join("/");
 
 const sourceLabel = "**Source :** ";
 const parties = (v) => (Array.isArray(v) ? v : JSON.parse(v || "[]"));
@@ -24,7 +28,8 @@ const newer = (a, b) => !!a && (!b || a.at > b.at);
 const wikiRef = (n) => (n ? "WIKI-" + n : "");
 
 // e : { id, ref, revision, title, body, category, maturity, priority, stakeholders,
-//       scope, delivery, comment, external_ticket, source: { title, url, quote } }
+//       scope, delivery, comment, archived_at, archive_reason, external_ticket,
+//       source: { title, url, quote } }
 export function render(e) {
   const lines = [
     "---",
@@ -33,6 +38,10 @@ export function render(e) {
     "revision: " + e.revision,
     "categorie: " + yaml(e.category),
   ];
+  if (e.archived_at) {
+    lines.push("archivee: " + yaml(day(e.archived_at)));
+    if (e.archive_reason) lines.push("motif_archivage: " + yaml(e.archive_reason));
+  }
   // Seules les propriétés du type de la fiche sont écrites (maturité et
   // périmètre vides : sans objet pour ce type).
   if (e.maturity) lines.push("maturite: " + yaml(e.maturity));
@@ -45,7 +54,14 @@ export function render(e) {
   const t = ticketOf(e.external_ticket);
   if (t)
     lines.push("ticket: " + JSON.stringify({ outil: t.tool, reference: t.ref, lien: t.url || "", date: t.at }));
-  lines.push("---", "", "# " + e.title, "", e.body, "");
+  lines.push("---", "", "# " + e.title, "");
+  if (e.archived_at)
+    lines.push(
+      archiveLabel + " le " + frenchDay(e.archived_at) + "**, elle n'est plus en vigueur." +
+        (e.archive_reason ? " Motif : " + e.archive_reason.replace(/\s*\n\s*/g, " ") : ""),
+      "",
+    );
+  lines.push(e.body, "");
   if (e.source.quote)
     lines.push(
       ...e.source.quote.split("\n").map((l) => "> " + l),
@@ -81,7 +97,7 @@ export function parse(text) {
   if (!meta.arbitr) return null;
   const lines = m[2].split(/\r?\n/);
   const t = lines.findIndex((l) => l.startsWith("# "));
-  const rest = lines.slice(t + 1);
+  const rest = lines.slice(t + 1).filter((l) => !l.startsWith(archiveLabel));
   const q = rest.findIndex((l) => l.startsWith(">"));
   const n = rest.findIndex((l) => l.startsWith(noteLabel));
   const sl = rest.findIndex((l) => l.startsWith(sourceLabel));
@@ -109,6 +125,9 @@ export function parse(text) {
     url: meta.lien || "",
     quote: quoteLines.join("\n"),
     comment: n >= 0 ? rest[n].slice(noteLabel.length).trim() : "",
+    // Absent : fiche en vigueur.
+    archived_at: meta.archivee || "",
+    archive_reason: meta.archivee ? meta.motif_archivage || "" : "",
     ticket:
       meta.ticket && typeof meta.ticket === "object"
         ? { tool: meta.ticket.outil, ref: meta.ticket.reference, url: meta.ticket.lien || "", at: meta.ticket.date }
@@ -126,7 +145,9 @@ const sameFields = (a, b) =>
   ) &&
   (b.scope !== "Inclus" || b.delivery === undefined || a.delivery === b.delivery) &&
   (b.stakeholders === undefined ||
-    JSON.stringify(parties(a.stakeholders)) === JSON.stringify(b.stakeholders));
+    JSON.stringify(parties(a.stakeholders)) === JSON.stringify(b.stakeholders)) &&
+  !!a.archived_at === !!b.archived_at &&
+  (!a.archived_at || (a.archive_reason || "") === (b.archive_reason || ""));
 const asEntry = (r) => ({
   ...r,
   source: { title: r.source_title, url: r.source_url, quote: r.quote },
@@ -255,17 +276,26 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
     (await json(await call("/api/wiki"))).map((e) => [e.id, e]),
   );
   const categories = ["Fonctionnalité", "Règle métier", "Décision projet", "Glossaire"];
-  const listed = [...names]
+  const all = [...names]
     .filter(([, id]) => published.has(id))
     .map(([file, id]) => ({ file, e: published.get(id) }))
     .sort((a, b) => a.e.title.localeCompare(b.e.title, "fr"));
+  const listed = all.filter((x) => !x.e.archived_at),
+    archived = all.filter((x) => x.e.archived_at);
   const index = ["---", "arbitr: index", "---", "", "# Wiki du projet", ""];
-  if (!listed.length) index.push("Aucune fiche validée.", "");
+  if (!all.length) index.push("Aucune fiche validée.", "");
   for (const cat of categories) {
     const items = listed.filter((x) => x.e.category === cat);
     if (!items.length) continue;
     index.push("## " + cat, "");
     for (const { file, e } of items) index.push("- " + (e.ref ? e.ref + " · " : "") + `[${e.title}](${file})`);
+    index.push("");
+  }
+  // Fiches archivées : plus en vigueur, gardées pour mémoire.
+  if (archived.length) {
+    index.push("## Archivées", "");
+    for (const { file, e } of archived)
+      index.push("- " + (e.ref ? e.ref + " · " : "") + `[${e.title}](${file}) — archivée le ` + frenchDay(e.archived_at));
     index.push("");
   }
   const text = index.join("\n");

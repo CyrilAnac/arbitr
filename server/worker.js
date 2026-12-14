@@ -325,7 +325,7 @@ async function ingest(db, p, b, env = {}, { empty = false } = {}) {
       destinations.get(x.target) ??
       (await first(
         db,
-        "SELECT e.rev,e.wiki,p.title FROM entries e JOIN proposals p ON p.id=e.proposal WHERE e.id=? AND e.project=?",
+        "SELECT e.rev,e.wiki,p.title,p.archived_at FROM entries e JOIN proposals p ON p.id=e.proposal WHERE e.id=? AND e.project=?",
         x.target,
         p,
       ));
@@ -335,6 +335,13 @@ async function ingest(db, p, b, env = {}, { empty = false } = {}) {
           " : target « " +
           x.target.slice(0, 120) +
           " » n'est l'id d'aucune fiche du wiki. target sert uniquement à réviser une fiche existante : son id ou son identifiant WIKI-<n> (id et ref dans read_wiki, arbitr: et ref: dans le fichier Markdown). Pour une nouvelle carte, ne pas renseigner target.",
+      );
+    else if (t.archived_at)
+      errors.push(
+        label(x, x.index) +
+          " : la fiche « " +
+          t.title +
+          " » est archivée (plus en vigueur). Ne pas la réviser : si le sujet revient, le signaler à l'utilisateur, ou proposer une nouvelle carte sans target.",
       );
     else if (t.rev !== x.base_rev) {
       conflicts++;
@@ -1097,6 +1104,15 @@ async function review(db, p, b, env = {}) {
   const reviewToken = id(),
     props = properties(b, env, item),
     time = now();
+  if (item.target && status === "approved") {
+    const target = await first(
+      db,
+      "SELECT c.archived_at FROM entries e JOIN proposals c ON c.id=e.proposal WHERE e.id=? AND e.project=?",
+      item.target,
+      p,
+    );
+    requireThat(!target?.archived_at, "Fiche archivée : la restaurer avant d'appliquer une mise à jour.", 409);
+  }
   if (withTicket) await ticketAllowed(db, p, props.maturity, item.target, env);
   const args = [
     str(b.title, "titre", 250),
@@ -1399,11 +1415,12 @@ const note = (value) => {
 async function createTicket(db, p, b, env) {
   const entry = await first(
     db,
-    "SELECT e.id,e.proposal,p.maturity FROM entries e JOIN proposals p ON p.id=e.proposal WHERE e.id=? AND e.project=? AND e.wiki=1",
+    "SELECT e.id,e.proposal,p.maturity,p.archived_at FROM entries e JOIN proposals p ON p.id=e.proposal WHERE e.id=? AND e.project=? AND e.wiki=1",
     str(b.entry, "fiche", 250),
     p,
   );
   requireThat(entry, "Fiche introuvable.", 404);
+  requireThat(!entry.archived_at, "Fiche archivée : pas de ticket.", 409);
   await ticketAllowed(db, p, entry.maturity, entry.id, env);
   const result = await newTicket(db, p, entry.id, entry.proposal, now()).run();
   requireThat(result.meta.changes === 1, "Cette fiche a déjà un ticket.", 409);
@@ -1475,6 +1492,74 @@ async function removeTicket(db, p, b) {
   requireThat(result.meta.changes === 1, "Ticket introuvable, exporté ou en cours d'export.", 409);
   return { id: b.id };
 }
+// Fiche archivée (plus en vigueur, mais toujours lisible avec son identifiant,
+// ici, dans le dépôt et pour les agents) ou restaurée : nouvelle révision, au
+// même contenu. Archiver écarte les mises à jour en attente sur la fiche.
+async function archiveFiche(db, p, b) {
+  const item = await first(
+    db,
+    "SELECT p.*,e.id AS entry_id,e.rev AS entry_rev FROM entries e JOIN proposals p ON p.id=e.proposal WHERE e.id=? AND e.project=? AND e.wiki=1",
+    str(b.entry, "fiche", 250),
+    p,
+  );
+  requireThat(item, "Fiche introuvable.", 404);
+  requireThat(item.entry_rev === b.base_rev, "La fiche a changé. Recharge les données avant de poursuivre.", 409);
+  requireThat(typeof b.archived === "boolean", "archived attendu (true pour archiver, false pour restaurer).");
+  requireThat(b.archived !== !!item.archived_at, b.archived ? "Fiche déjà archivée." : "Fiche en vigueur.", 409);
+  const reason = b.archived && b.reason != null ? note(b.reason).trim() : "";
+  requireThat(reason.length <= 2000, "Motif trop long.");
+  const proposal = id(),
+    time = now(),
+    origin = b.archived ? "archive" : "restore";
+  const batch = [
+    sql(
+      db,
+      `INSERT INTO proposals(id,project,source,title,body,category,quote,delivery,scope,maturity,priority,stakeholders,
+      comment,status,wiki,ticket,target,base_rev,created,decided_at,origin,archived_at,archive_reason)
+      SELECT ?,project,source,title,body,category,quote,delivery,scope,maturity,priority,stakeholders,
+      comment,'approved',1,0,?,?,?,?,?,?,?
+      FROM proposals WHERE id=? AND EXISTS(SELECT 1 FROM entries WHERE id=? AND rev=? AND proposal=?)`,
+      proposal,
+      item.entry_id,
+      item.entry_rev,
+      time,
+      time,
+      origin,
+      b.archived ? time : null,
+      reason,
+      item.id,
+      item.entry_id,
+      item.entry_rev,
+      item.id,
+    ),
+    sql(
+      db,
+      "UPDATE entries SET proposal=?,rev=rev+1 WHERE id=? AND project=? AND rev=?",
+      proposal,
+      item.entry_id,
+      p,
+      item.entry_rev,
+    ),
+    revision(db, p, proposal, origin, time),
+  ];
+  if (b.archived)
+    batch.push(
+      sql(
+        db,
+        `UPDATE proposals SET status='rejected',decided_at=?,rev=rev+1,
+        comment=CASE WHEN comment='' THEN 'Fiche archivée.' ELSE comment || char(10) || 'Fiche archivée.' END
+        WHERE project=? AND target=? AND status='pending' AND EXISTS(SELECT 1 FROM entries WHERE id=? AND proposal=?)`,
+        time,
+        p,
+        item.entry_id,
+        item.entry_id,
+        proposal,
+      ),
+    );
+  const result = await db.batch(batch);
+  requireThat(result[0].meta.changes === 1, "La fiche a changé. Recharge les données avant de poursuivre.", 409);
+  return { entry: item.entry_id, rev: item.entry_rev + 1, archived: b.archived };
+}
 // Fiche publiée modifiée directement (ticket retravaillé, carte déplacée dans
 // une vue) : nouvelle révision, décidée par l'humain qui la modifie. Une mise à
 // jour en attente sur cette fiche suit les propriétés changées et reste applicable.
@@ -1489,6 +1574,7 @@ async function reviseFiche(db, p, b, env) {
   );
   requireThat(item, "Fiche introuvable.", 404);
   requireThat(item.entry_rev === b.base_rev, "La fiche a changé. Recharge les données avant de poursuivre.", 409);
+  requireThat(!item.archived_at, "Fiche archivée : la restaurer avant de la modifier.", 409);
   const asked = b.changes && typeof b.changes === "object" ? b.changes : {};
   const unknown = Object.keys(asked).filter((k) => !revisable.includes(k));
   requireThat(!unknown.length, "Champ non modifiable : " + unknown.join(", ") + ".");
@@ -1675,7 +1761,7 @@ async function ficheHistory(db, p, entry, env) {
   const local = await rows(
     db,
     `SELECT r.rev,r.origin,r.at,pr.title,pr.body,pr.category,pr.maturity,pr.priority,pr.stakeholders,pr.scope,
-    pr.delivery,pr.comment,pr.quote,s.title AS source_title
+    pr.delivery,pr.comment,pr.quote,pr.archived_at,pr.archive_reason,s.title AS source_title
     FROM revisions r JOIN proposals pr ON pr.id=r.proposal JOIN sources s ON s.id=pr.source WHERE r.entry=?`,
     found.id,
   );
@@ -1701,6 +1787,8 @@ async function ficheHistory(db, p, entry, env) {
         delivery: v.delivery,
         comment: v.comment,
         quote: v.quote,
+        archived_at: v.archived_at || null,
+        archive_reason: v.archive_reason || "",
         source_title: v.source,
       }),
       committed: true,
@@ -2241,11 +2329,11 @@ async function requestCheck(db, p, proposalId) {
     db,
     `UPDATE proposals SET check_code=1,code_status=NULL,code_comment=NULL,checked_at=NULL,
     code_claim=NULL,code_claim_until=NULL,code_error=NULL
-    WHERE project=? AND id=? AND status IN ('pending','approved')`,
+    WHERE project=? AND id=? AND status IN ('pending','approved') AND archived_at IS NULL`,
     p,
     proposalId,
   ).run();
-  requireThat(result.meta.changes === 1, "Carte introuvable ou écartée.", 404);
+  requireThat(result.meta.changes === 1, "Carte introuvable, écartée ou archivée.", 404);
   return { id: proposalId };
 }
 async function reportCheck(db, a) {
@@ -2296,13 +2384,14 @@ async function repoState(db, p) {
   const entries = await rows(
     db,
     `SELECT e.id,e.rev AS revision,e.ref,e.wiki,e.synced_rev,e.external_ticket,p.title,p.body,p.category,p.maturity,p.priority,
-    p.stakeholders,p.scope,p.delivery,p.comment,p.quote,s.title AS source_title,s.url AS source_url
+    p.stakeholders,p.scope,p.delivery,p.comment,p.quote,p.archived_at,p.archive_reason,s.title AS source_title,s.url AS source_url
     FROM entries e JOIN proposals p ON p.id=e.proposal JOIN sources s ON s.id=p.source WHERE e.project=?`,
     p,
   );
   const edits = await rows(
     db,
-    `SELECT id,status,target,base_rev,title,body,category,maturity,priority,stakeholders,scope,delivery,comment,quote
+    `SELECT id,status,target,base_rev,title,body,category,maturity,priority,stakeholders,scope,delivery,comment,quote,
+    archived_at,archive_reason
     FROM proposals WHERE project=? AND origin='repo' AND target IS NOT NULL AND status<>'approved'`,
     p,
   );
@@ -2338,9 +2427,14 @@ function ficheFields(f, current = {}) {
     delivery: scope === "Inclus" ? label(f.delivery ?? current.delivery ?? undecided, "livraison") || undecided : undecided,
     comment: typeof f.comment === "string" ? f.comment : "",
     quote: typeof f.quote === "string" ? f.quote : "",
+    // Archivage : seul le fichier en décide (absent : fiche en vigueur).
+    archived_at: f.archived_at ? str(f.archived_at, "date d'archivage", 40) : null,
+    archive_reason: f.archived_at && typeof f.archive_reason === "string" ? f.archive_reason.trim() : "",
   };
 }
-const ficheColumns = "title,body,category,maturity,priority,stakeholders,scope,delivery,comment,quote";
+const ficheColumns =
+  "title,body,category,maturity,priority,stakeholders,scope,delivery,comment,quote,archived_at,archive_reason";
+const fichePlaceholders = ficheColumns.replace(/[a-z_]+/g, "?");
 const ficheValues = (fields) => ficheColumns.split(",").map((k) => fields[k]);
 async function repoSource(db, p, f) {
   const title = str(f.source, "source", 250);
@@ -2423,7 +2517,7 @@ const repoOps = {
     await sql(
       db,
       `INSERT INTO proposals(id,project,source,${ficheColumns},status,wiki,ticket,target,base_rev,created,decided_at,origin)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'approved',1,0,?,?,?,?,'repo')`,
+      VALUES(?,?,?,${fichePlaceholders},'approved',1,0,?,?,?,?,'repo')`,
       proposal,
       p,
       source,
@@ -2490,7 +2584,7 @@ const repoOps = {
     await sql(
       db,
       `INSERT INTO proposals(id,project,source,${ficheColumns},status,wiki,ticket,target,base_rev,created,origin)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',1,0,?,?,?,'repo')`,
+      VALUES(?,?,?,${fichePlaceholders},'pending',1,0,?,?,?,'repo')`,
       id(),
       p,
       entry.source,
@@ -2699,7 +2793,7 @@ const toolDefs = [
   },
   {
     name: "read_wiki",
-    description: "Consulter les fiches validées et leurs sources.",
+    description: "Consulter les fiches validées et leurs sources. Les fiches archivées (status « archivée ») ne sont plus en vigueur mais restent consultables.",
     inputSchema: {
       type: "object",
       properties: { query: { type: "string" } },
@@ -2921,9 +3015,13 @@ async function wiki(db, p, query = "") {
         ? wikiRef(r.ref).toLowerCase() === q.trim()
         : (wikiRef(r.ref) + " " + r.title + " " + r.body + " " + r.category).toLocaleLowerCase("fr").includes(q),
     )
+    // Fiches en vigueur d'abord ; les archivées restent lisibles, marquées.
+    .sort((a, b) => !!a.archived_at - !!b.archived_at)
     .map((r) => ({
       id: r.entry_id,
       ref: wikiRef(r.ref) || undefined,
+      status: r.archived_at ? "archivée" : "en vigueur",
+      ...(r.archived_at ? { archived_at: r.archived_at, archive_reason: r.archive_reason || undefined } : {}),
       revision: r.entry_rev,
       title: r.title,
       body: r.body,
@@ -2969,6 +3067,7 @@ const agentInstructions = `arbitr tient le registre des décisions du projet, is
 Consulter les décisions
 - Les fiches validées sont publiées en Markdown dans le dossier du wiki (docs/arbitr par défaut) ; read_wiki les interroge aussi, avec query pour filtrer. Consulte-les avant d'implémenter une règle métier.
 - Ne modifie pas ces fichiers : pour corriger une fiche, propose une révision (target et base_rev). Une modification directe est soumise à l'arbitrage.
+- Une fiche archivée (status « archivée », archivee: dans le fichier) n'est plus en vigueur : ne l'applique pas et ne la révise pas. Si le sujet revient (demande, code, question), signale qu'il a déjà été traité puis archivé, avec l'identifiant, la date et le motif.
 - Chaque fiche a un identifiant court WIKI-<n> (ref dans read_wiki, ref: dans le fichier ; aucun pour le glossaire), chaque question un Q-<n>. Cite-les dans tes réponses, commentaires, commits et tickets.
 - Réponds à partir des fiches : cite l'identifiant, le titre, la source et si utile un extrait littéral. Distingue fonctionnalité, règle, décision et définition, et la maturité (réflexion, décidé, implémenté). Une livraison ou un périmètre indéterminé le reste. Signale les lacunes et les contradictions.
 
@@ -3221,6 +3320,7 @@ export default {
       if (path === "/api/tickets/remove") return json(await removeTicket(db, p, b));
       if (path === "/api/wiki/create") return json(await createFiche(db, p, b, env));
       if (path === "/api/wiki/update") return json(await reviseFiche(db, p, b, env));
+      if (path === "/api/wiki/archive") return json(await archiveFiche(db, p, b));
       if (path === "/api/settings") return json(await saveSettings(b, env));
       if (path === "/api/me") return json(await setMe(db, b));
       if (path === "/api/sources/kind") return json(await setSourceKind(db, p, b, env));
