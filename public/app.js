@@ -82,7 +82,6 @@ const views = {
   wiki: ["Wiki", "book"],
   sources: ["Sources", "source"],
   journal: ["Journal", "history"],
-  checks: ["Vérifications du code", "code"],
   maturity: ["Maturité", "steps"],
   scope: ["Périmètre", "target"],
   delivery: ["Livraison", "box"],
@@ -418,7 +417,7 @@ function render() {
     "</b>" +
     currentDelivery() +
     '</div></div><div class="navlabel">Espace projet</div>' +
-    ["review", "questions", "wiki", "sources", "journal", "checks"].map(nav).join("") +
+    ["review", "questions", "wiki", "sources", "journal"].map(nav).join("") +
     '<div class="navlabel">Vues</div>' +
     boards.map(nav).join("") +
     '<div class="nav-foot">' +
@@ -496,7 +495,6 @@ function main() {
   if (view === "review") reviewView();
   if (view === "wiki") wikiView();
   if (view === "questions") questionsView();
-  if (view === "checks") checksView();
   if (view === "sources") sourcesView();
   if (view === "journal") journalView();
   if (view === "settings") settingsView();
@@ -1180,75 +1178,6 @@ const slugClass = (t) =>
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase();
-function checksView() {
-  const requested = data.proposals.filter(
-    (p) => p.status !== "rejected" && p.check_code,
-  );
-  const groups = [
-    ["À vérifier", requested.filter((p) => !p.code_status)],
-    [
-      "Retours de l’agent",
-      requested
-        .filter((p) => p.code_status)
-        .sort((a, b) => b.checked_at.localeCompare(a.checked_at)),
-    ],
-  ];
-  $("#main").innerHTML =
-    hero(
-      "Vérifications du code",
-      count(groups[0][1].length, "vérification en attente", "vérifications en attente"),
-    ) +
-
-    groups
-      .map(
-        ([title, cards], i) =>
-          '<h2 class="section-title">' +
-          title +
-          ' <span class="count">' +
-          cards.length +
-          '</span></h2><div class="cards">' +
-          (cards
-            .map(
-              (c) =>
-                '<button class="tile" data-check-card="' +
-                h(c.id) +
-                '">' +
-                badge(c.category) +
-                "<h3>" +
-                h(c.title) +
-                "</h3>" +
-                (c.code_status
-                  ? "<strong>" +
-                    h(c.code_status) +
-                    '</strong><p class="agent-comment">' +
-                    codeText(c.code_comment) +
-                    "</p>"
-                  : c.code_error
-                    ? '<strong>Sans constat</strong><p class="agent-comment">' +
-                      h(c.code_error) +
-                      "</p>"
-                    : "<p>" +
-                      h(c.body) +
-                      '</p><span class="check-state ' +
-                      checkState(c) +
-                      '">' +
-                      (checkState(c) === "running" ? "En cours" : waitLabel()) +
-                      "</span>") +
-                '<span class="meta">' +
-                icon("source", "mini") +
-                h(sourceName(c.source)) +
-                "</span></button>",
-            )
-            .join("") ||
-            '<p class="empty">' +
-              (i
-                ? "Aucun constat."
-                : "Aucune vérification en attente.") +
-              "</p>") +
-          "</div>",
-      )
-      .join("");
-}
 // Ticket d'une fiche : créé (lien), en cours de création, en échec, ou à
 // créer si la fiche est « Décidé ».
 function ticketState(t) {
@@ -2777,11 +2706,6 @@ document.addEventListener("click", async (e) => {
       }
       toast("Vérification demandée.");
       poll(1500);
-      return;
-    }
-    if (d.checkCard) {
-      const card = data.proposals.find((p) => p.id === d.checkCard);
-      if (card) openDeck(card.source, card);
       return;
     }
     if (d.deck) {

@@ -142,7 +142,7 @@ arbitr recoupe la réponse : une fiche ou un document inconnus sont retirés, un
 
 ## Vérifier le code
 
-Le bouton « Vérifier dans le code » d’une carte lance l’agent configuré (`"agent": "claude"`, option `"model"`) en mode non interactif dans le dépôt, avec les seuls outils Read, Grep et Glob. Le constat s’affiche sur la carte pendant l’arbitrage : « Pas implémenté », « Partiellement », « Déjà fait » ou « Écart », avec les fichiers concernés et la révision examinée. « Relancer » recommence la vérification. La vue « Vérifications du code » regroupe les demandes et les retours.
+Le bouton « Vérifier dans le code » d’une carte lance l’agent configuré (`"agent": "claude"`, option `"model"`) en mode non interactif dans le dépôt, avec les seuls outils Read, Grep et Glob. Le constat s’affiche sur la carte pendant l’arbitrage : « Pas implémenté », « Partiellement », « Déjà fait » ou « Écart », avec les fichiers concernés et la révision examinée. « Relancer » recommence la vérification.
 
 ## Transférer les tickets
 
