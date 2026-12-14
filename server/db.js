@@ -1,6 +1,7 @@
-import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
 // Les migrations accompagnent le paquet, quel que soit le dossier courant.
 const migrations = new URL("../drizzle/", import.meta.url);
 
@@ -70,17 +71,19 @@ export function database(filename, { onReopen } = {}) {
     onReopen?.();
     return raw;
   }
-  function prepared(query, args = []) {
-    const stmt = current().prepare(query);
-    return {
-      bind: (...args) => prepared(query, args),
-      first: () => stmt.get(...args),
-      all: () => ({ results: stmt.all(...args) }),
-      run: () => ({ meta: { changes: stmt.run(...args).changes } }),
-    };
-  }
+  // Requête préparée au moment de l'exécution : sur la base courante, et dans
+  // la transaction d'un batch.
+  const statement = (query, ...args) => ({
+    run: () => ({ changes: current().prepare(query).run(...args).changes }),
+    get: () => current().prepare(query).get(...args) ?? null,
+    all: () => current().prepare(query).all(...args),
+  });
   return {
-    prepare: prepared,
+    statement,
+    run: (query, ...args) => statement(query, ...args).run(),
+    get: (query, ...args) => statement(query, ...args).get(),
+    all: (query, ...args) => statement(query, ...args).all(),
+    // Tout ou rien : les requêtes s'exécutent dans une même transaction.
     batch(statements) {
       const db = current();
       db.exec("BEGIN IMMEDIATE");

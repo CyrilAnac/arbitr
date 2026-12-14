@@ -1,0 +1,531 @@
+// Cartes : dépôt d'une source avec ses cartes, arbitrage.
+import { categories, maturities, scopes, undecided } from "../shared/model.js";
+import { commentText } from "./comments.js";
+import { first, id, now, option, Problem, project, requireThat, sql, str } from "./core.js";
+import { numberEntries, revision } from "./fiches.js";
+import { maxImportBytes, maxImportPoints } from "./import-limits.js";
+import { cardType, properties } from "./properties.js";
+import { answersChecked, answerSchema, proposeAnswers } from "./questions.js";
+import { me, settings } from "./settings.js";
+import { partLength } from "./sources.js";
+import { newTicket, ticketAllowed } from "./tickets.js";
+
+export async function ingest(db, p, b, env = {}, { empty = false } = {}) {
+  await project(db, p);
+  const title = str(b.source?.title, "titre de la source", 250),
+    transcript = str(b.source?.transcript, "transcription", maxImportBytes);
+  const url = b.source.url ? str(b.source.url, "lien", 2000) : "";
+  requireThat(!url || /^https?:\/\//i.test(url), "Lien source invalide.");
+  // Un document clé (devis, cahier des charges…) peut être déposé sans carte.
+  const keyDocument = b.source.key_document === true;
+  const kind = b.source.kind
+    ? option(b.source.kind, settings(env).sourceKinds, "catégorie de source")
+    : "";
+  // Réponses aux questions ouvertes trouvées dans le document : proposées, un
+  // humain les confirme. Un envoi peut n'apporter qu'elles.
+  const answering = Array.isArray(b.answers) && b.answers.length > 0;
+  b.points ??= keyDocument || empty || answering ? [] : undefined;
+  requireThat(
+    Array.isArray(b.points) &&
+      b.points.length >= (keyDocument || empty || answering ? 0 : 1) &&
+      b.points.length <= maxImportPoints,
+    "Prévoir entre 1 et " + maxImportPoints + " points par import.",
+  );
+  requireThat(
+    b.points.every((x) => x && typeof x === "object" && !Array.isArray(x)),
+    "Chaque point doit être un objet JSON.",
+  );
+  // Envoi tout ou rien : chaque point est contrôlé, et le refus liste toutes
+  // les erreurs, avec le numéro et le titre du point.
+  const errors = [];
+  const label = (x, i) =>
+    "Point " +
+    (i + 1) +
+    (typeof x.title === "string" && x.title.trim()
+      ? " « " + x.title.trim().slice(0, 120) + " »"
+      : "");
+  const items = [];
+  b.points.forEach((x, i) => {
+    const fields = [
+      () => str(x.title, "titre", 250),
+      () => str(x.body, "contenu"),
+      () => cardType(x.category),
+      // Une révision de fiche sans extrait garde la source de la fiche.
+      () => (x.target && (x.quote ?? "") === "" ? "" : str(x.quote, "extrait")),
+      () => properties(x, env),
+    ];
+    const problems = [];
+    const [title, body, category, quote, props] = fields.map((f) => {
+      try {
+        return f();
+      } catch (e) {
+        if (!(e instanceof Problem)) throw e;
+        problems.push(e.message);
+      }
+    });
+    if (quote && !transcript.includes(quote))
+      problems.push("extrait absent de la transcription (citation exacte et contiguë attendue)");
+    const target = x.target ?? null,
+      baseRev = x.base_rev ?? null;
+    if (target !== null && (typeof target !== "string" || !target.trim()))
+      problems.push("target doit être l'id d'une fiche du wiki, ou absent pour une nouvelle carte");
+    else if (target !== null && !(Number.isInteger(baseRev) && baseRev > 0))
+      problems.push(
+        "base_rev manquant ou invalide : avec target, donner la révision de la fiche (revision dans read_wiki)",
+      );
+    else if (target === null && baseRev !== null)
+      problems.push("base_rev sans target : base_rev ne sert qu'à réviser une fiche existante");
+    if (problems.length) errors.push(label(x, i) + " : " + problems.join(" ; ") + ".");
+    else
+      items.push({
+        index: i,
+        title,
+        body,
+        category,
+        quote,
+        ...props,
+        target: target?.trim() || null,
+        base_rev: target ? baseRev : null,
+      });
+  });
+  let found = [];
+  try {
+    found = await answersChecked(db, p, b.answers ?? [], transcript);
+  } catch (e) {
+    if (!(e instanceof Problem)) throw e;
+    errors.push(e.message);
+  }
+  const refuse = (conflict) => {
+    throw new Problem(
+      conflict ? 409 : 400,
+      (errors.length > 1 ? errors.length + " points refusés" : "Point refusé") +
+        ", aucun point enregistré :\n- " +
+        errors.join("\n- "),
+    );
+  };
+  const fingerprint = async (value) => {
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(JSON.stringify(value)),
+    );
+    return Array.from(new Uint8Array(digest), (n) =>
+      n.toString(16).padStart(2, "0"),
+    ).join("");
+  };
+  const key = await fingerprint([
+    title,
+    transcript,
+    url,
+    items.map(({ index, ...item }) => item),
+    keyDocument,
+    kind,
+    found,
+  ]);
+  const previous = () =>
+    first(
+      db,
+      "SELECT source,first_point FROM imports WHERE project=? AND fingerprint=?",
+      p,
+      key,
+    );
+  if (!errors.length) {
+    const existing = await previous();
+    if (existing) return { ...existing, duplicate: true };
+  }
+  // target : id d'une fiche du wiki à réviser ; base_rev : sa révision lue.
+  const destinations = new Map();
+  let conflicts = 0;
+  for (const x of items) {
+    if (!x.target) continue;
+    // Fiche désignée par son identifiant court (WIKI-12).
+    const short = /^WIKI-(\d{1,9})$/i.exec(x.target);
+    if (short) {
+      const found = await first(db, "SELECT id FROM entries WHERE project=? AND ref=?", p, +short[1]);
+      if (found) x.target = found.id;
+    }
+    const t =
+      destinations.get(x.target) ??
+      (await first(
+        db,
+        "SELECT e.rev,e.wiki,p.title,p.archived_at FROM entries e JOIN proposals p ON p.id=e.proposal WHERE e.id=? AND e.project=?",
+        x.target,
+        p,
+      ));
+    if (!t)
+      errors.push(
+        label(x, x.index) +
+          " : target « " +
+          x.target.slice(0, 120) +
+          " » n'est l'id d'aucune fiche du wiki. target sert uniquement à réviser une fiche existante : son id ou son identifiant WIKI-<n> (id et ref dans read_wiki, arbitr: et ref: dans le fichier Markdown). Pour une nouvelle carte, ne pas renseigner target.",
+      );
+    else if (t.archived_at)
+      errors.push(
+        label(x, x.index) +
+          " : la fiche « " +
+          t.title +
+          " » est archivée (plus en vigueur). Ne pas la réviser : si le sujet revient, le signaler à l'utilisateur, ou proposer une nouvelle carte sans target.",
+      );
+    else if (t.rev !== x.base_rev) {
+      conflicts++;
+      errors.push(
+        label(x, x.index) +
+          " : la fiche « " +
+          t.title +
+          " » a été modifiée depuis la révision " +
+          x.base_rev +
+          " ; révision actuelle : " +
+          t.rev +
+          ". Relire la fiche avec read_wiki, puis proposer à nouveau.",
+      );
+    } else destinations.set(x.target, t);
+  }
+  if (errors.length) refuse(conflicts === errors.length);
+  const sourceKey = await fingerprint([p, title, transcript, url]);
+  const large = transcript.length > partLength;
+  const source = large
+    ? await first(
+        db,
+        "SELECT id FROM sources WHERE project=? AND fingerprint=?",
+        p,
+        sourceKey,
+      )
+    : await first(
+        db,
+        "SELECT id FROM sources WHERE project=? AND title=? AND transcript=? AND url=?",
+        p,
+        title,
+        transcript,
+        url,
+      );
+  const sid = source?.id || sourceKey,
+    date = now();
+  const batch = [
+    sql(
+      db,
+      "INSERT OR IGNORE INTO sources(id,project,title,transcript,url,created,fingerprint) VALUES(?,?,?,?,?,?,?)",
+      sid,
+      p,
+      title,
+      large ? "" : transcript,
+      url,
+      date,
+      sourceKey,
+    ),
+  ];
+  if (keyDocument)
+    batch.push(sql(db, "UPDATE sources SET key_document=1 WHERE id=? AND project=?", sid, p));
+  if (kind)
+    batch.push(sql(db, "UPDATE sources SET kind=? WHERE id=? AND project=?", kind, sid, p));
+  if (large && !source) {
+    for (let start = 0, position = 0; start < transcript.length; position++) {
+      let end = Math.min(start + partLength, transcript.length);
+      const last = transcript.charCodeAt(end - 1);
+      if (end < transcript.length && last >= 0xd800 && last <= 0xdbff) end--;
+      batch.push(
+        sql(
+          db,
+          "INSERT OR IGNORE INTO transcript_parts VALUES(?,?,?)",
+          sid,
+          position,
+          transcript.slice(start, end),
+        ),
+      );
+      start = end;
+    }
+  }
+  // Limit each binding while keeping the entire import in one atomic DB batch.
+  const insertPoints = `INSERT INTO proposals(id,project,source,title,body,category,quote,delivery,scope,
+    maturity,priority,stakeholders,tags,target,base_rev,created)
+    SELECT value->>'$.id',?,?,value->>'$.title',value->>'$.body',value->>'$.category',
+    value->>'$.quote',value->>'$.delivery',value->>'$.scope',value->>'$.maturity',value->>'$.priority',
+    value->>'$.stakeholders',value->>'$.tags',value->>'$.target',value->>'$.base_rev',?
+    FROM json_each(?) ORDER BY CAST(key AS INTEGER)`;
+  let group = [],
+    length = 0,
+    firstPoint;
+  function flush() {
+    if (group.length)
+      batch.push(
+        sql(db, insertPoints, p, sid, date, "[" + group.join(",") + "]"),
+      );
+    group = [];
+    length = 0;
+  }
+  for (const item of items) {
+    const pointId = id();
+    firstPoint ??= pointId;
+    const { index, ...point } = item;
+    const value = JSON.stringify({ ...point, id: pointId });
+    if (length + value.length > partLength) flush();
+    group.push(value);
+    length += value.length + 1;
+  }
+  flush();
+  if (firstPoint)
+    batch.push(
+      sql(db, "INSERT INTO imports VALUES(?,?,?,?)", p, key, sid, firstPoint),
+    );
+  const proposed = proposeAnswers(db, p, found, sid, date);
+  batch.push(...proposed);
+  let results;
+  try {
+    results = await db.batch(batch);
+  } catch (e) {
+    const other = await previous();
+    if (other) return { ...other, duplicate: true };
+    throw e;
+  }
+  return {
+    source: sid,
+    first_point: firstPoint ?? null,
+    count: items.length,
+    key_document: keyDocument,
+    ...(found.length ? { answers: results.slice(-proposed.length).filter((r) => r.changes === 1).length } : {}),
+  };
+}
+// Sortie d'une carte : wiki (fiche, ou fiche en réflexion), wiki + ticket,
+// écartée, ou brouillon enregistré (pending).
+const outcomes = { wiki: "approved", ticket: "approved", rejected: "rejected", pending: "pending" };
+export async function review(db, p, b, env = {}) {
+  const item = await first(
+    db,
+    "SELECT * FROM proposals WHERE id=? AND project=?",
+    b.id,
+    p,
+  );
+  requireThat(item, "Proposition introuvable.", 404);
+  const outcome = option(b.outcome, Object.keys(outcomes), "sortie"),
+    status = outcomes[outcome];
+  requireThat(Number.isInteger(b.rev), "Révision invalide.");
+  const withTicket = outcome === "ticket";
+  // Commentaire écrit au moment de trancher : il rejoint le fil de la carte.
+  const added = typeof b.add_comment === "string" && b.add_comment.trim() ? commentText(b.add_comment) : "";
+  const reviewToken = id(),
+    props = properties(b, env, item),
+    time = now();
+  if (item.target && status === "approved") {
+    const target = await first(
+      db,
+      "SELECT c.archived_at FROM entries e JOIN proposals c ON c.id=e.proposal WHERE e.id=? AND e.project=?",
+      item.target,
+      p,
+    );
+    requireThat(!target?.archived_at, "Fiche archivée : la restaurer avant d'appliquer une mise à jour.", 409);
+  }
+  if (withTicket) await ticketAllowed(db, p, props.maturity, item.target, env);
+  const args = [
+    str(b.title, "titre", 250),
+    str(b.body, "contenu"),
+    cardType(b.category),
+    props.delivery,
+    props.scope,
+    props.maturity,
+    props.priority,
+    props.stakeholders,
+    props.tags,
+    status === "pending" ? null : time,
+    status,
+    reviewToken,
+    item.id,
+    p,
+    b.rev,
+  ];
+  let guard = "";
+  if (item.target && status === "approved") {
+    guard =
+      " AND EXISTS(SELECT 1 FROM entries WHERE id=? AND rev=? AND project=?)";
+    args.push(item.target, item.base_rev, p);
+  }
+  const batch = [
+    sql(
+      db,
+      "UPDATE proposals SET title=?,body=?,category=?,delivery=?,scope=?,maturity=?,priority=?,stakeholders=?,tags=?,decided_at=?,status=?,review_token=?,rev=rev+1 WHERE id=? AND project=? AND rev=? AND status='pending'" +
+        guard,
+      ...args,
+    ),
+  ];
+  if (added)
+    batch.push(
+      sql(
+        db,
+        `INSERT INTO comments(id,project,entry,proposal,rev,author,agent,body,created)
+        SELECT ?,?,NULL,?,NULL,?,0,?,? WHERE EXISTS(SELECT 1 FROM proposals WHERE id=? AND review_token=?)`,
+        id(),
+        p,
+        item.id,
+        await me(db, env),
+        added,
+        time,
+        item.id,
+        reviewToken,
+      ),
+    );
+  // Une carte validée devient une fiche, ou la révision suivante de sa fiche.
+  const entry = item.target || id();
+  if (status === "approved") {
+    if (item.target)
+      batch.push(
+        sql(
+          db,
+          "UPDATE entries SET proposal=?,rev=rev+1,wiki=1 WHERE id=? AND EXISTS(SELECT 1 FROM proposals WHERE id=? AND review_token=?)",
+          item.id,
+          item.target,
+          item.id,
+          reviewToken,
+        ),
+      );
+    else
+      batch.push(
+        sql(
+          db,
+          "INSERT INTO entries(id,project,proposal,rev,wiki) SELECT ?,?,?,1,1 WHERE EXISTS(SELECT 1 FROM proposals WHERE id=? AND review_token=?)",
+          entry,
+          p,
+          item.id,
+          item.id,
+          reviewToken,
+        ),
+      );
+    batch.push(revision(db, p, item.id, "arbitrage", time));
+    // Les commentaires de la carte rejoignent le fil de la fiche, rattachés à
+    // la révision qu'elle devient.
+    batch.push(
+      sql(
+        db,
+        `UPDATE comments SET entry=?,rev=(SELECT rev FROM entries WHERE id=?)
+        WHERE proposal=? AND project=? AND entry IS NULL
+        AND EXISTS(SELECT 1 FROM entries WHERE id=? AND proposal=?)`,
+        entry,
+        entry,
+        item.id,
+        p,
+        entry,
+        item.id,
+      ),
+    );
+  }
+  if (withTicket) batch.push(newTicket(db, p, entry, item.id, time));
+  const result = await db.batch(batch);
+  requireThat(
+    result[0].changes === 1,
+    "La proposition ou la fiche a changé. Recharge les données avant de poursuivre.",
+    409,
+  );
+  await numberEntries(db, p);
+  return { status };
+}
+// Outils MCP des agents : définition et appel. a.project : le projet du dépôt.
+export const tools = [
+  {
+    name: "submit_proposals",
+    description:
+      "Soumettre une transcription et ses propositions à la revue humaine : des cartes (points) et les réponses qu'elle apporte aux questions ouvertes (answers). Envoi tout ou rien : si un point ou une réponse est invalide, rien n'est enregistré et la réponse liste chaque refus avec la raison. Renvoyer le même lot ne crée pas de doublon.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        source: {
+          type: "object",
+          properties: {
+            title: { type: "string" },
+            transcript: { type: "string" },
+            url: { type: "string" },
+            key_document: {
+              type: "boolean",
+              description: "Document de référence du projet (devis, cahier des charges…). points peut alors être vide.",
+            },
+            kind: {
+              type: "string",
+              description: "Catégorie de la source, parmi celles des paramètres du projet.",
+            },
+          },
+          required: ["title", "transcript"],
+        },
+        points: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              title: { type: "string" },
+              body: { type: "string" },
+              quote: { type: "string" },
+              category: {
+                type: "string",
+                enum: categories,
+                description:
+                  "Type de l'information : Fonctionnalité (ce que l'utilisateur peut faire, un parcours), Règle métier (contrainte, calcul, condition), Décision projet (organisation, technique, planning, contrat), Glossaire (définition d'un terme). Un point à trancher n'est pas une carte : le poser avec open_questions.",
+              },
+              maturity: {
+                type: "string",
+                enum: maturities,
+                description:
+                  "Fonctionnalité, Règle métier et Décision projet seulement. Réflexion par défaut ; « Décidé » si la source acte la décision ; « Implémenté » si elle indique que c'est déjà en place.",
+              },
+              scope: {
+                type: "string",
+                enum: scopes,
+                description: "Fonctionnalité et Règle métier seulement. Périmètre du devis ; « À préciser » sans indication explicite.",
+              },
+              delivery: {
+                type: "string",
+                description: "Livraison prévue, seulement avec scope « Inclus » ; « À définir » sans indication explicite.",
+              },
+              priority: {
+                type: "string",
+                description: "Priorité, seulement si la source l'indique.",
+              },
+              stakeholders: {
+                type: "array",
+                items: { type: "string" },
+                description: "Parties prenantes concernées, parmi celles des paramètres du projet.",
+              },
+              tags: {
+                type: "array",
+                items: { type: "string" },
+                description:
+                  "Thèmes de la carte, pour tous les types : 1 à 3 en général, 10 au plus, courts et en minuscules (module, domaine ou parcours : « paiement », « espace client »). Réutilise un tag du wiki quand il convient ; n'en crée un nouveau que pour un thème absent.",
+              },
+              target: {
+                type: "string",
+                description:
+                  "Uniquement pour réviser une fiche validée existante : son id ou son identifiant WIKI-<n> (champs id et ref de read_wiki, ou arbitr: et ref: dans le fichier Markdown du wiki). Absent pour une nouvelle carte. Ce n'est pas un fichier de code.",
+              },
+              base_rev: {
+                type: "integer",
+                minimum: 1,
+                description:
+                  "Avec target, et seulement avec lui : révision de la fiche sur laquelle la modification se base (champ revision de read_wiki, ou revision: dans le fichier). Si la fiche a changé depuis, l'envoi est refusé.",
+              },
+            },
+            required: ["title", "body", "quote", "category"],
+          },
+        },
+        answers: {
+          type: "array",
+          description:
+            "Réponses que le document apporte aux questions ouvertes (list_questions), directement et sans déduction. Un humain confirme chacune ; la question reste ouverte d'ici là.",
+          items: answerSchema,
+        },
+      },
+      required: ["source"],
+    },
+    // Valeurs paramétrées du projet et tags déjà utilisés dans le wiki.
+    adapt(schema, env, tags) {
+      const set = settings(env);
+      const point = schema.properties.points.items.properties;
+      point.delivery.enum = [undecided, ...set.deliveries];
+      point.priority.enum = ["", ...set.priorities];
+      if (set.stakeholders.length) point.stakeholders.items.enum = set.stakeholders;
+      else point.stakeholders.description += " Aucune n'est paramétrée : ne pas renseigner.";
+      point.tags.description += tags.length
+        ? " Tags du wiki : " + tags.slice(0, 100).map((t) => "« " + t + " »").join(", ") + "."
+        : " Aucun tag dans le wiki pour l'instant.";
+      if (set.sourceKinds.length) schema.properties.source.properties.kind.enum = set.sourceKinds;
+    },
+    run: (db, a, env) => ingest(db, a.project, a, env),
+  },
+];
+// Routes POST de l'interface : (db, projet, corps, env).
+export const routes = {
+  "/api/import": ingest,
+  "/api/review": review,
+};

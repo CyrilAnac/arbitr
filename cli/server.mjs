@@ -4,7 +4,7 @@ import http from "node:http";
 import { mkdirSync, watch } from "node:fs";
 import { join } from "node:path";
 import { hostname } from "node:os";
-import { handleLocalRequest } from "../scripts/local-http.mjs";
+import { handleLocalRequest } from "./local-http.mjs";
 import { startRunner } from "./runner.mjs";
 import { syncWiki } from "./wiki-files.mjs";
 
@@ -55,7 +55,7 @@ export async function serve(p, log) {
         res.end(JSON.stringify({ error: "Autre dépôt arbitr." }));
         return;
       }
-      await handleLocalRequest(req, res, port, p.worker, p.env);
+      await handleLocalRequest(req, res, port, p.env);
       if (req.method === "POST") sync();
     });
     try {

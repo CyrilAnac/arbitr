@@ -10,7 +10,7 @@ const pdf = Buffer.from("%PDF-1.4\n% faux PDF de test\n").toString("base64");
 const devis = "Devis V1\nL'export CSV des factures est inclus.\nLa signature électronique n'est pas prévue.";
 
 test("sources déposées : texte, analyse par le runner, contrôles des cartes", async (t) => {
-  const { call, tool, state } = testEnv(t);
+  const { call, tool, state, runner } = testEnv(t);
   // Sans analyse : la source est enregistrée, sans travail.
   const plain = await call("/api/sources/upload", { title: "Notes", text: "Simple note.", propose: false });
   assert.equal(plain.job, null);
@@ -33,25 +33,25 @@ test("sources déposées : texte, analyse par le runner, contrôles des cartes",
   assert.equal(job.file_name, "devis.docx");
   await call("/api/sources/analyze", { source: up.source }, 409);
 
-  const claim = await tool("claim_next_source_job", { operation_id: "op1", runner: "mac" });
+  const claim = await runner("claim_next_source_job", { operation_id: "op1", runner: "mac" });
   assert.equal(claim.job.text, devis);
   assert.equal(claim.job.pdf, undefined);
   assert.match(claim.rules, /citation exacte et contiguë/);
   assert.deepEqual(claim.point_schema.properties.stakeholders.items.enum, ["Client", "Équipe"]);
-  assert.equal((await tool("claim_next_source_job", { operation_id: "op2", runner: "mac" })).job, null);
+  assert.equal((await runner("claim_next_source_job", { operation_id: "op2", runner: "mac" })).job, null);
   await call("/api/sources/remove", { id: up.job }, 409);
 
   // Citation absente : refus rendu au runner, rien n'est enregistré.
   const point = { title: "Export CSV", body: "Export CSV des factures.", category: "Règle métier", scope: "Inclus" };
-  const refused = await tool("report_source_analysis", {
+  const refused = await runner("report_source_analysis", {
     id: up.job,
     operation_id: "op1",
     points: [{ ...point, quote: "L'export Excel est inclus." }],
   });
   assert.match(refused.refused, /extrait absent de la transcription/);
   assert.equal((await state()).proposals.length, 0);
-  await tool("report_source_analysis", { id: up.job, operation_id: "autre", points: [] }, true);
-  const done = await tool("report_source_analysis", {
+  await runner("report_source_analysis", { id: up.job, operation_id: "autre", points: [] }, true);
+  const done = await runner("report_source_analysis", {
     id: up.job,
     operation_id: "op1",
     points: [{ ...point, quote: "L'export CSV des factures est inclus." }],
@@ -68,9 +68,9 @@ test("sources déposées : texte, analyse par le runner, contrôles des cartes",
   // Nouvelle analyse d'une source existante, en échec, relancée puis retirée.
   const again = await call("/api/sources/analyze", { source: up.source });
   await call("/api/sources/retry", { id: again.job }, 409);
-  await tool("claim_next_source_job", { operation_id: "op3", runner: "mac" });
-  await tool("renew_source_job", { id: again.job, operation_id: "op3", runner: "mac" });
-  await tool("fail_source_job", { id: again.job, operation_id: "op3", error: "Agent indisponible." });
+  await runner("claim_next_source_job", { operation_id: "op3", runner: "mac" });
+  await runner("renew_source_job", { id: again.job, operation_id: "op3", runner: "mac" });
+  await runner("fail_source_job", { id: again.job, operation_id: "op3", error: "Agent indisponible." });
   assert.equal((await state()).source_jobs.find((j) => j.id === again.job).error, "Agent indisponible.");
   await call("/api/sources/retry", { id: again.job });
   assert.equal((await state()).source_jobs.find((j) => j.id === again.job).error, null);
@@ -79,15 +79,15 @@ test("sources déposées : texte, analyse par le runner, contrôles des cartes",
 });
 
 test("sources déposées : PDF transcrit par le runner", async (t) => {
-  const { call, tool, state, db } = testEnv(t);
+  const { call, tool, state, db, runner } = testEnv(t);
   await call("/api/sources/upload", { title: "Faux", pdf: "bm9uIHBkZg==", propose: true }, 400);
   const up = await call("/api/sources/upload", { title: "Cahier des charges", pdf, propose: false, key_document: true });
   assert.equal(up.source, null);
-  const claim = await tool("claim_next_source_job", { operation_id: "op1", runner: "mac" });
+  const claim = await runner("claim_next_source_job", { operation_id: "op1", runner: "mac" });
   assert.equal(claim.job.pdf, pdf);
   assert.equal(claim.job.text, undefined);
-  await tool("report_source_analysis", { id: up.job, operation_id: "op1", points: [] }, true);
-  const saved = await tool("report_source_text", { id: up.job, operation_id: "op1", text: devis });
+  await runner("report_source_analysis", { id: up.job, operation_id: "op1", points: [] }, true);
+  const saved = await runner("report_source_text", { id: up.job, operation_id: "op1", text: devis });
   assert.equal(saved.done, true);
   const s = await state();
   const job = s.source_jobs.find((j) => j.id === up.job);
@@ -97,12 +97,12 @@ test("sources déposées : PDF transcrit par le runner", async (t) => {
     s.sources.map((x) => [x.title, x.key_document]),
     [["Cahier des charges", 1]],
   );
-  assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM source_job_parts").first()).n, 0);
+  assert.equal((await db.get("SELECT COUNT(*) AS n FROM source_job_parts")).n, 0);
   assert.equal((await call("/api/source?id=" + saved.source)).transcript, devis);
 });
 
 test("runner : transcription d'un PDF puis cartes proposées, refus corrigé", async (t) => {
-  const { call, tool, state } = testEnv(t);
+  const { call, tool, state, runner } = testEnv(t);
   // Faux claude : transcrit, puis propose une citation inexacte, puis la bonne.
   const bin = mkdtempSync(join(tmpdir(), "arbitr-bin-"));
   writeFileSync(
@@ -130,7 +130,7 @@ console.log(JSON.stringify({ structured_output: out }));
   const path = process.env.PATH;
   process.env.PATH = bin + ":" + path;
   const logs = [];
-  const stop = startRunner({ tool: (name, args) => tool(name, args), repo: bin, name: "mac", log: (...x) => logs.push(x.join(" ")) });
+  const stop = startRunner({ tool: (name, args) => runner(name, args), repo: bin, name: "mac", log: (...x) => logs.push(x.join(" ")) });
   t.after(() => {
     stop();
     process.env.PATH = path;
@@ -152,7 +152,7 @@ console.log(JSON.stringify({ structured_output: out }));
 });
 
 test("sources déposées : lien seul lu par le runner, lien d'origine d'un texte", async (t) => {
-  const { call, tool, state } = testEnv(t);
+  const { call, tool, state, runner } = testEnv(t);
   await call("/api/sources/upload", { url: "notion.so/page", propose: true }, 400);
   // Avec un texte, le lien est celui de la source originale.
   const withText = await call("/api/sources/upload", { title: "CR", text: "Compte rendu.", url: "https://www.notion.so/cr-1", propose: false });
@@ -160,10 +160,10 @@ test("sources déposées : lien seul lu par le runner, lien d'origine d'un texte
   // Lien seul, sans titre : le titre vient de la page.
   const up = await call("/api/sources/upload", { url: "https://www.notion.so/atelier-2", propose: false });
   assert.equal(up.source, null);
-  const claim = await tool("claim_next_source_job", { operation_id: "op1", runner: "mac" });
+  const claim = await runner("claim_next_source_job", { operation_id: "op1", runner: "mac" });
   assert.deepEqual([claim.job.file_type, claim.job.url, claim.job.title, claim.job.pdf, claim.job.text], ["link", "https://www.notion.so/atelier-2", "", undefined, undefined]);
-  await tool("report_source_text", { id: up.job, operation_id: "op1", text: devis }, true);
-  const saved = await tool("report_source_text", { id: up.job, operation_id: "op1", text: devis, title: "Atelier du 12" });
+  await runner("report_source_text", { id: up.job, operation_id: "op1", text: devis }, true);
+  const saved = await runner("report_source_text", { id: up.job, operation_id: "op1", text: devis, title: "Atelier du 12" });
   const s = await state();
   assert.deepEqual(
     [s.sources.find((x) => x.id === saved.source).title, s.sources.find((x) => x.id === saved.source).url],
@@ -185,7 +185,7 @@ test("runner : outils de lecture d'un lien, limités à son site", () => {
 });
 
 test("runner : page lue puis cartes proposées", async (t) => {
-  const { call, tool, state } = testEnv(t);
+  const { call, tool, state, runner } = testEnv(t);
   // Faux claude : vérifie les outils permis pour la page, puis propose une carte.
   const bin = mkdtempSync(join(tmpdir(), "arbitr-bin-"));
   writeFileSync(
@@ -213,7 +213,7 @@ console.log(JSON.stringify({ structured_output: out }));
   const path = process.env.PATH;
   process.env.PATH = bin + ":" + path;
   const logs = [];
-  const stop = startRunner({ tool: (name, args) => tool(name, args), repo: bin, name: "mac", log: (...x) => logs.push(x.join(" ")) });
+  const stop = startRunner({ tool: (name, args) => runner(name, args), repo: bin, name: "mac", log: (...x) => logs.push(x.join(" ")) });
   t.after(() => {
     stop();
     process.env.PATH = path;

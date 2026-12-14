@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testEnv } from "./test-env.mjs";
-import { database } from "./sqlite.mjs";
+import { database } from "../server/db.js";
 import { render, parse } from "../cli/wiki-files.mjs";
 
 const point = (title, quote, extra = {}) => ({ title, body: title + ".", category: "Règle métier", quote, ...extra });
@@ -268,7 +268,7 @@ test("migrations : livraison, « Non inclus », un ticket part d'une fiche, « P
     ('a','p',NULL,NULL,NULL);`);
   old.close();
   const db = database(file);
-  const rows = db.prepare("SELECT id,category,delivery,scope,maturity,decided_at FROM proposals ORDER BY id").all().results;
+  const rows = db.all("SELECT id,category,delivery,scope,maturity,decided_at FROM proposals ORDER BY id");
   // « Décision métier » devient « Règle métier ». Les questions deviennent des
   // questions ouvertes : la carte à trancher est écartée, la fiche quitte le wiki.
   assert.deepEqual(
@@ -281,9 +281,9 @@ test("migrations : livraison, « Non inclus », un ticket part d'une fiche, « P
       ["f", "Question ouverte", "À définir", "", "", "2026-01-06"],
     ],
   );
-  assert.equal(db.prepare("SELECT status FROM proposals WHERE id='c'").first().status, "rejected");
+  assert.equal(db.get("SELECT status FROM proposals WHERE id='c'").status, "rejected");
   assert.deepEqual(
-    db.prepare("SELECT title,status,source FROM questions ORDER BY title").all().results.map((r) => ({ ...r })),
+    db.all("SELECT title,status,source FROM questions ORDER BY title").map((r) => ({ ...r })),
     [
       { title: "C", status: "open", source: "s" },
       { title: "F", status: "open", source: "s" },
@@ -291,26 +291,26 @@ test("migrations : livraison, « Non inclus », un ticket part d'une fiche, « P
   );
   // La carte mise dans Tickets sans être publiée devient une fiche ; son ticket la suit.
   // Un ticket ouvert sans création demandée disparaît.
-  const entries = db.prepare("SELECT id,proposal,rev,wiki FROM entries ORDER BY proposal").all().results;
+  const entries = db.all("SELECT id,proposal,rev,wiki FROM entries ORDER BY proposal");
   assert.deepEqual(entries.map((e) => [e.proposal, e.rev, e.wiki]), [["a", 2, 1], ["b", 1, 1], ["f", 2, 0]]);
   assert.deepEqual(
-    db.prepare("SELECT entry,rev,origin FROM revisions WHERE entry<>'q' ORDER BY rev DESC").all().results.map((r) => ({ ...r })),
+    db.all("SELECT entry,rev,origin FROM revisions WHERE entry<>'q' ORDER BY rev DESC").map((r) => ({ ...r })),
     [
       { entry: "e", rev: 2, origin: "arbitrage" },
       { entry: entries[1].id, rev: 1, origin: "arbitrage" },
     ],
   );
   assert.deepEqual(
-    db.prepare("SELECT id,entry,proposal,created FROM ticket_exports").all().results.map((r) => ({ ...r })),
+    db.all("SELECT id,entry,proposal,created FROM ticket_exports").map((r) => ({ ...r })),
     [{ id: "b", entry: entries[1].id, proposal: "b", created: "2026-01-03" }],
   );
   // Identifiants : fiches publiées numérotées (WIKI-<n>), hors questions ; questions Q-<n>.
   assert.deepEqual(
-    db.prepare("SELECT proposal,ref FROM entries ORDER BY proposal").all().results.map((r) => [r.proposal, r.ref]),
+    db.all("SELECT proposal,ref FROM entries ORDER BY proposal").map((r) => [r.proposal, r.ref]),
     [["a", 1], ["b", 2], ["f", null]],
   );
   assert.deepEqual(
-    db.prepare("SELECT title,ref FROM questions ORDER BY title").all().results.map((r) => [r.title, r.ref]),
+    db.all("SELECT title,ref FROM questions ORDER BY title").map((r) => [r.title, r.ref]),
     [["C", 1], ["F", 2]],
   );
   db.close();

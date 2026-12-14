@@ -1,7 +1,7 @@
 // Projet arbitr en mémoire pour les tests, configuré comme par le CLI.
 import assert from "node:assert/strict";
-import { database } from "./sqlite.mjs";
-import worker from "../dist/server/index.js";
+import { database } from "../server/db.js";
+import { handle, runner } from "../server/index.js";
 
 export function testEnv(t) {
   const db = database(":memory:");
@@ -16,7 +16,7 @@ export function testEnv(t) {
     AUTHOR: "Cyril",
   };
   async function call(path, body, expected = 200) {
-    const res = await worker.fetch(
+    const res = await handle(
       new Request("http://localhost" + path, {
         method: body ? "POST" : "GET",
         headers: { "Content-Type": "application/json" },
@@ -38,6 +38,16 @@ export function testEnv(t) {
     const text = res.result.content[0].text;
     assert.equal(!!res.result.isError, failure, text);
     if (!failure) return JSON.parse(text);
+  }
+  // Appel du runner, hors MCP : refusé (failure) ou rendu comme par le CLI.
+  async function runnerCall(name, args = {}, failure = false) {
+    try {
+      const result = JSON.parse(JSON.stringify(await runner(env, name, args)));
+      assert.ok(!failure, "refus attendu pour " + name);
+      return result;
+    } catch (e) {
+      if (!failure || e.code === "ERR_ASSERTION") throw e;
+    }
   }
   const state = () => call("/api/state");
   // Une source et ses cartes, chacune tranchée selon son statut.
@@ -61,5 +71,5 @@ export function testEnv(t) {
     }
     return state();
   }
-  return { db, env, call, tool, state, seed };
+  return { db, env, call, tool, runner: runnerCall, state, seed };
 }

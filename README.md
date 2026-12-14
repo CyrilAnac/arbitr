@@ -42,8 +42,9 @@ Une seule interface tourne par dépôt : un second lancement réutilise la premi
 - questions : `open_questions`, `list_questions` ;
 - vérification du code : `list_pending_code_checks`, `report_code_check` ;
 - tickets : `list_ready_tickets`, `set_ticket_destination`, `claim_ticket_export`, `confirm_ticket_export` ;
-- retours sur arbitr : `report_arbitr_feedback` ;
-- réservés au runner : `report_runner_agent` et, pour chaque travail, `claim_next_…`, `renew_…`, `fail_…`, `report_…` (vérification du code, commentaire IA, hypothèse IA, source déposée, export de ticket).
+- retours sur arbitr : `report_arbitr_feedback`.
+
+Le runner n'utilise pas le serveur MCP : il tourne dans le processus qui sert l'interface et appelle arbitr directement, pour réserver ses travaux et en rendre le résultat.
 
 Exemple : « Ajoute à arbitr le compte rendu de l’atelier d’hier. » L’agent propose une carte par information utile, chacune avec une citation exacte du document et ses propriétés quand la source les indique. Les cartes arrivent dans une nouvelle pile du backlog.
 
@@ -208,8 +209,8 @@ Le ticket créé garde le contenu de la fiche au moment de sa création.
 
 ## Développement
 
-L’interface se trouve dans `public/`, le serveur dans `server/`, les migrations SQL dans `drizzle/` et la commande `arbitr` dans `bin/` et `cli/`. `npm run build` assemble le serveur et ses assets dans `dist/`. `npm test` construit le projet et teste les flux avec SQLite en mémoire.
+L’interface se trouve dans `public/`, le serveur dans `server/` (un module par domaine : cartes, fiches, questions, sources, tickets…), le modèle commun dans `shared/`, les migrations SQL dans `drizzle/` et la commande `arbitr` dans `bin/` et `cli/`. Aucune étape de construction : le paquet s’exécute tel quel. `npm test` teste les flux avec SQLite en mémoire.
 
-Pour essayer une modification, lancer `npx arbitr` dans un dépôt qui installe ce dossier (`npm install --save-dev ../arbitr`), par exemple le projet d’essai `portail-client`, après `npm run build`.
+Pour essayer une modification, relancer `npx arbitr` dans un dépôt qui installe ce dossier (`npm install --save-dev ../arbitr`), par exemple le projet d’essai `portail-client`.
 
 Le schéma de la base part de `drizzle/0000_schema.sql` ; les évolutions s’ajoutent en nouvelles migrations numérotées et s’appliquent au démarrage. Une base `.arbitr/` créée par une version antérieure au schéma actuel est refusée avec un message : arrêter les processus arbitr du dépôt (interface et serveur MCP de l’agent), puis supprimer le dossier ; le wiki publié est relu depuis `docs/arbitr/`.

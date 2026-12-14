@@ -88,3 +88,35 @@ test("sources pour les agents : liste, filtre et lecture par tranches", async (t
   const tools = await call("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" });
   assert.ok(["list_sources", "read_source"].every((n) => tools.result.tools.some((x) => x.name === n)));
 });
+
+test("MCP : les agents n'ont que les outils métier ; les travaux du runner passent hors MCP", async (t) => {
+  const { call, tool, runner } = testEnv(t);
+  const tools = (await call("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" })).result.tools.map((x) => x.name);
+  assert.deepEqual(tools.sort(), [
+    "add_comment",
+    "claim_ticket_export",
+    "confirm_ticket_export",
+    "list_pending_code_checks",
+    "list_questions",
+    "list_ready_tickets",
+    "list_sources",
+    "open_questions",
+    "read_source",
+    "read_wiki",
+    "report_arbitr_feedback",
+    "report_code_check",
+    "set_key_document",
+    "set_ticket_destination",
+    "submit_proposals",
+  ]);
+  for (const name of ["claim_next_code_check", "report_runner_agent", "claim_next_source_job", "report_ai_review"])
+    assert.match(
+      (await call("/mcp", { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: {} } })).result.content[0].text,
+      /Outil inconnu/,
+    );
+  // Le runner garde ses appels, et les outils des agents dont il a besoin.
+  assert.deepEqual(await runner("claim_next_code_check", { operation_id: "op", runner: "mac" }), { job: null });
+  assert.ok(Array.isArray(await runner("read_wiki", {})));
+  await runner("appel_inconnu", {}, true);
+  await tool("read_wiki", {});
+});

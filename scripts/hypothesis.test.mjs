@@ -28,18 +28,18 @@ async function project(t) {
 }
 
 test("hypothèse IA : demande, réservation, recoupement, sans hypothèse, échec", async (t) => {
-  const { call, tool, state, doc, entry, id } = await project(t);
+  const { call, tool, runner, state, doc, entry, id } = await project(t);
   const question = async () => (await state()).questions.find((q) => q.id === id);
 
   await call("/api/questions/hypothesis", { id });
-  const claim = await tool("claim_next_question_hypothesis", { operation_id: "h1", runner: "mac" });
+  const claim = await runner("claim_next_question_hypothesis", { operation_id: "h1", runner: "mac" });
   assert.equal(claim.job.id, id);
   assert.deepEqual(claim.key_documents.map((d) => [d.title, d.text]), [["Devis signé", devis]]);
   assert.deepEqual(claim.answered.map((q) => [q.question, q.answer]), [["Faut-il un justificatif ?", "Oui, toujours."]]);
-  assert.equal((await tool("claim_next_question_hypothesis", { operation_id: "h2" })).job, null);
+  assert.equal((await runner("claim_next_question_hypothesis", { operation_id: "h2" })).job, null);
 
   // Fiche inconnue et citation absente du document : retirées.
-  const h = await tool("report_question_hypothesis", {
+  const h = await runner("report_question_hypothesis", {
     id,
     operation_id: "h1",
     hypothesis: {
@@ -64,19 +64,19 @@ test("hypothèse IA : demande, réservation, recoupement, sans hypothèse, éche
 
   // Sans hypothèse : pas de réponse proposée, même si l'agent en écrit une.
   await call("/api/questions/hypothesis", { id });
-  await tool("claim_next_question_hypothesis", { operation_id: "h3" });
-  const none = await tool("report_question_hypothesis", {
+  await runner("claim_next_question_hypothesis", { operation_id: "h3" });
+  const none = await runner("report_question_hypothesis", {
     id,
     operation_id: "h3",
     hypothesis: { level: "Sans hypothèse", answer: "Peut-être le client.", reasoning: "Rien dans le projet.", wiki: [], documents: [] },
   });
   assert.equal(none.answer, "");
-  await tool("report_question_hypothesis", { id, operation_id: "h3", hypothesis: { level: "Fondée", answer: "x", reasoning: "x" } }, true);
+  await runner("report_question_hypothesis", { id, operation_id: "h3", hypothesis: { level: "Fondée", answer: "x", reasoning: "x" } }, true);
 
   // Échec, puis texte de la question modifié : l'hypothèse ne vaut plus.
   await call("/api/questions/hypothesis", { id });
-  await tool("claim_next_question_hypothesis", { operation_id: "h4" });
-  await tool("fail_question_hypothesis", { id, operation_id: "h4", error: "Agent indisponible." });
+  await runner("claim_next_question_hypothesis", { operation_id: "h4" });
+  await runner("fail_question_hypothesis", { id, operation_id: "h4", error: "Agent indisponible." });
   q = await question();
   assert.equal(q.ai_error, "Agent indisponible.");
   await call("/api/questions/update", { id, rev: q.rev, asked_to: "Équipe" });
@@ -92,7 +92,7 @@ test("hypothèse IA : demande, réservation, recoupement, sans hypothèse, éche
 });
 
 test("runner : hypothèse IA préparée avec le wiki, les documents clés et les réponses", async (t) => {
-  const { call, tool, state, doc, id } = await project(t);
+  const { call, tool, runner, state, doc, id } = await project(t);
   const bin = mkdtempSync(join(tmpdir(), "arbitr-bin-"));
   writeFileSync(
     join(bin, "claude"),
@@ -119,7 +119,7 @@ console.log(JSON.stringify({ structured_output: out }));
   const path = process.env.PATH;
   process.env.PATH = bin + ":" + path;
   const logs = [];
-  const stop = startRunner({ tool: (name, args) => tool(name, args), repo: bin, name: "mac", log: (...x) => logs.push(x.join(" ")) });
+  const stop = startRunner({ tool: (name, args) => runner(name, args), repo: bin, name: "mac", log: (...x) => logs.push(x.join(" ")) });
   t.after(() => {
     stop();
     process.env.PATH = path;

@@ -8,21 +8,23 @@ Prototype en développement, sans données réelles (jeux de données factices) 
 
 ## Code
 
-- `server/worker.js` : API et MCP, au format Worker (`fetch(req, env)`, `env.DB` compatible D1). Un seul projet par instance, celui du dépôt (`env.PROJECT`) : ni route ni outil MCP n'a de paramètre `project`.
-  - `agentInstructions` : consignes envoyées aux agents à l'initialisation MCP.
-  - `cardRules` : rédaction des cartes et réponses aux questions, commun aux agents et au runner (analyse d'une source). Une règle sur les cartes s'écrit là, pas dans un seul des deux.
-  - `properties()` : propriétés d'une carte, validées avec les listes de `arbitr.config.json` (`env.SETTINGS`).
-- `public/` : interface en JavaScript sans framework, embarquée dans `dist/server/index.js` par `scripts/build.mjs`.
+- `server/` : API et MCP, un module par domaine (`cards`, `fiches`, `questions`, `sources`, `source-jobs`, `comments`, `tickets`, `checks`, `ai`, `repo`, `settings`, `feedback`). Un seul projet par instance, celui du dépôt (`env.PROJECT`) : ni route ni outil MCP n'a de paramètre `project`. Pas d'étape de construction.
+  - Chaque module déclare ce qu'il expose : `routes` (POST de l'interface), `reads` (GET), `tools` (outils MCP des agents : schéma, description, `run`, `adapt` pour les valeurs paramétrées) et `runnerTools` (appels réservés au runner, hors MCP). `server/index.js` (HTTP) et `server/mcp.js` les réunissent.
+  - `server/db.js` : SQLite (`node:sqlite`) et migrations ; `server/core.js` : erreurs (`Problem`), contrôles des champs, requêtes (`sql`, `rows`, `first`, `db.batch` pour une transaction).
+  - `server/instructions.js` : `agentInstructions` (consignes envoyées aux agents à l'initialisation MCP) et `cardRules` (rédaction des cartes et réponses aux questions, commun aux agents et au runner). Une règle sur les cartes s'écrit dans `cardRules`, pas dans un seul des deux.
+  - `server/properties.js` : `properties()`, propriétés d'une carte, validées avec les listes de `arbitr.config.json` (`env.SETTINGS`).
+- `shared/model.js` : modèle commun (types, propriétés par type, maturités, identifiants).
+- `public/` : interface en JavaScript sans framework, servie telle quelle par `server/index.js`.
 - `cli/` : commandes `arbitr` (init, ui, mcp) et serveur local.
   - `cli/wiki-files.mjs` : synchronisation avec `docs/arbitr/` (fiches, commentaires, questions, index).
   - `cli/wiki-history.mjs` : historique d'une fiche lu dans git (`env.HISTORY`).
-  - `cli/runner.mjs` : travaux lancés depuis l'interface (vérification du code, commentaire IA d'une carte, hypothèse IA d'une question, source déposée : transcription d'un PDF, lecture d'un lien, cartes proposées ; création de tickets), avec `claude -p` et des outils strictement limités.
+  - `cli/runner.mjs` : travaux lancés depuis l'interface, appelés dans le processus de l'interface (`runnerTools`, pas de MCP) (vérification du code, commentaire IA d'une carte, hypothèse IA d'une question, source déposée : transcription d'un PDF, lecture d'un lien, cartes proposées ; création de tickets), avec `claude -p` et des outils strictement limités.
   - `cli/feedback.mjs` : retours sur arbitr (outil MCP `report_arbitr_feedback`, bouton « Retour »), publiés en issues dans le dépôt de `package.json` (`bugs`) avec `gh`, sinon par un lien pré-rempli.
 - `drizzle/` : migrations SQL numérotées, séparées par `--> statement-breakpoint`, appliquées au démarrage. `0000_schema.sql` est le schéma de départ ; une évolution s'ajoute en nouvelle migration, sans modifier les précédentes. Toujours lister les colonnes dans les `INSERT`.
 
 ## Modèle
 
-- **Carte** (`proposals`) : `category` (Fonctionnalité, Règle métier, Décision projet, Glossaire), `maturity` (Réflexion, Décidé, Implémenté), `priority`, `stakeholders` (JSON), `scope`, `delivery` (seulement si « Inclus »), `tags` (JSON, normalisés par `tagList()`, réutilisés du wiki par les agents : `knownTags()`). Les propriétés dépendent du type (`typeProps`, dans `server/worker.js` et `public/app.js`) ; les autres restent vides.
+- **Carte** (`proposals`) : `category` (Fonctionnalité, Règle métier, Décision projet, Glossaire), `maturity` (Réflexion, Décidé, Implémenté), `priority`, `stakeholders` (JSON), `scope`, `delivery` (seulement si « Inclus »), `tags` (JSON, normalisés par `tagList()`, réutilisés du wiki par les agents : `knownTags()`). Les propriétés dépendent du type (`typeProps`, dans `shared/model.js` et `public/app.js`) ; les autres restent vides.
 - **Sortie d'une carte** (`outcome` de `/api/review`) : `wiki`, `ticket` (wiki + ticket), `rejected` ou `pending` (brouillon). Validée, elle devient une fiche ou la révision suivante de la fiche qu'elle cible (`target`, `base_rev`).
 - **Fiche** (`entries`) : sa version courante est une carte (`entries.proposal`), chaque version une révision (`revisions`, origine `arbitrage`, `wiki`, `direct`, `repo`, `archive`, `restore`).
 - **Wiki et réflexion** : le wiki ne contient que le décidé (« Décidé », « Implémenté », glossaire). Une fiche « Réflexion » est publiée (`entries.wiki=1`) mais rangée à part : page « En réflexion » (`isReflection`), dossier `docs/arbitr/reflexion/` (`ficheFolder`), status « en réflexion » dans `read_wiki`. Ni ticket ni vérification du code.
@@ -46,14 +48,14 @@ Prototype en développement, sans données réelles (jeux de données factices) 
 ## Travailler
 
 - Node 22.13+ et aucune dépendance.
-- `npm test` : build puis tests. À lancer après chaque modification. `scripts/test-env.mjs` monte un projet en mémoire.
-- Projet d'essai : `../portail-client`, qui dépend d'arbitr par `file:../arbitr`. Pour voir un changement sans toucher à l'instance de l'utilisateur : skill `essai-portail-client` (copie du projet, autre port). Pour l'utilisateur : `npm run build` ici, puis relancer `npx arbitr` là-bas.
+- `npm test` : tests. À lancer après chaque modification. `scripts/test-env.mjs` monte un projet en mémoire.
+- Projet d'essai : `../portail-client`, qui dépend d'arbitr par `file:../arbitr`. Pour voir un changement sans toucher à l'instance de l'utilisateur : skill `essai-portail-client` (copie du projet, autre port). Pour l'utilisateur : relancer `npx arbitr` là-bas (le paquet est un lien vers ce dossier : la branche courante d'arbitr est celle qui tourne).
 
 ## Ajouter ou modifier une fonctionnalité
 
 Passer en revue, et dire dans le compte rendu ce qui ne s'applique pas :
 
-- **Serveur** : route API et outil MCP (schéma, description) ; mêmes contrôles des deux côtés.
+- **Serveur** : route API et outil MCP (schéma, description), déclarés dans le module du domaine ; mêmes contrôles des deux côtés. Un appel réservé au runner va dans `runnerTools`, pas dans les outils MCP.
 - **Agents** : `agentInstructions`, `cardRules`, prompts du runner (`cli/runner.mjs`) ; un agent MCP et le runner doivent pouvoir faire la même chose.
 - **États** : fiche en réflexion, archivée, glossaire (sans maturité ni identifiant), carte de mise à jour (`target`) ou retouche du dépôt (`origin` `repo`) ; question ouverte, répondue, sans suite.
 - **Partage** : partagé par git (`cli/wiki-files.mjs`, format lisible, fusion entre postes) ou local à `.arbitr/` ; le dire dans le README.

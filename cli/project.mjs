@@ -2,8 +2,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { basename, dirname, join } from "node:path";
-import { database } from "../scripts/sqlite.mjs";
-import worker from "../dist/server/index.js";
+import { database } from "../server/db.js";
+import { handle, runner } from "../server/index.js";
 
 export const configFile = "arbitr.config.json";
 
@@ -126,7 +126,7 @@ export function openProject(root) {
   };
   // Appels internes au serveur arbitr, sans passer par le réseau.
   async function call(path, body) {
-    const res = await worker.fetch(
+    return handle(
       new Request("http://arbitr.local" + path, {
         method: body ? "POST" : "GET",
         headers: { "Content-Type": "application/json" },
@@ -134,21 +134,9 @@ export function openProject(root) {
       }),
       env,
     );
-    return res;
   }
-  let rpc = 0;
-  async function tool(toolName, args) {
-    const res = await call("/mcp", {
-      jsonrpc: "2.0",
-      id: ++rpc,
-      method: "tools/call",
-      params: { name: toolName, arguments: args },
-    });
-    const body = await res.json();
-    const text = body.result?.content?.[0]?.text;
-    if (body.result?.isError) throw new Error(text);
-    return JSON.parse(text);
-  }
-  const project = { root, config, env, db, worker, call, tool, project: env.PROJECT };
+  // Appels du runner (ses travaux, et les outils des agents dont il a besoin).
+  const tool = async (name, args) => JSON.parse(JSON.stringify(await runner(env, name, args)));
+  const project = { root, config, env, db, call, tool, project: env.PROJECT };
   return project;
 }

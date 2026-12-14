@@ -7,10 +7,9 @@ description: Essayer un changement d'arbitr sur une copie du projet d'essai ../p
 
 L'utilisateur fait souvent tourner arbitr dans `../portail-client` (port 4173). Ne jamais l'arrêter, ni écrire dans ce dossier : on travaille sur une copie.
 
-## 1. Construire et copier
+## 1. Copier
 
 ```sh
-cd /Users/cyrilanaclet/Documents/projets_perso/arbitr && npm run build
 ESSAI=$(mktemp -d)/portail-client
 rsync -a --exclude node_modules ../portail-client/ "$ESSAI/"
 ```
@@ -62,4 +61,4 @@ Chaque `js` est évalué dans la page (sa valeur est affichée), `shot` écrit `
 
 - Arrêter seulement le processus lancé à l'étape 2b (son identifiant de tâche), jamais un autre `arbitr`.
 - La copie est jetable ; dire à l'utilisateur ce qui a été vérifié, et que son instance n'a pas été touchée.
-- Pour qu'il voie le changement chez lui : `npm run build` ici, puis relancer `npx arbitr` dans `../portail-client`.
+- Pour qu'il voie le changement chez lui : relancer `npx arbitr` dans `../portail-client` (lien vers ce dossier, sans construction).

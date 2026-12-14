@@ -28,7 +28,7 @@ test("questions ouvertes : origine, destinataire, modification, sans suite", asy
 });
 
 test("réponse : question close, source créée, cartes proposées par le runner", async (t) => {
-  const { call, state, tool } = testEnv(t);
+  const { call, state, tool, runner } = testEnv(t);
   const { id } = await call("/api/questions/open", { title: "Qui valide les remboursements ?", asked_to: "Client" });
   await call("/api/questions/answer", { id, rev: 1, answer: " " }, 400);
   const r = await call("/api/questions/answer", { id, rev: 1, answer: "Le responsable financier, au-delà de 500 €." });
@@ -46,7 +46,7 @@ test("réponse : question close, source créée, cartes proposées par le runner
   assert.equal(s.source_jobs[0].source, r.source);
 
   // Le runner propose des cartes à partir de la réponse, et peut ouvrir des questions.
-  const claim = await tool("claim_next_source_job", { operation_id: "op", runner: "mac" });
+  const claim = await runner("claim_next_source_job", { operation_id: "op", runner: "mac" });
   assert.match(claim.job.text, /Réponse : Le responsable financier/);
   assert.ok(claim.question_schema.required.includes("quote"));
   const point = {
@@ -56,7 +56,7 @@ test("réponse : question close, source créée, cartes proposées par le runner
     quote: "Le responsable financier, au-delà de 500 €.",
   };
   const question = { question: "Qui valide en dessous de 500 € ?", context: "La réponse ne couvre que le cas au-delà.", asked_to: "Client", priority: "", quote: "" };
-  const refused = await tool("report_source_analysis", {
+  const refused = await runner("report_source_analysis", {
     id: claim.job.id,
     operation_id: "op",
     points: [point],
@@ -64,7 +64,7 @@ test("réponse : question close, source créée, cartes proposées par le runner
   });
   assert.match(refused.refused, /extrait absent/);
   assert.equal((await state()).proposals.length, 0);
-  const done = await tool("report_source_analysis", { id: claim.job.id, operation_id: "op", points: [point], questions: [question] });
+  const done = await runner("report_source_analysis", { id: claim.job.id, operation_id: "op", points: [point], questions: [question] });
   assert.deepEqual([done.count, done.questions], [1, 1]);
   s = await state();
   assert.deepEqual(s.proposals.map((p) => [p.title, p.source, p.status]), [[point.title, r.source, "pending"]]);
@@ -73,7 +73,7 @@ test("réponse : question close, source créée, cartes proposées par le runner
 });
 
 test("agents : open_questions et list_questions", async (t) => {
-  const { tool, state } = testEnv(t);
+  const { tool, state, runner } = testEnv(t);
   const tools = (await tool("list_questions")).length;
   assert.equal(tools, 0);
   const q = (question, more = {}) => ({ question, context: "Le devis est muet.", ...more });
@@ -88,15 +88,15 @@ test("agents : open_questions et list_questions", async (t) => {
 });
 
 test("source déposée : réponses aux questions ouvertes, à confirmer", async (t) => {
-  const { call, state, tool } = testEnv(t);
+  const { call, state, tool, runner } = testEnv(t);
   const a = await call("/api/questions/open", { title: "Qui valide les remboursements ?", asked_to: "Client" });
   const b = await call("/api/questions/open", { title: "Quel délai de relance ?", asked_to: "Client" });
   const c = await call("/api/questions/open", { title: "Faut-il un export PDF ?", asked_to: "Client" });
   const text = "Compte rendu\nLe responsable financier valide les remboursements.\nLa relance part après 7 jours.";
   const up = await call("/api/sources/upload", { title: "Réunion du 3", text, propose: true });
-  const claim = await tool("claim_next_source_job", { operation_id: "op", runner: "mac" });
+  const claim = await runner("claim_next_source_job", { operation_id: "op", runner: "mac" });
   assert.deepEqual(claim.answer_schema.required, ["question", "answer", "quote"]);
-  const report = (answers) => tool("report_source_analysis", { id: claim.job.id, operation_id: "op", points: [], answers });
+  const report = (answers) => runner("report_source_analysis", { id: claim.job.id, operation_id: "op", points: [], answers });
   const ok = (question, answer, quote) => ({ question, answer, quote });
   // Identifiant inconnu, extrait absent, doublon : refusés ensemble, rien n'est enregistré.
   const refused = await report([
@@ -142,7 +142,7 @@ test("source déposée : réponses aux questions ouvertes, à confirmer", async 
 });
 
 test("réponse trouvée par un agent : jointe à submit_proposals, même sans carte, confirmée par un humain", async (t) => {
-  const { call, state, tool } = testEnv(t);
+  const { call, state, tool, runner } = testEnv(t);
   const { id } = await call("/api/questions/open", { title: "Qui valide les remboursements ?", asked_to: "Client" });
   const closed = await call("/api/questions/open", { title: "Faut-il un export ?" });
   await call("/api/questions/status", { id: closed.id, rev: 1, status: "dropped" });

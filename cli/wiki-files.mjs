@@ -154,13 +154,13 @@ export function render(e) {
   return lines.join("\n");
 }
 
-// Propriétés sans objet selon le type (voir typeProps dans server/worker.js).
+// Propriétés sans objet selon le type (voir typeProps dans shared/model.js).
 const unused = {
   "Décision projet": ["scope", "delivery"],
   Glossaire: ["maturity", "priority", "stakeholders", "scope", "delivery"],
 };
 // Tags lus dans un fichier, écrits comme le serveur les enregistre (tagList
-// dans server/worker.js) : minuscules, espaces réduits, sans « # », sans doublon.
+// dans server/properties.js) : minuscules, espaces réduits, sans « # », sans doublon.
 const normalTags = (list) => [
   ...new Set(
     list

@@ -3,14 +3,13 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { duplexPair } from "node:stream";
 import { testEnv } from "./test-env.mjs";
-import { handleLocalRequest } from "./local-http.mjs";
+import { handleLocalRequest } from "../cli/local-http.mjs";
 import { maxImportBytes } from "../server/import-limits.js";
-import worker from "../dist/server/index.js";
 
 // Exercise the HTTP parser, request stream and response through an in-process socket pair.
 function client(env) {
   const server = http.createServer((req, res) =>
-    handleLocalRequest(req, res, 4173, worker, env),
+    handleLocalRequest(req, res, 4173, env),
   );
   return (path, bytes, chunked = false) =>
     new Promise((resolve, reject) => {

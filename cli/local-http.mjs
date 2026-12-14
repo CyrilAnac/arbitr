@@ -1,6 +1,7 @@
 import { maxImportBytes, sizeError } from "../server/import-limits.js";
+import { handle } from "../server/index.js";
 
-export async function handleLocalRequest(req, res, port, worker, env) {
+export async function handleLocalRequest(req, res, port, env) {
   function fail(status, error) {
     res.writeHead(status, {
       "Content-Type": "application/json; charset=utf-8",
@@ -40,7 +41,7 @@ export async function handleLocalRequest(req, res, port, worker, env) {
         body: chunks.length ? Buffer.concat(chunks, size) : undefined,
       },
     );
-    const out = await worker.fetch(request, env);
+    const out = await handle(request, env);
     res.writeHead(out.status, Object.fromEntries(out.headers));
     res.end(Buffer.from(await out.arrayBuffer()));
   } catch (e) {

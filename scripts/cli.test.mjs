@@ -504,7 +504,7 @@ test("documents clés et commentaire IA", async (t) => {
 
 test("une base créée avant le schéma actuel est refusée avec un message clair", async () => {
   const { DatabaseSync } = await import("node:sqlite");
-  const { database } = await import("./sqlite.mjs");
+  const { database } = await import("../server/db.js");
   const file = join(mkdtempSync(join(tmpdir(), "arbitr-")), "old.sqlite");
   const old = new DatabaseSync(file);
   old.exec("CREATE TABLE migrations(name TEXT PRIMARY KEY); INSERT INTO migrations VALUES('0001_imports.sql')");
@@ -513,7 +513,7 @@ test("une base créée avant le schéma actuel est refusée avec un message clai
 });
 
 test("base supprimée pendant que le processus tourne : rouverte, jamais un fichier fantôme", async (t) => {
-  const { database } = await import("./sqlite.mjs");
+  const { database } = await import("../server/db.js");
   const dir = join(mkdtempSync(join(tmpdir(), "arbitr-")), ".arbitr");
   const file = join(dir, "arbitr.sqlite");
   const { mkdirSync } = await import("node:fs");
@@ -521,13 +521,13 @@ test("base supprimée pendant que le processus tourne : rouverte, jamais un fich
   let reopened = 0;
   const db = database(file, { onReopen: () => reopened++ });
   t.after(() => db.close());
-  db.prepare("INSERT INTO projects(id,name) VALUES(?,?)").bind("a", "A").run();
+  db.run("INSERT INTO projects(id,name) VALUES(?,?)", "a", "A");
   rmSync(dir, { recursive: true, force: true });
   // Un autre processus recrée la base : celui-ci doit écrire dans la nouvelle.
-  db.prepare("INSERT INTO projects(id,name) VALUES(?,?)").bind("b", "B").run();
+  db.run("INSERT INTO projects(id,name) VALUES(?,?)", "b", "B");
   assert.equal(reopened, 1);
   const other = database(file);
-  assert.deepEqual(other.prepare("SELECT id FROM projects").all().results.map((r) => r.id), ["b"]);
+  assert.deepEqual(other.all("SELECT id FROM projects").map((r) => r.id), ["b"]);
   other.close();
 });
 
