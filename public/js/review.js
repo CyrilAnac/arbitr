@@ -1,0 +1,456 @@
+// Arbitrage : piles de cartes par source, carte affichée, brouillons et décision.
+import { decided } from "/shared/model.js";
+import { onAct, onAction } from "./actions.js";
+import { aiReviewInfo, codeCheckInfo } from "./agents.js";
+import { $, badge, cardState, chips, count, ficheRef, h, hero, icon, isReflection, parties, propsEditor, refTag, statuses, tagsOf } from "./base.js";
+import { commentThread, entryComments } from "./comments.js";
+import { api, drafts, isNew, load, main, newBadge, openDeck, sourceName, toast } from "./core.js";
+import { closeModal, modal } from "./dialog.js";
+import { poll } from "./refresh.js";
+import { editForm, revised } from "./sheet.js";
+import { category, data, deckId, project, search, selected, setBusy, setDeckId, setSelected, setStatus, status } from "./state.js";
+import { destinationModal } from "./tickets.js";
+
+function arbitrationScore(points) {
+  const total = points.length;
+  const decided = points.filter(
+    (p) => p.status === "approved" || p.status === "rejected",
+  ).length;
+  return (
+    '<div class="score"><span class="score-label">Points arbitrés</span><div class="score-value"><strong>' +
+    String(decided).padStart(2, "0") +
+    "</strong><span> / " +
+    String(total).padStart(2, "0") +
+    '</span></div><progress aria-label="Points arbitrés" value="' +
+    decided +
+    '" max="' +
+    Math.max(1, total) +
+    '"></progress></div>'
+  );
+}
+export function findBox(label) {
+  return (
+    '<label class="search">' +
+    icon("search") +
+    '<input id="search" aria-label="' +
+    label +
+    '" placeholder="' +
+    label +
+    '" value="' +
+    h(search) +
+    '"></label>'
+  );
+}
+export function matches(r) {
+  return (
+    (!category || r.category === category) &&
+    (!search ||
+      (ficheRef(r) + " " + r.title + " " + r.body + " " + r.category + " " + parties(r).join(" ") + " " + tagsOf(r).join(" ") + " " + sourceName(r.source))
+        .toLocaleLowerCase("fr")
+        .includes(search.toLocaleLowerCase("fr")))
+  );
+}
+function deckLibrary() {
+  const bySource = new Map();
+  for (const card of data.proposals) {
+    if (!bySource.has(card.source)) bySource.set(card.source, []);
+    bySource.get(card.source).push(card);
+  }
+  // Backlog : une pile disparaît quand toutes ses cartes sont traitées.
+  const backlog = data.sources.filter((s) =>
+    (bySource.get(s.id) || []).some((p) => p.status === "pending"),
+  );
+  const sources = backlog.filter((s) =>
+    s.title.toLocaleLowerCase("fr").includes(search.toLocaleLowerCase("fr")),
+  );
+  const dateFormat = new Intl.DateTimeFormat("fr-FR", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+  function cover(source) {
+    const cards = bySource.get(source.id) || [],
+      total = cards.length;
+    const pending = cards.filter((p) => p.status === "pending").length,
+      done = total - pending;
+    const action = done ? "Reprendre" : "Commencer";
+    return `<button class="deck-cover" data-deck="${h(source.id)}"><span class="deck-face">
+      <span class="deck-band">${icon("layers")}${isNew(source.id) ? newBadge : ""}<span>${total} carte${total > 1 ? "s" : ""}</span></span>
+      <span class="deck-content"><strong>${h(source.title)}</strong><small>Importé le ${h(dateFormat.format(new Date(source.created)))}</small></span>
+      <span class="deck-bottom"><span class="deck-count">${pending} à trancher</span><span class="deck-action">${action}</span></span></span></button>`;
+  }
+  $("#main").innerHTML =
+    hero(
+      "Backlog",
+      count(data.proposals.filter((p) => p.status === "pending").length, "carte à trancher", "cartes à trancher"),
+      arbitrationScore(data.proposals),
+    ) +
+    '<div class="toolbar"><h2 class="section-title deck-heading">Piles à traiter <span class="count">' +
+    backlog.length +
+    "</span></h2>" +
+    findBox("Rechercher une pile") +
+    "</div>" +
+    (sources.length
+      ? '<div class="deck-grid">' + sources.map(cover).join("") + "</div>"
+      : '<p class="empty">' +
+        (search ? "Aucune pile pour cette recherche." : "Backlog vide : toutes les cartes sont traitées.") +
+        "</p>");
+}
+// Cartes du paquet ouvert, filtrées par onglet et recherche.
+function deckItems() {
+  const cards = data.proposals.filter((p) => p.source === deckId);
+  return { cards, items: cards.filter((p) => cardState(p) === status && matches(p)) };
+}
+export function reviewView() {
+  const source = data.sources.find((s) => s.id === deckId);
+  if (!source) {
+    if (deckId) {
+      setDeckId("");
+      history.replaceState(null, "", "#review");
+    }
+    deckLibrary();
+    return;
+  }
+  const { cards, items } = deckItems();
+  const placeKey = "arbitr-card:" + project + ":" + deckId;
+  if (!items.some((x) => x.id === selected)) {
+    const remembered = sessionStorage.getItem(placeKey);
+    setSelected(items.find((x) => x.id === remembered)?.id || items[0]?.id || "");
+  }
+  const index = items.findIndex((x) => x.id === selected);
+  const shown = items[index];
+  if (shown?.status === "pending") sessionStorage.setItem(placeKey, shown.id);
+  // Feuilles visibles sous la carte : jusqu'à deux cartes restantes.
+  const under = Math.min(2, Math.max(0, items.length - index - 1));
+  const decided = cards.filter((p) => p.status !== "pending").length;
+  const empty =
+    status === "pending" && !cards.some((p) => p.status === "pending") && cards.length
+      ? '<div class="empty"><h2>Pile traitée</h2><p>Toutes les cartes de cette source ont été traitées.</p><button class="outline" data-view="review">Backlog</button></div>'
+      : '<p class="empty">Aucune carte dans cette sélection.</p>';
+  $("#main").innerHTML =
+    '<div class="deck-bar"><button class="outline" data-view="review">' +
+    icon("layers") +
+    'Backlog</button><h1>' +
+    h(source.title) +
+    '</h1><span class="deck-progress"><span class="subnum">' +
+    decided +
+    " / " +
+    cards.length +
+    '</span><progress aria-label="Points arbitrés" value="' +
+    decided +
+    '" max="' +
+    Math.max(1, cards.length) +
+    '"></progress></span></div>' +
+    '<div class="toolbar"><div class="tabs">' +
+    Object.entries(statuses)
+      .map(
+        ([k, v]) =>
+          '<button class="tab ' +
+          (status === k ? "on" : "") +
+          '" data-status="' +
+          k +
+          '">' +
+          v +
+          ' <span class="count">' +
+          cards.filter((x) => cardState(x) === k).length +
+          "</span></button>",
+      )
+      .join("") +
+    "</div>" +
+    findBox("Rechercher un point") +
+    '</div><div class="stack-zone"><div class="stack" data-under="' +
+    under +
+    '">' +
+    (shown
+      ? '<i class="stack-sheet s2"></i><i class="stack-sheet s1"></i><section id="detail" class="panel stack-card">' +
+        detail(shown, index + 1, items.length) +
+        "</section>"
+      : '<section id="detail" class="panel stack-card">' + empty + "</section>") +
+    "</div>" +
+    (items.length > 1
+      ? '<div class="stack-nav"><button class="outline" data-step="-1" ' +
+        (index <= 0 ? "disabled" : "") +
+        ' aria-keyshortcuts="ArrowLeft">← Précédente</button><span class="subnum">' +
+        (index + 1) +
+        " / " +
+        items.length +
+        '</span><button class="outline" data-step="1" ' +
+        (index >= items.length - 1 ? "disabled" : "") +
+        ' aria-keyshortcuts="ArrowRight">Suivante →</button></div>'
+      : "") +
+    "</div>";
+}
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+// La carte du dessus part vers la droite et dévoile la suivante.
+// Appeler avant de changer de carte, puis lancer la fonction retournée après le rendu.
+export function leaveCard() {
+  const card = $("#detail.stack-card");
+  if (!card || calm()) return () => {};
+  const ghost = card.cloneNode(true),
+    box = card.getBoundingClientRect();
+  ghost.removeAttribute("id");
+  ghost.classList.add("stack-ghost");
+  ghost.setAttribute("aria-hidden", "true");
+  ghost.inert = true;
+  return () => {
+    const stack = $(".stack");
+    if (!stack) return;
+    ghost.style.height = box.height + "px";
+    stack.append(ghost);
+    ghost
+      .animate(
+        [
+          { transform: "none", opacity: 1 },
+          { opacity: 1, offset: 0.75 },
+          { transform: "translateX(115%) rotate(7deg)", opacity: 0 },
+        ],
+        { duration: 380, easing: "cubic-bezier(.4,0,.7,.4)" },
+      )
+      .finished.finally(() => ghost.remove());
+    $("#detail")?.animate(
+      [{ transform: "translate(6px, 7px) scale(.985)" }, { transform: "none" }],
+      { duration: 260, delay: 90, easing: "ease-out", fill: "backwards" },
+    );
+  };
+}
+// La carte précédente revient de la droite et se repose sur la pile.
+function returnCard() {
+  if (calm()) return;
+  $("#detail")?.animate(
+    [
+      { transform: "translateX(115%) rotate(7deg)", opacity: 0 },
+      { opacity: 1, offset: 0.25 },
+      { transform: "none", opacity: 1 },
+    ],
+    { duration: 380, easing: "cubic-bezier(.2,.7,.3,1)" },
+  );
+}
+export function step(dir) {
+  const { items } = deckItems();
+  const i = items.findIndex((x) => x.id === selected),
+    target = items[i + dir];
+  if (!target) {
+    if (!calm())
+      $("#detail")?.animate(
+        [
+          { transform: "none" },
+          { transform: "translateX(" + (dir > 0 ? 8 : -8) + "px)" },
+          { transform: "none" },
+        ],
+        { duration: 200 },
+      );
+    return;
+  }
+  const play = dir > 0 ? leaveCard() : null;
+  setSelected(target.id);
+  main();
+  if (play) play();
+  else returnCard();
+}
+export function current(x) {
+  return { ...x, ...drafts.get(x.id) };
+}
+export function excerpt(x) {
+  if (!x.quote)
+    return (
+      '<div class="excerpt"><button class="source-link" data-source="' +
+      h(x.source) +
+      '">' +
+      icon("source", "mini") +
+      h(sourceName(x.source)) +
+      "</button></div>"
+    );
+  return (
+    '<div class="excerpt"><div class="excerpt-title">' +
+    icon("quote") +
+    "Extrait de la transcription</div><blockquote>« " +
+    h(x.quote) +
+    ' »</blockquote><button class="source-link" data-source="' +
+    h(x.source) +
+    '">' +
+    icon("source", "mini") +
+    h(sourceName(x.source)) +
+    "</button></div>"
+  );
+}
+function comparison(x) {
+  const old = x.target && data.entries.find((r) => r.entry_id === x.target);
+  if (!old || x.status !== "pending") return "";
+  return (
+    '<div class="excerpt"><div class="excerpt-title">' +
+    icon("history") +
+    "Fiche actuellement publiée</div><p><strong>" +
+    h(old.title) +
+    "</strong></p><p>" +
+    h(old.body) +
+    "</p>" +
+    badge(old.category) +
+    chips(old) +
+    "</div>"
+  );
+}
+function detail(original, n, total) {
+  const x = current(original),
+    pending = x.status === "pending";
+  return (
+    '<div class="detail-head"><span class="row"><i class="pending-mark"></i>' +
+    { pending: "Arbitrage en cours", wiki: "Dans le wiki", rejected: "Écartée" }[cardState(x)] +
+    '</span><span class="mono">' +
+    String(n).padStart(2, "0") +
+    " / " +
+    String(total).padStart(2, "0") +
+    '</span></div><div class="detail-body"><div class="row">' +
+    badge(x.category) +
+    (x.target
+      ? '<span class="badge">' +
+        (x.origin?.startsWith("repo") ? "Modifiée dans le dépôt" : "Mise à jour") +
+        "</span>"
+      : "") +
+    (pending
+      ? '<button class="button push" data-act="edit" aria-label="Modifier la proposition">' +
+        icon("edit") +
+        "Modifier</button>"
+      : "") +
+    '</div><h2 class="detail-title">' +
+    refTag(ficheRef(x)) +
+    h(x.title) +
+    '</h2><p class="summary">' +
+    h(x.body) +
+    "</p>" +
+    comparison(x) +
+    excerpt(x) +
+    (x.status !== "rejected" ? codeCheckInfo(x) + aiReviewInfo(x) : "") +
+    (pending ? propsEditor(x) : chips(x)) +
+    (x.target && pending && entryComments(x.target).length
+      ? commentThread(entryComments(x.target), null, { title: "Commentaires sur " + (ficheRef(x) || "la fiche") })
+      : "") +
+    commentThread(
+      data.comments.filter((c) => c.proposal === x.id),
+      pending ? { proposal: x.id } : null,
+      { draft: x.reply || "", name: "reply" },
+    ) +
+    "</div>" +
+    (pending ? reviewFoot(x) : "")
+  );
+}
+// Sorties d'une carte : la carte en réflexion rejoint les fiches en réflexion,
+// la carte décidée ou implémentée le wiki. Une mise à jour qui change d'espace
+// le dit.
+export function reviewFoot(x) {
+  const reflecting = isReflection(x),
+    target = x.target && data.entries.find((e) => e.entry_id === x.target && e.published);
+  const move =
+    target && isReflection(target) !== reflecting
+      ? '<p class="exit-note">' +
+        icon(reflecting ? "idea" : "book", "mini") +
+        h(ficheRef(target) || target.title) +
+        (reflecting ? " quitte le wiki : retour en réflexion." : " est décidée : elle entre dans le wiki.") +
+        "</p>"
+      : "";
+  return (
+    '<div class="detail-foot">' +
+    move +
+    '<button class="button" data-review="rejected" aria-keyshortcuts="X">' +
+    icon("close") +
+    'Écarter</button><button class="outline" data-review="pending" title="Enregistrer le brouillon" aria-keyshortcuts="S">' +
+    icon("save") +
+    "Enregistrer</button>" +
+    (reflecting
+      ? '<button class="primary push" data-review="wiki" aria-keyshortcuts="W">' + icon("idea") + "En réflexion</button>"
+      : // Un ticket part d'une fiche « Décidé ».
+        (x.maturity === decided
+          ? '<button class="outline push" data-review="ticket" aria-keyshortcuts="T">' + icon("link") + "Wiki + ticket</button>"
+          : "") +
+        '<button class="primary' +
+        (x.maturity === decided ? "" : " push") +
+        '" data-review="wiki" aria-keyshortcuts="W">' +
+        icon("book") +
+        "Wiki</button>") +
+    "</div>"
+  );
+}
+// Sortie de la pile : wiki, wiki + ticket ou écartée ; « pending » garde le brouillon.
+async function reviewCard(kind) {
+  const x = current(data.proposals.find((p) => p.id === selected));
+  await api("/api/review", {
+    ...x,
+    stakeholders: parties(x),
+    tags: tagsOf(x),
+    outcome: kind,
+    // Commentaire en cours d'écriture : il part avec la décision.
+    add_comment: x.reply || "",
+  });
+  if ($("#dialog").open) closeModal();
+  let play = () => {};
+  if (kind !== "pending") {
+    const remaining = data.proposals.filter((p) => p.source === x.source && p.status === "pending" && matches(p));
+    const i = remaining.findIndex((p) => p.id === x.id);
+    setSelected(remaining[i + 1]?.id || remaining[i - 1]?.id || "");
+    play = leaveCard();
+  }
+  drafts.delete(x.id);
+  await load();
+  play();
+  toast(
+    {
+      wiki: isReflection(x) ? "Carte rangée en réflexion." : "Carte publiée dans le wiki.",
+      ticket: "Carte publiée dans le wiki ; création du ticket demandée.",
+      pending: "Brouillon enregistré.",
+      rejected: "Carte écartée.",
+    }[kind],
+  );
+  if (kind === "ticket") poll(1500);
+}
+export function changeDraft(key, value) {
+  drafts.set(selected, { ...drafts.get(selected), [key]: value });
+}
+// Actions des boutons.
+onAction({
+  deck: async (d) => {
+    openDeck(d.deck);
+  },
+  status: async (d) => {
+    setStatus(d.status);
+    setSelected("");
+    main();
+  },
+  step: async (d) => {
+    step(Number(d.step));
+  },
+  id: async (d) => {
+    setSelected(d.id);
+    main();
+    if (matchMedia("(max-width:640px)").matches)
+      $("#detail").scrollIntoView({ behavior: "smooth" });
+  },
+  jump: async (d) => {
+    const x = data.proposals.find((r) => r.id === d.jump);
+    closeModal();
+    openDeck(x.source, x);
+  },
+  review: async (d, t) => {
+    // Ticket sans destination : la destination d'abord, puis la carte sort.
+    if (d.review === "ticket" && !data.ticketDestination) {
+      destinationModal(() => reviewCard("ticket"));
+      return;
+    }
+    setBusy(true);
+    t.disabled = true;
+    await reviewCard(d.review);
+  },
+});
+onAct({
+  edit: async () => {
+    modal(
+      "Modifier la proposition",
+      editForm(current(data.proposals.find((p) => p.id === selected))) +
+        '<div class="actions"><button class="primary" data-act="apply-edit">Appliquer</button></div>',
+    );
+  },
+  "apply-edit": async () => {
+    const ed = revised();
+    drafts.set(selected, { ...drafts.get(selected), ...ed });
+    closeModal();
+    main();
+  },
+});

@@ -14,7 +14,10 @@ Prototype en développement, sans données réelles (jeux de données factices) 
   - `server/instructions.js` : `agentInstructions` (consignes envoyées aux agents à l'initialisation MCP) et `cardRules` (rédaction des cartes et réponses aux questions, commun aux agents et au runner). Une règle sur les cartes s'écrit dans `cardRules`, pas dans un seul des deux.
   - `server/properties.js` : `properties()`, propriétés d'une carte, validées avec les listes de `arbitr.config.json` (`env.SETTINGS`).
 - `shared/model.js` : modèle commun (types, propriétés par type, maturités, identifiants).
-- `public/` : interface en JavaScript sans framework, servie telle quelle par `server/index.js`.
+- `public/` : interface en JavaScript sans framework, servie telle quelle par `server/index.js`. `app.js` charge les modules de `public/js/`, un par domaine (`review`, `wiki`, `sheet`, `questions`, `sources`, `tickets`, `agents`, `party`, `journal`, `board`, `settings`…).
+  - `state.js` : état partagé (`data`, `view`, `selected`, `busy`…), lu directement, modifié par ses setters (`setBusy(true)`). `base.js` : outils et petits composants. `state.js`, `base.js` et `actions.js` n'importent aucun autre module de l'interface : ils sont évalués avant ceux qui s'en servent au chargement.
+  - Boutons : chaque module déclare ses actions (`onAction({ clé: (d, t) => … })` pour un attribut `data-clé`, `onAct({ "nom": … })` pour `data-act="nom"`) ; `events.js` répartit les clics. Un bouton porte une seule clé d'action.
+  - Au premier niveau d'un module, pas d'appel à un autre module hors `state.js`, `base.js` et `actions.js` (modules en cycle : un nom importé n'est peut-être pas encore initialisé) ; le démarrage est dans `app.js`.
 - `cli/` : commandes `arbitr` (init, ui, mcp) et serveur local.
   - `cli/wiki-files.mjs` : synchronisation avec `docs/arbitr/` (fiches, commentaires, questions, index).
   - `cli/wiki-history.mjs` : historique d'une fiche lu dans git (`env.HISTORY`).
@@ -24,7 +27,7 @@ Prototype en développement, sans données réelles (jeux de données factices) 
 
 ## Modèle
 
-- **Carte** (`proposals`) : `category` (Fonctionnalité, Règle métier, Décision projet, Glossaire), `maturity` (Réflexion, Décidé, Implémenté), `priority`, `stakeholders` (JSON), `scope`, `delivery` (seulement si « Inclus »), `tags` (JSON, normalisés par `tagList()`, réutilisés du wiki par les agents : `knownTags()`). Les propriétés dépendent du type (`typeProps`, dans `shared/model.js` et `public/app.js`) ; les autres restent vides.
+- **Carte** (`proposals`) : `category` (Fonctionnalité, Règle métier, Décision projet, Glossaire), `maturity` (Réflexion, Décidé, Implémenté), `priority`, `stakeholders` (JSON), `scope`, `delivery` (seulement si « Inclus »), `tags` (JSON, normalisés par `tagList()`, réutilisés du wiki par les agents : `knownTags()`). Les propriétés dépendent du type (`typeProps`, dans `shared/model.js`) ; les autres restent vides.
 - **Sortie d'une carte** (`outcome` de `/api/review`) : `wiki`, `ticket` (wiki + ticket), `rejected` ou `pending` (brouillon). Validée, elle devient une fiche ou la révision suivante de la fiche qu'elle cible (`target`, `base_rev`).
 - **Fiche** (`entries`) : sa version courante est une carte (`entries.proposal`), chaque version une révision (`revisions`, origine `arbitrage`, `wiki`, `direct`, `repo`, `archive`, `restore`).
 - **Wiki et réflexion** : le wiki ne contient que le décidé (« Décidé », « Implémenté », glossaire). Une fiche « Réflexion » est publiée (`entries.wiki=1`) mais rangée à part : page « En réflexion » (`isReflection`), dossier `docs/arbitr/reflexion/` (`ficheFolder`), status « en réflexion » dans `read_wiki`. Ni ticket ni vérification du code.

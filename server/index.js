@@ -3,7 +3,7 @@
 // env : DB (server/db.js), PROJECT, TICKETS, SETTINGS, AUTHOR, HISTORY,
 // FEEDBACK, fournis par cli/project.mjs (ou scripts/test-env.mjs).
 // Chaque module déclare ses routes : POST (routes) et GET (reads).
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { routes as aiRoutes } from "./ai.js";
 import { routes as cardRoutes } from "./cards.js";
 import { routes as checkRoutes } from "./checks.js";
@@ -45,13 +45,16 @@ const posts = merge(
 );
 const gets = merge(stateReads, ficheReads, sourceReads, repoReads, partyReads);
 
-// Interface : fichiers de public/ et modèle commun, relus à chaque demande.
+// Interface : fichiers de public/ (modules dans public/js/) et modèle commun,
+// relus à chaque demande.
+const modules = new Set(readdirSync(new URL("../public/js/", import.meta.url)));
 const assets = {
   "/": ["public/index.html", "text/html"],
   "/arbitre.svg": ["public/arbitre.svg", "image/svg+xml"],
   "/app.js": ["public/app.js", "text/javascript"],
   "/styles.css": ["public/styles.css", "text/css"],
   "/shared/model.js": ["shared/model.js", "text/javascript"],
+  ...Object.fromEntries([...modules].map((f) => ["/js/" + f, ["public/js/" + f, "text/javascript"]])),
 };
 const asset = ([file, type]) =>
   new Response(readFileSync(new URL("../" + file, import.meta.url)), {

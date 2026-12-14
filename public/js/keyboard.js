@@ -1,0 +1,218 @@
+// Clavier : carte visée, raccourcis.
+import { onAct } from "./actions.js";
+import { $, h } from "./base.js";
+import { modal } from "./dialog.js";
+import { moveCard, reorderSetting } from "./drag.js";
+import { questionDeck } from "./questions.js";
+import { step } from "./review.js";
+import { closeSheet, entryModal } from "./sheet.js";
+import { busy, data, deckId, sheetEntry, view } from "./state.js";
+import { wikiShown } from "./wiki.js";
+
+export const typing = (e) => e.target.closest?.("input, textarea, select, [contenteditable]");
+// Au clavier, comme sur un tableau Trello : les raccourcis visent la carte (ou
+// la valeur des paramètres) sous la souris, sinon celle qui a le focus.
+// Entrée ouvre une carte des vues ; Alt+← / Alt+→ la déplace vers la colonne
+// voisine, ou déplace une valeur des paramètres.
+const hoverable = ".board-card[data-move], [data-setting-key]";
+export let hovered = null;
+const selectorOf = (el) =>
+  el.matches(".board-card")
+    ? '.board-card[data-key="' + CSS.escape(el.dataset.key) + '"]'
+    : '[data-setting-key="' + el.dataset.settingKey + '"][data-index="' + el.dataset.index + '"]';
+function markActive(selector) {
+  document.querySelectorAll(".kbd-active").forEach((x) => x.classList.remove("kbd-active"));
+  hovered = selector;
+  if (selector) document.querySelector(selector)?.classList.add("kbd-active");
+}
+// Après un déplacement au clavier, la cible reste la même tant que la souris
+// ne bouge pas vraiment : le navigateur signale aussi un survol quand la page
+// se redessine sous un pointeur immobile.
+let pinned = null;
+function hoverFrom(e) {
+  if (pinned) {
+    if (e.clientX === pinned.x && e.clientY === pinned.y) return;
+    pinned = null;
+  }
+  const el = e.target.closest?.(hoverable);
+  const selector = el ? selectorOf(el) : null;
+  if (selector !== hovered) markActive(selector);
+}
+let pointer = { x: -1, y: -1 };
+document.addEventListener("mousemove", (e) => {
+  pointer = { x: e.clientX, y: e.clientY };
+  hoverFrom(e);
+});
+document.addEventListener("mouseover", hoverFrom);
+function activeTarget() {
+  const over = hovered && document.querySelector(hovered);
+  if (over) return over;
+  return document.activeElement?.closest?.(hoverable) || null;
+}
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || typing(e) || $("#dialog").open) return;
+  const el = activeTarget();
+  if (!el) return;
+  if (el.matches(".board-card") && !e.altKey && e.key === "Enter") {
+    e.preventDefault();
+    el.click();
+    return;
+  }
+  if (!e.altKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+  e.preventDefault();
+  pinned = pointer;
+  const dir = e.key === "ArrowRight" ? 1 : -1,
+    focused = document.activeElement === el;
+  if (el.matches("[data-setting-key]")) {
+    const key = el.dataset.settingKey,
+      from = Number(el.dataset.index),
+      to = from + dir;
+    if (to < 0 || to >= data.settings[key].length) return;
+    reorderSetting(key, from, to).then(() => {
+      const selector = '[data-setting-key="' + key + '"][data-index="' + to + '"]';
+      markActive(selector);
+      if (focused) document.querySelector(selector)?.focus();
+    });
+    return;
+  }
+  const columns = [...document.querySelectorAll("[data-drop]")].map((c) => c.dataset.drop),
+    next = columns[columns.indexOf(el.closest("[data-drop]").dataset.drop) + dir];
+  if (!next) return;
+  const selector = selectorOf(el);
+  // La carte reste visée après le déplacement, même si elle quitte la souris.
+  moveCard(el.dataset.move, el.dataset.key, next).then(() => {
+    markActive(selector);
+    if (focused) document.querySelector(selector)?.focus();
+  });
+});
+// Raccourcis clavier, rappelés par « ? ».
+const shortcuts = [
+  ["Partout", [[["?"], "Raccourcis clavier"], [["/"], "Recherche de la page"], [["Échap"], "Fermer la fenêtre"]]],
+  [
+    "Arbitrage",
+    [
+      [["←", "→"], "Carte précédente, suivante"],
+      [["W"], "Wiki"],
+      [["T"], "Wiki + ticket"],
+      [["X"], "Écarter"],
+      [["S"], "Enregistrer le brouillon"],
+    ],
+  ],
+  [
+    "Wiki · fiche ouverte",
+    [
+      [["↑", "↓"], "Fiche précédente, suivante"],
+      [["Échap"], "Fermer la fiche"],
+    ],
+  ],
+  [
+    "Vues · carte sous la souris",
+    [
+      [["Alt", "←"], "Vers la colonne précédente"],
+      [["Alt", "→"], "Vers la colonne suivante"],
+      [["Entrée"], "Ouvrir"],
+    ],
+  ],
+  [
+    "Paramètres · valeur sous la souris",
+    [
+      [["Alt", "←"], "Vers la gauche"],
+      [["Alt", "→"], "Vers la droite"],
+    ],
+  ],
+];
+function shortcutsModal() {
+  modal(
+    "Raccourcis clavier",
+    '<div class="shortcuts">' +
+      shortcuts
+        .map(
+          ([title, list]) =>
+            '<section><h3 class="label">' +
+            title +
+            "</h3><dl>" +
+            list
+              .map(
+                ([keys, label]) =>
+                  "<div><dt>" + keys.map((k) => "<kbd>" + h(k) + "</kbd>").join(" ") + "</dt><dd>" + h(label) + "</dd></div>",
+              )
+              .join("") +
+            "</dl></section>",
+        )
+        .join("") +
+      "</div>",
+  );
+}
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || typing(e)) return;
+  if (e.key === "?" && !$("#dialog").open) {
+    e.preventDefault();
+    shortcutsModal();
+    return;
+  }
+  if ($("#dialog").open) return;
+  if (e.key === "/") {
+    const field = $("#search");
+    if (field) {
+      e.preventDefault();
+      field.focus();
+    }
+    return;
+  }
+  // Décision sur la carte affichée.
+  const action = { w: "wiki", t: "ticket", x: "rejected", s: "pending" }[e.key.toLowerCase()];
+  if (action && !e.shiftKey && view === "review" && deckId && !busy) {
+    const button = $('#detail [data-review="' + action + '"]');
+    if (button && !button.disabled) {
+      e.preventDefault();
+      button.click();
+    }
+  }
+});
+// Wiki : une ligne du tableau ouvre sa fiche dans le panneau latéral ; ↑ / ↓
+// passent à la fiche voisine, Échap ferme le panneau.
+document.addEventListener("click", (e) => {
+  const row = e.target.closest?.("tr[data-entry-row]");
+  if (row && !e.target.closest("button, a, input, select")) entryModal(row.dataset.entryRow);
+});
+document.addEventListener("keydown", (e) => {
+  if (!sheetEntry || $("#dialog").open || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    closeSheet();
+    return;
+  }
+  if (typing(e) || view !== "wiki" || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
+  const i = wikiShown.indexOf(sheetEntry),
+    next = wikiShown[i + (e.key === "ArrowDown" ? 1 : -1)];
+  if (i < 0 || !next) return;
+  e.preventDefault();
+  entryModal(next);
+  document.querySelector('tr[data-entry-row="' + CSS.escape(next) + '"]')?.scrollIntoView({ block: "nearest" });
+});
+// Mode arbitre : → carte suivante, ← carte précédente.
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  if (view !== "review" || !deckId || busy || $("#dialog").open) return;
+  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  if (e.target.closest("input, textarea, select, [contenteditable]")) return;
+  e.preventDefault();
+  step(e.key === "ArrowRight" ? 1 : -1);
+});
+// Pile de questions : → question suivante, ← question précédente.
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  if (view !== "questions" || !questionDeck || busy || $("#dialog").open) return;
+  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  if (e.target.closest("input, textarea, select, [contenteditable]")) return;
+  const button = $('[data-question-step="' + (e.key === "ArrowRight" ? 1 : -1) + '"]');
+  if (!button || button.disabled) return;
+  e.preventDefault();
+  button.click();
+});
+// Actions des boutons.
+onAct({
+  shortcuts: async () => {
+    shortcutsModal();
+  },
+});

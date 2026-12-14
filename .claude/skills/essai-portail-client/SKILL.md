@@ -55,7 +55,7 @@ cd <scratchpad> && node /Users/cyrilanaclet/Documents/projets_perso/arbitr/.clau
 ]'
 ```
 
-Chaque `js` est évalué dans la page (sa valeur est affichée), `shot` écrit `<nom>.png` dans le dossier courant, à lire ensuite ; les erreurs de la console sont listées à la fin. Les vues se choisissent par l'adresse (`#wiki`, `#reflection`, `#questions`…), les actions par leurs attributs `data-*` dans `public/app.js`. Pour préparer des données, appeler l'API de la copie (`curl -X POST http://127.0.0.1:4273/api/...`).
+Chaque `js` est évalué dans la page (sa valeur est affichée), `shot` écrit `<nom>.png` dans le dossier courant, à lire ensuite ; les erreurs de la console sont listées à la fin. Les vues se choisissent par l'adresse (`#wiki`, `#reflection`, `#questions`…), les actions par leurs attributs `data-*` dans `public/js/` (`onAction`, `onAct`). Pour préparer des données, appeler l'API de la copie (`curl -X POST http://127.0.0.1:4273/api/...`).
 
 ## 3. Finir
 

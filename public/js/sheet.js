@@ -1,0 +1,365 @@
+// Panneau d'une fiche : modification, historique, décision, archivage.
+import { decided } from "/shared/model.js";
+import { onAct, onAction } from "./actions.js";
+import { codeCheckInfo } from "./agents.js";
+import { $, badge, cats, chips, ficheRef, h, icon, isReflection, propsEditor, questionRef, readProps, refTag, select, tagEditor, tagsOf } from "./base.js";
+import { commentDrafts, commentThread, entryComments } from "./comments.js";
+import { api, load, openDeck, toast } from "./core.js";
+import { closeModal, modal, warn } from "./dialog.js";
+import { changes } from "./journal.js";
+import { typing } from "./keyboard.js";
+import { ficheQuestions, who } from "./questions.js";
+import { excerpt } from "./review.js";
+import { data, setBusy, setSheetEntry, sheetEntry } from "./state.js";
+import { ficheTicket } from "./tickets.js";
+
+export function editForm(x) {
+  return (
+    '<label class="field"><span>Titre</span><input id="edit-title" class="full" maxlength="250" value="' +
+    h(x.title) +
+    '"></label><label class="field"><span>Contenu</span><textarea id="edit-body" rows="4">' +
+    h(x.body) +
+    "</textarea></label>" +
+    select("edit-category", "Type", Object.keys(cats), x.category)
+  );
+}
+export function revised() {
+  const title = $("#edit-title").value.trim(),
+    body = $("#edit-body").value.trim();
+  if (!title || !body) throw Error("Renseigne le titre et le contenu.");
+  return { title, body, category: $('[name="edit-category"]').value };
+}
+// Révisions d'une fiche, de la plus récente à la plus ancienne : origine, date,
+// changements par rapport à la précédente, et la version complète à déplier.
+const historyDate = new Intl.DateTimeFormat("fr-FR", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+function revisionOrigin(r) {
+  if (r.origin === "repo") return "Reçue par git";
+  if (r.origin === "direct") return "Modification directe";
+  if (r.origin === "archive") return "Archivée" + (r.archive_reason ? " · " + r.archive_reason : "");
+  if (r.origin === "restore") return "Restaurée";
+  if (r.origin === "wiki") return "Créée dans le wiki";
+  return (r.rev === 1 ? "Arbitrage · " : "Mise à jour arbitrée · ") + (r.source_title || "");
+}
+// Emplacement de l'historique, rempli par loadHistory une fois la fenêtre ouverte.
+const historyZone = (entryId) => '<div class="history-zone" data-history="' + h(entryId) + '"></div>';
+async function loadHistory() {
+  const zone = $("#sheet [data-history]") || $("#dialog [data-history]");
+  if (!zone) return;
+  let r;
+  try {
+    r = await api("/api/wiki/history?entry=" + encodeURIComponent(zone.dataset.history));
+  } catch (err) {
+    zone.innerHTML = '<p class="meta">Historique indisponible : ' + h(err.message) + "</p>";
+    return;
+  }
+  const list = r.revisions;
+  if (!list.length || !zone.isConnected) return;
+  zone.innerHTML =
+    '<div class="label history-label">Révisions <span class="count">' +
+    list.length +
+    "</span>" +
+    (r.git ? "" : '<span class="meta">hors dépôt git</span>') +
+    '</div><ol class="history">' +
+    list
+      .map((v, i) => {
+        const older = list[i + 1],
+          details = older && older.rev === v.rev - 1 ? changes(older, v) : [];
+        const shared =
+          v.committed === true
+            ? "commit " + v.commit + " · " + v.author
+            : v.committed === false
+              ? // Remplacée avant d'être commitée : elle n'arrivera jamais dans git.
+                list.slice(0, i).some((x) => x.committed)
+                ? "jamais commitée"
+                : "non commitée"
+              : "";
+        return (
+          '<li><details><summary><span class="history-head"><b>Révision ' +
+          v.rev +
+          (i ? "" : " · actuelle") +
+          '</b><span class="meta">' +
+          h(historyDate.format(new Date(v.at))) +
+          " · " +
+          h(revisionOrigin(v)) +
+          "</span>" +
+          (shared ? '<span class="history-git' + (v.committed ? "" : " off") + '">' + h(shared) + "</span>" : "") +
+          "</span>" +
+          (details.length ? '<span class="history-changes">' + details.map(h).join("<br>") + "</span>" : "") +
+          '</summary><div class="history-body">' +
+          (cats[v.category] ? badge(v.category) : "") +
+          (v.archived_at ? archivedNote(v) : "") +
+          "<strong>" +
+          h(v.title) +
+          "</strong><p>" +
+          h(v.body) +
+          "</p>" +
+          chips(v) +
+          "</div></details></li>"
+        );
+      })
+      .join("") +
+    "</ol>";
+}
+// Fiche archivée : date et motif.
+const archivedNote = (x) =>
+  '<p class="archived-note">' +
+  icon("box", "mini") +
+  "Archivée le " +
+  h(new Date(x.archived_at).toLocaleDateString("fr-FR")) +
+  (x.archive_reason ? " · " + h(x.archive_reason) : "") +
+  "</p>";
+// Fiche du wiki : ouverte dans le panneau latéral, qui reste ouvert pendant
+// qu'on parcourt le tableau (une fenêtre ouverte par-dessus se ferme).
+export function entryModal(id) {
+  if ($("#dialog").open) closeModal();
+  setSheetEntry(id);
+  showSheet();
+}
+export function closeSheet() {
+  setSheetEntry("");
+  const el = $("#sheet");
+  if (!el || el.hidden) return;
+  el.hidden = true;
+  el.innerHTML = "";
+  document.querySelectorAll("tr[data-entry-row].on").forEach((r) => r.classList.remove("on"));
+}
+export function showSheet() {
+  const id = sheetEntry,
+    x = data.entries.find((r) => r.entry_id === id);
+  if (!x) return closeSheet();
+  const archived = !!x.archived_at,
+    reflecting = isReflection(x),
+    asked = ficheQuestions(x);
+  const el = $("#sheet");
+  el.innerHTML =
+    '<div class="sheet-head"><h2>' +
+    refTag(ficheRef(x)) +
+    h(x.title) +
+    '</h2><button class="button" aria-label="Fermer la fiche" data-act="close-sheet">' +
+    icon("close") +
+    '</button></div><div class="sheet-body modal-body">' +
+    badge(x.category) +
+    (archived ? archivedNote(x) : "") +
+    (reflecting && !archived
+      ? '<p class="reflection-note">' + icon("idea", "mini") + "En réflexion : rien n'est décidé.</p>"
+      : "") +
+    '<p class="section-title">' +
+    h(x.body) +
+    "</p>" +
+    chips(x, archived ? [] : ["tags"]) +
+    (archived
+      ? ""
+      : '<form class="props sheet-tags" data-sheet-tags="' +
+        h(id) +
+        '"><div class="prop"><span class="prop-label">' +
+        icon("tag", "mini") +
+        "Tags</span>" +
+        tagEditor(tagsOf(x)) +
+        "</div></form>") +
+    excerpt(x) +
+    (asked.length || (reflecting && !archived)
+      ? '<div class="fiche-questions"><div class="label">' +
+        icon("question") +
+        "Questions ouvertes</div>" +
+        asked
+          .map(
+            (q) =>
+              '<button class="text-link" data-question-deck="' +
+              h(q.asked_to) +
+              '" data-question="' +
+              h(q.id) +
+              '">' +
+              refTag(questionRef(q)) +
+              h(q.title) +
+              "</button><span class=\"meta\">Pour : " +
+              h(who(q.asked_to)) +
+              "</span>",
+          )
+          .join("") +
+        (archived
+          ? ""
+          : '<button class="outline" data-question-for="' + h(id) + '">' + icon("plus") + "Nouvelle question</button>") +
+        "</div>"
+      : "") +
+    (archived || reflecting ? "" : codeCheckInfo(x)) +
+    commentThread(entryComments(id), { entry: id }, { draft: commentDrafts.get(id) || "" }) +
+    historyZone(id) +
+    ((archived || reflecting) && !x.external_ticket ? "" : ficheTicket(x)) +
+    '<div class="actions">' +
+    (reflecting && !archived
+      ? '<button class="primary" data-decide="' + h(id) + '">' + icon("check") + "Décider</button>"
+      : "") +
+    (archived
+      ? '<button class="outline" data-restore="' + h(id) + '">' + icon("history") + "Restaurer</button>"
+      : '<button class="outline" data-revise="' +
+        h(id) +
+        '">' +
+        icon("edit") +
+        'Proposer une mise à jour</button><button class="outline" data-archive="' +
+        h(id) +
+        '">' +
+        icon("box") +
+        "Archiver</button>") +
+    "</div></div>";
+  el.hidden = false;
+  document.querySelectorAll("tr[data-entry-row].on").forEach((r) => r.classList.remove("on"));
+  document.querySelector('tr[data-entry-row="' + CSS.escape(id) + '"]')?.classList.add("on");
+  loadHistory();
+}
+// Questions ouvertes d'une fiche qu'on décide ou qu'on archive : classées
+// sans suite avec elle, sauf celles qu'on décoche.
+function questionDrops(x) {
+  const asked = ficheQuestions(x);
+  if (!asked.length) return "";
+  return (
+    '<fieldset class="question-drops"><legend>Questions ouvertes classées sans suite</legend>' +
+    asked
+      .map(
+        (q) =>
+          '<label><input type="checkbox" name="drop-question" value="' +
+          h(q.id) +
+          '" checked><span>' +
+          refTag(questionRef(q)) +
+          h(q.title) +
+          "</span></label>",
+      )
+      .join("") +
+    "</fieldset>"
+  );
+}
+const chosenDrops = () => [...document.querySelectorAll('#dialog input[name="drop-question"]:checked')].map((i) => i.value);
+function decideModal(id) {
+  const x = data.entries.find((r) => r.entry_id === id);
+  modal(
+    "Décider " + (ficheRef(x) ? h(ficheRef(x)) + " · " : "") + h(x.title),
+    questionDrops(x) +
+      '<div class="actions"><button class="primary" data-decide-confirm="' +
+      h(id) +
+      '">' +
+      icon("check") +
+      "Décider</button></div>",
+  );
+}
+async function decide(id, drops = []) {
+  const x = data.entries.find((e) => e.entry_id === id);
+  await api("/api/wiki/update", { entry: x.entry_id, base_rev: x.entry_rev, changes: { maturity: decided }, drop_questions: drops });
+  if ($("#dialog").open) closeModal();
+  await load();
+  entryModal(x.entry_id);
+  toast((ficheRef(x) || "La fiche") + " est décidée : elle entre dans le wiki.");
+}
+function archiveModal(id) {
+  const x = data.entries.find((r) => r.entry_id === id);
+  modal(
+    "Archiver " + (ficheRef(x) ? h(ficheRef(x)) + " · " : "") + h(x.title),
+    '<label class="field"><span>Motif</span><textarea id="archive-reason" rows="3" maxlength="2000" placeholder="Remplacée, abandonnée, hors projet…"></textarea></label>' +
+      questionDrops(x) +
+      '<div class="actions"><button class="primary" data-archive-confirm="' +
+      h(id) +
+      '">' +
+      icon("box") +
+      "Archiver</button></div>",
+  );
+  $("#archive-reason").focus();
+}
+async function setArchived(id, archived, reason = "", drops = []) {
+  const x = data.entries.find((r) => r.entry_id === id);
+  await api("/api/wiki/archive", { entry: id, base_rev: x.entry_rev, archived, reason, drop_questions: drops });
+  await load();
+  entryModal(id);
+  toast((ficheRef(x) || "Fiche") + (archived ? " archivée." : " restaurée."));
+}
+// Enregistrements des tags d'une fiche, l'un après l'autre (chacun part de la
+// révision laissée par le précédent).
+let tagSaves = Promise.resolve();
+export function saveSheetTags(form) {
+  const id = form.dataset.sheetTags,
+    tags = readProps(form).tags,
+    typing = document.activeElement?.matches("[data-tag-input]");
+  tagSaves = tagSaves
+    .then(async () => {
+      const x = data.entries.find((r) => r.entry_id === id);
+      if (!x || JSON.stringify(tagsOf(x)) === JSON.stringify(tags)) return;
+      await api("/api/wiki/update", { entry: id, base_rev: x.entry_rev, changes: { tags } });
+      await load();
+      if (typing) $("#sheet [data-tag-input]")?.focus();
+    })
+    .catch(async (err) => {
+      warn(err);
+      await load();
+    });
+}
+// Actions des boutons.
+onAction({
+  entry: async (d) => {
+    entryModal(d.entry);
+  },
+  revise: async (d) => {
+    const x = data.entries.find((r) => r.entry_id === d.revise);
+    modal(
+      "Mettre à jour la fiche",
+      editForm(x) +
+        propsEditor(x) +
+        '<div class="actions"><button class="primary" data-revision="' +
+        h(x.entry_id) +
+        '">Soumettre à l’arbitrage</button></div>',
+    );
+  },
+  revision: async (d) => {
+    setBusy(true);
+    const x = data.entries.find((r) => r.entry_id === d.revision),
+      ed = revised(),
+      s = await api("/api/source?id=" + encodeURIComponent(x.source));
+    const r = await api("/api/import", {
+      source: { title: s.title, transcript: s.transcript, url: s.url },
+      points: [
+        {
+          ...ed,
+          ...readProps($("#dialog form.props")),
+          quote: x.quote,
+          target: x.entry_id,
+          base_rev: x.entry_rev,
+        },
+      ],
+    });
+    await load();
+    closeModal();
+    openDeck(
+      r.source,
+      data.proposals.find((p) => p.id === r.first_point),
+    );
+    toast("Mise à jour soumise à l’arbitrage.");
+  },
+  archive: async (d) => {
+    archiveModal(d.archive);
+  },
+  archiveConfirm: async (d) => {
+    setBusy(true);
+    await setArchived(d.archiveConfirm, true, $("#archive-reason").value.trim(), chosenDrops());
+  },
+  restore: async (d) => {
+    setBusy(true);
+    await setArchived(d.restore, false);
+  },
+  decide: async (d) => {
+    // Questions ouvertes : on choisit d'abord celles qui sont classées sans suite.
+    if (ficheQuestions(data.entries.find((e) => e.entry_id === d.decide)).length) return decideModal(d.decide);
+    setBusy(true);
+    await decide(d.decide);
+  },
+  decideConfirm: async (d) => {
+    setBusy(true);
+    await decide(d.decideConfirm, chosenDrops());
+  },
+});
+onAct({
+  "close-sheet": async () => {
+    closeSheet();
+  },
+});
