@@ -156,7 +156,7 @@ Ce qui est partagé passe par ces fichiers :
 
 Le reste (sources, cartes à trancher ou écartées, tickets pas encore exportés, hypothèses IA, journal) est le travail d’arbitrage de chacun et reste dans `.arbitr/`. Ce dossier fait foi pour le wiki publié : il se partage par git, et les agents le lisent comme le reste du code. On committe ces fichiers quand on le souhaite, par exemple avec la modification de code qui les concerne.
 
-arbitr suit ce dossier tant que l’interface est ouverte, et le relit à chaque démarrage :
+arbitr écrit ce dossier au moment de chaque changement, avant de le confirmer, qu’il vienne de l’interface, d’un agent ou du runner (ticket créé, question ouverte par l’analyse d’une source) : un commit fait juste après le contient. arbitr suit aussi le dossier tant que l’interface est ouverte, et le relit à chaque démarrage :
 
 - **Validation dans arbitr** : la fiche est écrite, avec sa nouvelle révision (`revision` dans l’en-tête).
 - **Fiche reçue par git** (clone, `git pull`, changement de branche) : une fiche inconnue ou une révision plus récente devient la version publiée, telle quelle. Elle a déjà été arbitrée ailleurs. Une fiche absente de la branche n’est plus publiée.

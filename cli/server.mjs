@@ -29,7 +29,8 @@ function listen(server, port) {
   });
 }
 
-// Retourne { url, hosted } : hosted indique que ce processus sert l'interface.
+// Retourne { url, hosted, close } : hosted indique que ce processus sert
+// l'interface ; close l'arrête (serveur, suivi du dossier, runner).
 // Appels du runner qui ne changent rien de partagé : pas d'écriture des fichiers.
 const quiet = new Set(["claim_next_job", "renew_job", "report_runner_agent", "read_wiki", "list_questions"]);
 
@@ -80,8 +81,8 @@ export async function serve(p, log) {
     const wikiDir = join(p.root, p.config.wiki);
     mkdirSync(wikiDir, { recursive: true });
     // Récursif : les fiches en réflexion sont dans un sous-dossier.
-    watch(wikiDir, { persistent: false, recursive: true }, sync);
-    startRunner({
+    const watcher = watch(wikiDir, { persistent: false, recursive: true }, sync);
+    const stopRunner = startRunner({
       tool: p.tool,
       repo: p.root,
       agent: p.config.agent,
@@ -89,7 +90,13 @@ export async function serve(p, log) {
       name: hostname(),
       log,
     });
-    return { url: `http://127.0.0.1:${port}`, hosted: true };
+    const close = () => {
+      stopRunner();
+      watcher.close();
+      clearTimeout(timer);
+      return new Promise((r) => server.close(r));
+    };
+    return { url: `http://127.0.0.1:${port}`, hosted: true, close };
   }
   throw new Error("Aucun port libre à partir de " + p.config.port + ".");
 }

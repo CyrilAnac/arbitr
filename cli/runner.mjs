@@ -308,7 +308,8 @@ export function exportTools(destination) {
     ...(destination.agentTools || []),
   ];
 }
-const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+// Une pause du runner ne retient pas le processus (le serveur s'en charge).
+const pause = (ms) => new Promise((r) => setTimeout(r, ms).unref());
 
 function run(cmd, args, { cwd, timeout }) {
   return new Promise((done) => {

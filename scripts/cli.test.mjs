@@ -582,6 +582,68 @@ test("arbitr mcp transmet ses appels à l'interface déjà ouverte", async (t) =
   assert.match(logs, /Interface déjà ouverte/);
 });
 
+test("docs/arbitr est à jour dès la réponse : interface, agent (MCP) et runner", async (t) => {
+  const { serve } = await import("../cli/server.mjs");
+  const root = repo();
+  await init(root, () => {});
+  const port = 5300 + Math.floor(Math.random() * 500);
+  const config = JSON.parse(readFileSync(join(root, "arbitr.config.json"), "utf8"));
+  writeFileSync(join(root, "arbitr.config.json"), JSON.stringify({ ...config, port, agent: "aucun", stakeholders: ["Client"] }));
+  const p = openProject(root);
+  const { url, close } = await serve(p, () => {});
+  t.after(async () => {
+    await close();
+    p.db.close();
+  });
+  const dir = join(root, "docs/arbitr");
+  const read = (file) => readFileSync(join(dir, file), "utf8");
+  const post = async (path, body) => {
+    const res = await fetch(url + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const out = await res.json();
+    assert.equal(res.status, 200, JSON.stringify(out));
+    return out;
+  };
+  const mcp = async (name, args) => {
+    const out = await post("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
+    assert.ok(!out.result.isError, JSON.stringify(out));
+  };
+  const state = async () => (await fetch(url + "/api/state")).json();
+
+  await mcp("submit_proposals", {
+    source: { title: "Atelier", transcript: "Seul le responsable clôture un dossier." },
+    points: [{ title: "Clôture réservée", body: "Seul le responsable clôture un dossier.", category: "Règle métier", quote: "Seul le responsable clôture un dossier." }],
+  });
+  // Interface : la fiche est écrite avant la réponse.
+  await post("/api/review", { ...(await state()).proposals[0], outcome: "wiki", maturity: "Décidé" });
+  assert.match(read("cloture-reservee.md"), /^ref: WIKI-1$/m);
+  const fiche = (await state()).entries[0];
+  // Agent : commentaire et question.
+  await mcp("add_comment", { fiche: "WIKI-1", text: "Cohérent avec le code." });
+  assert.match(read("cloture-reservee.md"), /Cohérent avec le code\./);
+  await mcp("open_questions", { questions: [{ question: "Qui clôture en son absence ?", context: "Absences.", asked_to: "Client" }] });
+  assert.match(read("questions/qui-cloture-en-son-absence.md"), /^ref: Q-1$/m);
+
+  // Runner : ticket créé, puis question ouverte par l'analyse d'une réponse.
+  await post("/api/tickets/destination", { tool: "GitHub Issues", target: "acme/portail-client" });
+  await post("/api/tickets/create", { entry: fiche.entry_id });
+  const ticket = await p.tool("claim_next_job", { operation_id: "op-t", runner: "test" });
+  await p.tool("confirm_ticket_export", { id: ticket.job.id, operation_id: "op-t", tool: "GitHub Issues", reference: "#7", url: "https://github.com/acme/portail-client/issues/7" });
+  assert.match(read("cloture-reservee.md"), /#7/);
+  const q = (await state()).questions[0];
+  await post("/api/questions/answer", { id: q.id, rev: q.rev, answer: "Son adjoint, désigné par écrit." });
+  assert.match(read("questions/qui-cloture-en-son-absence.md"), /Son adjoint/);
+  const source = await p.tool("claim_next_job", { operation_id: "op-s", runner: "test" });
+  await p.tool("report_source_analysis", {
+    id: source.job.id,
+    operation_id: "op-s",
+    points: [],
+    questions: [{ question: "Comment l'adjoint est-il désigné ?", context: "Désignation écrite.", asked_to: "Client", priority: "", quote: "Son adjoint, désigné par écrit." }],
+  });
+  assert.match(read("questions/comment-l-adjoint-est-il-designe.md"), /^ref: Q-2$/m);
+  // Rien de plus à écrire.
+  assert.equal(await syncWiki(p), 0);
+});
+
 test("en-tête remis en forme à la main : fichier réécrit sans retouche à arbitrer", async (t) => {
   const r = await setup(t);
   const card = await r.submit("Clôture", "Seul le responsable clôture.");
