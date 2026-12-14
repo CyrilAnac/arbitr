@@ -18,6 +18,7 @@ const paths = {
   chev: "m8 10 4 4 4-4",
   updown: "m9 8 3-3 3 3 M9 16l3 3 3-3",
   plus: "M12 5v14 M5 12h14",
+  upload: "M12 16V4 M7 9l5-5 5 5 M4 15v5h16v-5",
   search: "M20 20l-5-5 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0",
   rule: "M5 5h14 M5 12h14 M5 19h14 M8 3v4 M15 10v4 M10 17v4",
   decision: "m12 3 9 9-9 9-9-9z M8.5 12l2.5 2.5 4.5-5",
@@ -1194,7 +1195,7 @@ function ticketModal(id) {
       h(t.comment) +
       "</textarea></label>" +
       excerpt(t) +
-      (t.entry_id ? history(t.entry_id) : "") +
+      (t.entry_id ? historyZone(t.entry_id) : "") +
       '<div class="actions"><button class="button" data-ticket-remove="' +
       h(id) +
       '">' +
@@ -1323,9 +1324,64 @@ async function manualExport(id) {
   );
 }
 // Sources : documents clés en tête, puis une section par catégorie.
+// Sources déposées dans l'interface : transcription (PDF) et cartes proposées par le runner.
+function jobState(j) {
+  if (j.done_at) return "done";
+  if (j.error) return "failed";
+  if (j.claim_until && Date.parse(j.claim_until) > Date.now()) return "running";
+  return "queued";
+}
+const jobInFlight = (j) => ["queued", "running"].includes(jobState(j));
+function jobTile(j) {
+  const state = jobState(j);
+  const label = {
+    queued: waitLabel(),
+    running: j.source ? "Analyse en cours" : j.file_type === "link" ? "Lecture du lien" : "Transcription en cours",
+    failed: "Échec",
+  }[state];
+  return (
+    '<div class="tile job-tile">' +
+    icon(j.key_document ? "key" : "upload") +
+    "<h3>" +
+    h(j.title || j.url) +
+    "</h3><p>" +
+    [j.file_name || (j.title && j.url), new Date(j.requested).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }),
+      j.source ? (j.propose ? "Cartes à proposer" : "") : j.file_type === "pdf" ? "PDF à transcrire" : "Page à lire"]
+      .filter(Boolean)
+      .map(h)
+      .join(" · ") +
+    '</p><span class="check-state ' +
+    state +
+    '">' +
+    h(label) +
+    "</span>" +
+    (state === "failed" ? '<p class="agent-comment agent-off">' + h(j.error) + "</p>" : "") +
+    '<div class="check-progress' +
+    (state === "running" ? " on" : "") +
+    '"></div>' +
+    (state === "running"
+      ? ""
+      : '<div class="job-actions">' +
+        (state === "failed"
+          ? '<button class="button" data-act="source-job-retry" data-job="' + h(j.id) + '"' + agentButton() + ">" +
+            icon("history") +
+            "Relancer</button>"
+          : "") +
+        '<button class="button" data-act="source-job-remove" data-job="' +
+        h(j.id) +
+        '">' +
+        icon("close") +
+        "Retirer</button></div>") +
+    "</div>"
+  );
+}
 function sourcesView() {
-  const list = data.sources.filter((x) =>
-    (x.title + " " + x.kind).toLocaleLowerCase("fr").includes(search.toLocaleLowerCase("fr")),
+  const jobs = data.source_jobs.filter((j) => j.done_at === null);
+  const busySources = new Set(jobs.map((j) => j.source).filter(Boolean));
+  const list = data.sources.filter(
+    (x) =>
+      !busySources.has(x.id) &&
+      (x.title + " " + x.kind).toLocaleLowerCase("fr").includes(search.toLocaleLowerCase("fr")),
   );
   const tile = (x) => {
     const cards = data.proposals.filter((p) => p.source === x.id),
@@ -1372,12 +1428,129 @@ function sourcesView() {
     ) +
     '<div class="toolbar"><div class="actions">' +
     findBox("Rechercher une source") +
-    "</div></div>" +
+    '</div><button class="primary" data-act="source-add">' +
+    icon("upload") +
+    "Ajouter une source</button></div>" +
+    (jobs.length
+      ? '<h2 class="section-title with-icon">' +
+        icon("spark") +
+        'En cours <span class="count">' +
+        jobs.length +
+        '</span></h2><div class="cards">' +
+        jobs.map(jobTile).join("") +
+        "</div>"
+      : "") +
     (list.length
       ? section("Documents clés", keys, "key") +
         kinds.map((k) => section(k, others.filter((x) => x.kind === k))).join("") +
         section("Sans catégorie", others.filter((x) => !x.kind))
-      : '<p class="empty">Aucune source.</p>');
+      : jobs.length
+        ? ""
+        : '<p class="empty">Aucune source.</p>');
+}
+// Dépôt d'une source : fichier (texte, sous-titres, .docx, PDF) ou texte collé.
+const textFormats = ["txt", "md", "markdown", "vtt", "srt", "csv", "json", "xml", "html", "htm", "eml"];
+function sourceAddModal(file) {
+  modal(
+    "Ajouter une source",
+    '<label class="dropzone" id="source-drop"><input type="file" id="source-file" accept=".' +
+      [...textFormats, "docx", "pdf"].join(",.") +
+      '">' +
+      icon("upload") +
+      '<span id="source-file-name">Texte, Markdown, sous-titres, Word (.docx), PDF</span></label>' +
+      '<label class="field"><span>Ou texte</span><textarea id="source-text" rows="4"></textarea></label>' +
+      '<label class="field"><span>Lien</span><input id="source-url" class="full" type="url"></label>' +
+      '<label class="field"><span>Titre</span><input id="source-title" class="full" maxlength="250"></label>' +
+      '<label class="field"><span>Catégorie</span><select id="source-new-kind"><option value="">Sans catégorie</option>' +
+      opts(data.settings.sourceKinds, "") +
+      "</select></label>" +
+      '<div class="source-options"><label><input type="checkbox" id="source-propose" checked> Proposer des cartes</label>' +
+      '<label><input type="checkbox" id="source-key"> Document clé</label></div>' +
+      (agentNote() || (!runnerOnline() ? '<p class="meta">Aucun runner connecté</p>' : "")) +
+      '<div class="actions"><button class="primary" data-act="source-upload">' +
+      icon("upload") +
+      "Ajouter</button></div>",
+  );
+  if (file) pickSourceFile(file);
+}
+function pickSourceFile(file) {
+  const input = $("#source-file");
+  if (input.files[0] !== file) {
+    const list = new DataTransfer();
+    list.items.add(file);
+    input.files = list.files;
+  }
+  $("#source-file-name").textContent = file.name;
+  $("#source-drop").classList.add("picked");
+  const title = $("#source-title");
+  if (!title.value.trim() || title.dataset.auto) {
+    title.value = file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
+    title.dataset.auto = "1";
+  }
+}
+async function readSource(file) {
+  const ext = file.name.includes(".") ? file.name.split(".").pop().toLowerCase() : "";
+  if (ext === "pdf") return { pdf: await base64(file) };
+  if (ext === "docx") return { text: await docxText(file) };
+  if (textFormats.includes(ext) || file.type.startsWith("text/")) return { text: await file.text() };
+  throw Error("Format non pris en charge : " + (ext ? "." + ext : file.name) + " (texte, Markdown, sous-titres, .docx ou PDF).");
+}
+async function base64(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(out);
+}
+// .docx : archive zip dont le texte est dans word/document.xml.
+async function docxText(file) {
+  const buffer = await file.arrayBuffer(),
+    bytes = new Uint8Array(buffer),
+    v = new DataView(buffer);
+  const broken = () => Error("Fichier .docx illisible : " + file.name);
+  let end = buffer.byteLength - 22;
+  while (end >= 0 && v.getUint32(end, true) !== 0x06054b50) end--;
+  if (end < 0) throw broken();
+  let at = v.getUint32(end + 16, true);
+  for (let i = 0, count = v.getUint16(end + 10, true); i < count; i++) {
+    if (v.getUint32(at, true) !== 0x02014b50) break;
+    const method = v.getUint16(at + 10, true),
+      size = v.getUint32(at + 20, true),
+      nameLength = v.getUint16(at + 28, true),
+      local = v.getUint32(at + 42, true);
+    const name = new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + nameLength));
+    at += 46 + nameLength + v.getUint16(at + 30, true) + v.getUint16(at + 32, true);
+    if (name !== "word/document.xml") continue;
+    const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
+    let xml = bytes.subarray(start, start + size);
+    if (method === 8)
+      xml = new Uint8Array(
+        await new Response(new Blob([xml]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer(),
+      );
+    else if (method !== 0) throw broken();
+    return wordText(new TextDecoder().decode(xml));
+  }
+  throw broken();
+}
+function wordText(xml) {
+  const w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+  const doc = new DOMParser().parseFromString(xml, "application/xml");
+  const lines = [];
+  for (const p of doc.getElementsByTagNameNS(w, "p")) {
+    let line = "";
+    const walk = (node) => {
+      for (const c of node.childNodes) {
+        if (c.nodeType !== 1 || c.localName === "Fallback") continue;
+        if (c.namespaceURI === w && c.localName === "p") continue;
+        if (c.namespaceURI === w && c.localName === "t") line += c.textContent;
+        else if (c.namespaceURI === w && c.localName === "tab") line += "\t";
+        else if (c.namespaceURI === w && (c.localName === "br" || c.localName === "cr")) line += "\n";
+        else walk(c);
+      }
+    };
+    walk(p);
+    lines.push(line);
+  }
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 // Journal : révisions des fiches, cartes mises en tickets ou écartées,
 // tickets exportés ; du plus récent au plus ancien.
@@ -1823,6 +1996,15 @@ async function sourceModal(id) {
       '">' +
       icon("key") +
       "Document clé</button>" +
+      (data.source_jobs.some((j) => j.source === s.id && j.done_at === null)
+        ? '<span class="check-state running">Analyse en cours</span>'
+        : '<button class="outline" data-act="source-analyze" data-source-id="' +
+          h(s.id) +
+          '"' +
+          agentButton() +
+          ">" +
+          icon("spark") +
+          "Proposer des cartes</button>") +
       '<select id="source-kind" data-kind-source="' +
       h(s.id) +
       '" aria-label="Catégorie de la source"><option value="">Sans catégorie</option>' +
@@ -1889,7 +2071,7 @@ function revisionOrigin(r) {
   return (r.rev === 1 ? "Arbitrage · " : "Mise à jour arbitrée · ") + (r.source_title || "");
 }
 // Emplacement de l'historique, rempli par loadHistory une fois la fenêtre ouverte.
-const history = (entryId) => '<div class="history-zone" data-history="' + h(entryId) + '"></div>';
+const historyZone = (entryId) => '<div class="history-zone" data-history="' + h(entryId) + '"></div>';
 async function loadHistory() {
   const zone = $("#dialog [data-history]");
   if (!zone) return;
@@ -1980,7 +2162,7 @@ function entryModal(id) {
         ? '<div class="label">Note d’arbitrage</div><p>' + h(x.comment) + "</p>"
         : "") +
       codeCheckInfo(x) +
-      history(id) +
+      historyZone(id) +
       exportedTicket(x) +
       (t ? '<p class="chips">' + ticketChip() + '<span class="meta">' + h(ticketLabel(t)) + "</span></p>" : "") +
       '<div class="actions">' +
@@ -2322,6 +2504,52 @@ document.addEventListener("click", async (e) => {
     switch (d.act) {
       case "shortcuts":
         shortcutsModal();
+        break;
+      case "source-add":
+        sourceAddModal();
+        break;
+      case "source-upload": {
+        busy = true;
+        t.disabled = true;
+        const file = $("#source-file").files[0],
+          pasted = $("#source-text").value,
+          url = $("#source-url").value.trim();
+        if (!file && !pasted.trim() && !url) throw Error("Fichier, texte ou lien manquant.");
+        const title = $("#source-title").value.trim();
+        if (!title && (file || pasted.trim())) throw Error("Titre manquant.");
+        const content = file ? await readSource(file) : pasted.trim() ? { text: pasted } : {};
+        if (content.text !== undefined && !content.text.trim()) throw Error("Aucun texte dans « " + (file?.name || "le texte collé") + " ».");
+        const r = await api("/api/sources/upload", {
+          title,
+          kind: $("#source-new-kind").value,
+          key_document: $("#source-key").checked,
+          propose: $("#source-propose").checked,
+          file_name: file?.name || "",
+          url,
+          ...content,
+        });
+        closeModal();
+        await load();
+        toast(r.job ? "Source ajoutée · " + waitLabel().toLocaleLowerCase("fr") : "Source ajoutée.");
+        break;
+      }
+      case "source-analyze":
+        busy = true;
+        await api("/api/sources/analyze", { source: d.sourceId });
+        closeModal();
+        await load();
+        toast("Analyse demandée.");
+        break;
+      case "source-job-retry":
+        busy = true;
+        await api("/api/sources/retry", { id: d.job });
+        await load();
+        break;
+      case "source-job-remove":
+        busy = true;
+        await api("/api/sources/remove", { id: d.job });
+        await load();
+        toast("Dépôt retiré.");
         break;
       case "feedback":
         feedbackModal({
@@ -2792,12 +3020,38 @@ function poll(delay) {
     delay ??
       (data?.proposals.some(checkInFlight) ||
       data?.proposals.some(aiInFlight) ||
-      data?.tickets.some(exportInFlight)
+      data?.tickets.some(exportInFlight) ||
+      data?.source_jobs.some(jobInFlight)
         ? 2500
         : 8000),
   );
 }
 poll();
+document.addEventListener("change", (e) => {
+  if (e.target.id === "source-file" && e.target.files[0]) pickSourceFile(e.target.files[0]);
+  if (e.target.id === "source-title") delete e.target.dataset.auto;
+});
+// Un fichier déposé sur la vue Sources ou sur la zone de dépôt ouvre l'ajout.
+const droppable = (e) =>
+  e.dataTransfer?.types.includes("Files") &&
+  ($("#dialog").open ? e.target.closest?.("#source-drop") : view === "sources");
+document.addEventListener("dragover", (e) => {
+  if (!droppable(e)) return;
+  e.preventDefault();
+  (e.target.closest("#source-drop") || $("#main")).classList.add("file-over");
+});
+document.addEventListener("dragleave", (e) => {
+  e.target.closest?.(".file-over")?.classList.remove("file-over");
+});
+document.addEventListener("drop", (e) => {
+  if (!droppable(e)) return;
+  e.preventDefault();
+  document.querySelectorAll(".file-over").forEach((x) => x.classList.remove("file-over"));
+  const file = e.dataTransfer.files[0];
+  if (!file) return;
+  if ($("#dialog").open) pickSourceFile(file);
+  else sourceAddModal(file);
+});
 $("#dialog").addEventListener("click", (e) => {
   if (e.target === $("#dialog") && e.offsetX >= 0 && e.offsetY >= 0) {
     const r = e.target.getBoundingClientRect();

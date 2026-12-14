@@ -39,6 +39,14 @@ Une seule interface tourne par dépôt : un second lancement réutilise la premi
 
 Exemple : « Ajoute à arbitr le compte rendu de l’atelier d’hier. » L’agent propose une carte par information utile, chacune avec une citation exacte du document et ses propriétés quand la source les indique. Les cartes arrivent dans une nouvelle pile du backlog.
 
+## Ajouter une source depuis l’interface
+
+Dans **Sources**, « Ajouter une source » reçoit un fichier, un texte collé ou un lien. Un fichier peut aussi être glissé sur la vue. Formats acceptés : texte, Markdown, sous-titres (`.vtt`, `.srt`), Word (`.docx`) et PDF. On choisit le titre, la catégorie, et si la source est un document clé ou doit donner des cartes.
+
+Le texte d’un fichier texte ou `.docx` est lu dans le navigateur et devient tout de suite une source. Un PDF est transcrit par le runner, dix pages à la fois ; les citations des cartes sont ensuite comparées à cette transcription. Un lien seul (Notion, Google Docs, page web) est lu par le runner, qui reprend le titre de la page si aucun n’est donné ; avec un fichier ou un texte, le lien est celui de la source originale. Le runner ne reçoit que les outils de lecture du site : `notion-fetch` du connecteur Notion, la lecture de Google Docs et Drive, ou pour un autre site la lecture web limitée à son domaine. Une page Notion ou Google demande que le connecteur soit actif dans Claude Code sur la machine du runner (`claude mcp list`). Avec « Proposer des cartes », le runner lit la source et le wiki publié, puis propose des cartes selon les mêmes règles que les agents. Elles passent par les contrôles de `submit_proposals` : une citation introuvable est renvoyée une fois à l’agent pour correction. Les cartes arrivent ensuite dans le backlog. Une source déjà enregistrée peut être analysée de nouveau depuis sa fenêtre.
+
+Tant que le travail n’est pas terminé, la source apparaît sous « En cours », avec son état (en attente, transcription ou analyse en cours, échec). Un travail en échec peut être relancé, et un travail qui n’est pas en cours peut être retiré.
+
 ## Propriétés d’une carte
 
 - **Type** : règle métier, décision métier, glossaire ou question.

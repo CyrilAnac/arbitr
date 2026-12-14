@@ -1918,3 +1918,56 @@ kbd {
   margin: 4px 0 12px;
   padding-left: 18px;
 }
+.dropzone {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 18px;
+  border: 1px dashed var(--muted);
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+}
+.dropzone input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.dropzone:focus-within {
+  outline: 2px solid var(--ink);
+}
+.dropzone + .field {
+  margin-top: 14px;
+}
+.dropzone.picked {
+  border-style: solid;
+  border-color: var(--ink);
+  color: var(--ink);
+  font-weight: 650;
+}
+.dropzone.file-over,
+#main.file-over {
+  outline: 2px dashed var(--ink);
+  outline-offset: -6px;
+  background: #f4f7e6;
+}
+.source-options {
+  display: flex;
+  gap: 18px;
+  margin: 4px 0 12px;
+}
+.source-options label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.job-tile .agent-comment {
+  margin: 10px 0 0;
+  font-size: 13px;
+}
+.job-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
