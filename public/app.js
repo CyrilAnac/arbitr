@@ -249,11 +249,15 @@ const brand = '<img src="/arbitre.svg" alt="" width="50" height="50">',
 let data,
   project = "",
   view = "review",
-  deckId = "";
+  deckId = "",
+  // Wiki : type affiché (#wiki/rule…), fiche ouverte dans le panneau latéral.
+  wikiType = "",
+  sheetEntry = "";
 function readRoute() {
   const [name, sourceId] = location.hash.slice(1).split("/");
   view = Object.hasOwn(views, name) ? name : "review";
   deckId = view === "review" ? sourceId || "" : "";
+  wikiType = view === "wiki" ? decodeURIComponent(sourceId || "") : "";
 }
 readRoute();
 let status = "pending",
@@ -320,17 +324,22 @@ function toast(msg, action = "") {
 }
 function go(v, sourceId = "") {
   document.body.classList.remove("side-open");
+  // Le panneau d'une fiche reste ouvert d'un type du wiki à l'autre.
+  if (v !== "wiki" || view !== "wiki") closeSheet();
   view = v;
-  deckId = sourceId;
+  deckId = v === "review" ? sourceId : "";
+  wikiType = v === "wiki" ? sourceId : "";
   questionDeck = null;
   search = "";
   category = "";
-  const hash = "#" + v + (deckId ? "/" + deckId : "");
+  const hash = "#" + v + (sourceId ? "/" + sourceId : "");
   if (location.hash !== hash) history.pushState(null, "", hash);
   render();
 }
 window.addEventListener("hashchange", () => {
+  const before = view;
   readRoute();
+  if (view !== "wiki" || before !== "wiki") closeSheet();
   selected = "";
   questionDeck = null;
   search = "";
@@ -440,6 +449,7 @@ function render() {
     "Retour</button>" +
     '<button class="help-key" data-act="shortcuts" aria-label="Raccourcis clavier" aria-keyshortcuts="?">?</button></div>';
   main();
+  if (sheetEntry) showSheet();
 }
 // Décompte pour un libellé féminin : « Aucune fiche validée », « 3 fiches validées ».
 const count = (n, one, many) => (n ? n + " " + (n > 1 ? many : one) : "Aucune " + one);
@@ -800,63 +810,275 @@ function detail(original, n, total) {
       : "")
   );
 }
+// Wiki : un accueil par type, puis un tableau (des centaines de fiches), la
+// fiche s'ouvrant dans un panneau latéral. Les fiches décidées, de la version
+// en cours et incluses passent en tête ; des filtres rapides les isolent.
+const wikiTypes = Object.fromEntries(Object.entries(cats).map(([name, key]) => [key, name]));
+const wikiPlural = {
+  Fonctionnalité: "Fonctionnalités",
+  "Règle métier": "Règles métier",
+  "Décision projet": "Décisions projet",
+  Glossaire: "Glossaire",
+};
+// Filtres rapides et tri, gardés d'une visite à l'autre sur cette machine.
+const wikiPrefs = JSON.parse(localStorage.getItem("arbitr.wiki") || "{}");
+let wikiQuick = { decided: false, current: false, included: false, ...wikiPrefs.quick },
+  wikiFilter = { maturity: "", priority: "", party: "", delivery: "" },
+  wikiSort = { key: "", dir: 1 },
+  wikiShown = [];
+const saveWikiPrefs = () => localStorage.setItem("arbitr.wiki", JSON.stringify({ quick: wikiQuick }));
+const maturityRank = (m) => ({ Décidé: 0, Implémenté: 1, Réflexion: 2 })[m] ?? 3;
+const deliveryRank = (x) => {
+  if (x.scope !== "Inclus" || !x.delivery || x.delivery === undecided) return 999;
+  const i = data.settings.deliveries.indexOf(x.delivery);
+  return i < 0 ? 998 : i;
+};
+// Pertinence : décidé, version en cours, inclus, puis priorité et identifiant.
+function relevance(a, b) {
+  const cur = data.settings.currentDelivery;
+  const key = (x) => [
+    maturityRank(x.maturity),
+    cur && x.scope === "Inclus" && x.delivery === cur ? 0 : 1,
+    x.scope === "Inclus" ? 0 : 1,
+    priorityRank(x.priority),
+    x.ref || 1e9,
+  ];
+  const ka = key(a),
+    kb = key(b);
+  for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return ka[i] - kb[i];
+  return byTitle(a, b);
+}
+const byTitle = (a, b) => a.title.localeCompare(b.title, "fr", { numeric: true });
+const wikiSorters = {
+  ref: (a, b) => (a.ref || 1e9) - (b.ref || 1e9),
+  category: (a, b) => a.category.localeCompare(b.category, "fr"),
+  title: byTitle,
+  maturity: (a, b) => maturityRank(a.maturity) - maturityRank(b.maturity),
+  priority: (a, b) => priorityRank(a.priority) - priorityRank(b.priority),
+  scope: (a, b) => scopes.indexOf(a.scope) - scopes.indexOf(b.scope),
+  delivery: (a, b) => deliveryRank(a) - deliveryRank(b),
+  archived_at: (a, b) => b.archived_at.localeCompare(a.archived_at),
+};
+// Colonnes selon le type affiché (propriétés du type).
+function wikiColumns(type) {
+  const name = wikiTypes[type],
+    props = name ? typeProps[name] : allProps;
+  return [
+    name !== "Glossaire" && ["ref", "Id"],
+    !name && ["category", "Type"],
+    ["title", name === "Glossaire" ? "Terme" : "Titre"],
+    props.includes("maturity") && ["maturity", "Maturité"],
+    props.includes("priority") && ["priority", "Priorité"],
+    props.includes("scope") && ["scope", "Périmètre"],
+    props.includes("delivery") && ["delivery", "Livraison"],
+    props.includes("stakeholders") && ["stakeholders", "Parties prenantes"],
+    type === "archived" && ["archived_at", "Archivée le"],
+  ].filter(Boolean);
+}
+function wikiCell(x, key) {
+  const dash = '<span class="meta">—</span>';
+  if (key === "ref") return '<span class="mono">' + h(ficheRef(x)) + "</span>";
+  if (key === "category") return badge(x.category);
+  if (key === "title")
+    return (
+      '<button class="row-title" data-entry="' +
+      h(x.entry_id) +
+      '">' +
+      h(x.title) +
+      "</button>" +
+      (hasTicket(x) ? ticketChip() : "") +
+      '<span class="row-sub">' +
+      h(x.body) +
+      "</span>"
+    );
+  if (key === "maturity")
+    return x.maturity ? '<span class="chip maturity ' + maturityClass(x.maturity) + '">' + h(x.maturity) + "</span>" : dash;
+  if (key === "priority")
+    return x.priority
+      ? '<span class="chip priority' + (priorityRank(x.priority) === 0 ? " top" : "") + '">' + h(x.priority) + "</span>"
+      : dash;
+  if (key === "scope") return x.scope ? h(x.scope) : dash;
+  if (key === "delivery") {
+    if (x.scope !== "Inclus") return dash;
+    const cur = x.delivery === data.settings.currentDelivery;
+    return '<span class="' + (cur ? "current-delivery" : "") + '">' + h(x.delivery) + "</span>";
+  }
+  if (key === "stakeholders") return parties(x).map(h).join(", ") || dash;
+  if (key === "archived_at") return h(new Date(x.archived_at).toLocaleDateString("fr-FR"));
+  return "";
+}
 function wikiView() {
+  if (wikiType && !wikiTypes[wikiType] && wikiType !== "all" && wikiType !== "archived") wikiType = "";
   const published = data.entries.filter((x) => x.published);
   const live = published.filter((x) => !x.archived_at),
     archived = published.filter((x) => x.archived_at);
-  if (!archived.length) wikiTab = "live";
-  const entries = (wikiTab === "archived" ? archived : live).filter(matches);
-  const tab = (k, label, list) =>
-    '<button class="tab ' +
-    (wikiTab === k ? "on" : "") +
-    '" data-wiki-tab="' +
-    k +
-    '">' +
-    label +
-    ' <span class="count">' +
-    list.filter(matches).length +
-    "</span></button>";
-  $("#main").innerHTML =
+  if (wikiType === "archived" && !archived.length) wikiType = "";
+  const head = (sub) =>
     hero(
-      "Wiki du projet",
-      count(live.length, "fiche validée", "fiches validées") +
-        (archived.length ? " · " + archived.length + " archivée" + (archived.length > 1 ? "s" : "") : ""),
-      '<div class="hero-action"><button class="primary" data-act="new-fiche">' +
-        icon("plus") +
-        "Nouvelle fiche</button></div>",
-    ) +
-    '<div class="toolbar">' +
-    (archived.length
-      ? '<div class="tabs">' + tab("live", "En vigueur", live) + tab("archived", "Archivées", archived) + "</div>"
-      : "") +
-    '<div class="actions">' +
+      wikiType ? wikiTypes[wikiType] ? wikiPlural[wikiTypes[wikiType]] : wikiType === "archived" ? "Fiches archivées" : "Toutes les fiches" : "Wiki du projet",
+      sub,
+      '<div class="hero-action"><button class="primary" data-act="new-fiche">' + icon("plus") + "Nouvelle fiche</button></div>",
+    );
+  // Accueil : un accès par type ; une recherche porte sur toutes les fiches.
+  if (!wikiType && !search) {
+    const cur = data.settings.currentDelivery;
+    $("#main").innerHTML =
+      head(
+        count(live.length, "fiche validée", "fiches validées") +
+          (archived.length ? " · " + archived.length + " archivée" + (archived.length > 1 ? "s" : "") : ""),
+      ) +
+      '<div class="toolbar"><div class="actions">' +
+      findBox("Rechercher dans le wiki") +
+      '</div></div><div class="type-cards">' +
+      Object.entries(cats)
+        .map(([name, key]) => {
+          const list = live.filter((x) => x.category === name),
+            props = typeProps[name];
+          const stats = [
+            props.includes("maturity") && [list.filter((x) => x.maturity === decided).length, "décidée", "décidées"],
+            props.includes("delivery") &&
+              cur && [list.filter((x) => x.scope === "Inclus" && x.delivery === cur).length, "en " + cur, "en " + cur],
+            props.includes("scope") && [list.filter((x) => x.scope === "Inclus").length, "incluse", "incluses"],
+          ].filter(Boolean);
+          return (
+            '<button class="type-card ' +
+            key +
+            '" data-wiki-type="' +
+            key +
+            '"><span class="type-name">' +
+            icon(key) +
+            h(wikiPlural[name]) +
+            '</span><strong class="type-count">' +
+            list.length +
+            "</strong>" +
+            (stats.length
+              ? '<span class="type-stats">' + stats.map(([n, one, many]) => n + " " + (n > 1 ? many : one)).join(" · ") + "</span>"
+              : "") +
+            "</button>"
+          );
+        })
+        .join("") +
+      '</div><div class="type-more"><button class="outline" data-wiki-type="all">' +
+      icon("book") +
+      'Toutes les fiches <span class="count">' +
+      live.length +
+      "</span></button>" +
+      (archived.length
+        ? '<button class="outline" data-wiki-type="archived">' +
+          icon("box") +
+          'Archivées <span class="count">' +
+          archived.length +
+          "</span></button>"
+        : "") +
+      "</div>";
+    wikiShown = [];
+    return;
+  }
+  const type = wikiType || "all",
+    name = wikiTypes[type],
+    props = name ? typeProps[name] : allProps,
+    base = type === "archived" ? archived : live.filter((x) => !name || x.category === name);
+  const cur = data.settings.currentDelivery;
+  const q = search.toLocaleLowerCase("fr");
+  const quick = [
+    props.includes("maturity") && ["decided", decided, (x) => x.maturity === decided],
+    props.includes("delivery") && cur && ["current", "Version en cours · " + cur, (x) => x.scope === "Inclus" && x.delivery === cur],
+    props.includes("scope") && ["included", "Inclus", (x) => x.scope === "Inclus"],
+  ].filter(Boolean);
+  const rows = base
+    .filter(
+      (x) =>
+        quick.every(([k, , test]) => !wikiQuick[k] || test(x)) &&
+        (!wikiFilter.maturity || x.maturity === wikiFilter.maturity) &&
+        (!wikiFilter.priority || x.priority === wikiFilter.priority) &&
+        (!wikiFilter.party || parties(x).includes(wikiFilter.party)) &&
+        (!wikiFilter.delivery || (x.scope === "Inclus" && x.delivery === wikiFilter.delivery)) &&
+        (!q ||
+          (ficheRef(x) + " " + x.title + " " + x.body + " " + x.category + " " + parties(x).join(" "))
+            .toLocaleLowerCase("fr")
+            .includes(q)),
+    )
+    .sort(
+      wikiSort.key && wikiSorters[wikiSort.key]
+        ? (a, b) => wikiSort.dir * wikiSorters[wikiSort.key](a, b) || relevance(a, b)
+        : type === "archived"
+          ? wikiSorters.archived_at
+          : relevance,
+    );
+  wikiShown = rows.map((x) => x.entry_id);
+  const columns = wikiColumns(type);
+  const typeTab = (key, label, n) =>
+    '<button class="tab ' + (type === key ? "on" : "") + '" data-wiki-type="' + key + '">' + label + ' <span class="count">' + n + "</span></button>";
+  const select = (key, label, values) =>
+    '<select data-wiki-filter="' +
+    key +
+    '" aria-label="' +
+    label +
+    '"><option value="">' +
+    label +
+    "</option>" +
+    opts(values, wikiFilter[key]) +
+    "</select>";
+  const values = (k, list) => [...new Set([...list, ...base.map((x) => x[k]).filter(Boolean)])].filter((v) => v !== undecided);
+  const filtered =
+    quick.some(([k]) => wikiQuick[k]) || Object.values(wikiFilter).some(Boolean) || search;
+  $("#main").innerHTML =
+    head(rows.length === base.length ? count(base.length, "fiche", "fiches") : rows.length + " sur " + count(base.length, "fiche", "fiches")) +
+    '<div class="toolbar"><div class="tabs">' +
+    Object.entries(cats)
+      .map(([n, key]) => typeTab(key, wikiPlural[n], live.filter((x) => x.category === n).length))
+      .join("") +
+    typeTab("all", "Toutes", live.length) +
+    (archived.length ? typeTab("archived", "Archivées", archived.length) : "") +
+    '</div></div><div class="wiki-filters">' +
     findBox("Rechercher une fiche") +
-    '<select id="category" aria-label="Type"><option value="">Tous les types</option>' +
-    opts(Object.keys(cats), category) +
-    '</select></div></div><div class="cards">' +
-    (entries
+    quick
       .map(
-        (x) =>
-          '<button class="tile' +
-          (x.archived_at ? " archived" : "") +
-          '" data-entry="' +
-          h(x.entry_id) +
-          '">' +
-          badge(x.category) +
-          "<h3>" +
-          refTag(ficheRef(x)) +
-          h(x.title) +
-          "</h3>" +
-          (x.archived_at ? archivedNote(x) : "") +
-          "<p>" +
-          h(x.body) +
-          "</p>" +
-          chips(x) +
-          (hasTicket(x) ? '<span class="chips">' + ticketChip() + "</span>" : "") +
-          "</button>",
+        ([k, label]) =>
+          '<button class="quick-filter" aria-pressed="' + !!wikiQuick[k] + '" data-wiki-quick="' + k + '">' + h(label) + "</button>",
       )
-      .join("") || '<p class="empty">Aucune fiche pour cette sélection.</p>') +
-    "</div>";
+      .join("") +
+    (props.includes("maturity") ? select("maturity", "Maturité", maturities) : "") +
+    (props.includes("priority") ? select("priority", "Priorité", values("priority", data.settings.priorities)) : "") +
+    (props.includes("delivery") ? select("delivery", "Livraison", values("delivery", data.settings.deliveries)) : "") +
+    (props.includes("stakeholders")
+      ? select("party", "Partie prenante", [...new Set([...data.settings.stakeholders, ...base.flatMap(parties)])])
+      : "") +
+    (filtered ? '<button class="button" data-act="wiki-reset">' + icon("close") + "Réinitialiser</button>" : "") +
+    "</div>" +
+    (rows.length
+      ? '<div class="table-wrap"><table class="wiki-table"><thead><tr>' +
+        columns
+          .map(([k, label]) => {
+            const on = wikiSort.key === k;
+            return (
+              '<th aria-sort="' +
+              (on ? (wikiSort.dir > 0 ? "ascending" : "descending") : "none") +
+              '" class="col-' +
+              k +
+              '">' +
+              (wikiSorters[k]
+                ? '<button data-wiki-sort="' + k + '">' + label + (on ? (wikiSort.dir > 0 ? " ↑" : " ↓") : "") + "</button>"
+                : label) +
+              "</th>"
+            );
+          })
+          .join("") +
+        "</tr></thead><tbody>" +
+        rows
+          .map(
+            (x) =>
+              '<tr data-entry-row="' +
+              h(x.entry_id) +
+              '"' +
+              (x.entry_id === sheetEntry ? ' class="on"' : "") +
+              ">" +
+              columns.map(([k]) => '<td class="col-' + k + '">' + wikiCell(x, k) + "</td>").join("") +
+              "</tr>",
+          )
+          .join("") +
+        "</tbody></table></div>"
+      : '<p class="empty">Aucune fiche pour cette sélection.</p>');
 }
 // Fiche créée directement : source existante (extrait facultatif) ou arbitrage du jour.
 function newFicheModal() {
@@ -1337,8 +1559,6 @@ function linkModal(entryId) {
 // devient une source, dont le runner propose des cartes à arbitrer.
 const agentOrigin = "Agent",
   allWho = "*";
-// Wiki : fiches en vigueur ou archivées.
-let wikiTab = "live";
 let questionTab = "open",
   questionFrom = allWho,
   questionTo = allWho,
@@ -2482,7 +2702,7 @@ function revisionOrigin(r) {
 // Emplacement de l'historique, rempli par loadHistory une fois la fenêtre ouverte.
 const historyZone = (entryId) => '<div class="history-zone" data-history="' + h(entryId) + '"></div>';
 async function loadHistory() {
-  const zone = $("#dialog [data-history]");
+  const zone = $("#sheet [data-history]") || $("#dialog [data-history]");
   if (!zone) return;
   let r;
   try {
@@ -2548,38 +2768,63 @@ const archivedNote = (x) =>
   h(new Date(x.archived_at).toLocaleDateString("fr-FR")) +
   (x.archive_reason ? " · " + h(x.archive_reason) : "") +
   "</p>";
+// Fiche du wiki : ouverte dans le panneau latéral, qui reste ouvert pendant
+// qu'on parcourt le tableau (une fenêtre ouverte par-dessus se ferme).
 function entryModal(id) {
-  const x = data.entries.find((r) => r.entry_id === id),
-    archived = !!x.archived_at;
-  modal(
-    refTag(ficheRef(x)) + h(x.title),
+  if ($("#dialog").open) closeModal();
+  sheetEntry = id;
+  showSheet();
+}
+function closeSheet() {
+  sheetEntry = "";
+  const el = $("#sheet");
+  if (!el || el.hidden) return;
+  el.hidden = true;
+  el.innerHTML = "";
+  document.querySelectorAll("tr[data-entry-row].on").forEach((r) => r.classList.remove("on"));
+}
+function showSheet() {
+  const id = sheetEntry,
+    x = data.entries.find((r) => r.entry_id === id);
+  if (!x) return closeSheet();
+  const archived = !!x.archived_at;
+  const el = $("#sheet");
+  el.innerHTML =
+    '<div class="sheet-head"><h2>' +
+    refTag(ficheRef(x)) +
+    h(x.title) +
+    '</h2><button class="button" aria-label="Fermer la fiche" data-act="close-sheet">' +
+    icon("close") +
+    '</button></div><div class="sheet-body modal-body">' +
     badge(x.category) +
-      (archived ? archivedNote(x) : "") +
-      '<p class="section-title">' +
-      h(x.body) +
-      "</p>" +
-      chips(x) +
-      excerpt(x) +
-      (x.comment
-        ? '<div class="label">Note d’arbitrage</div><p>' + h(x.comment) + "</p>"
-        : "") +
-      (archived ? "" : codeCheckInfo(x)) +
-      historyZone(id) +
-      (archived && !x.external_ticket ? "" : ficheTicket(x)) +
-      '<div class="actions">' +
-      (archived
-        ? '<button class="outline" data-restore="' + h(id) + '">' + icon("history") + "Restaurer</button>"
-        : '<button class="outline" data-revise="' +
-          h(id) +
-          '">' +
-          icon("edit") +
-          'Proposer une mise à jour</button><button class="outline" data-archive="' +
-          h(id) +
-          '">' +
-          icon("box") +
-          "Archiver</button>") +
-      "</div>",
-  );
+    (archived ? archivedNote(x) : "") +
+    '<p class="section-title">' +
+    h(x.body) +
+    "</p>" +
+    chips(x) +
+    excerpt(x) +
+    (x.comment
+      ? '<div class="label">Note d’arbitrage</div><p>' + h(x.comment) + "</p>"
+      : "") +
+    (archived ? "" : codeCheckInfo(x)) +
+    historyZone(id) +
+    (archived && !x.external_ticket ? "" : ficheTicket(x)) +
+    '<div class="actions">' +
+    (archived
+      ? '<button class="outline" data-restore="' + h(id) + '">' + icon("history") + "Restaurer</button>"
+      : '<button class="outline" data-revise="' +
+        h(id) +
+        '">' +
+        icon("edit") +
+        'Proposer une mise à jour</button><button class="outline" data-archive="' +
+        h(id) +
+        '">' +
+        icon("box") +
+        "Archiver</button>") +
+    "</div></div>";
+  el.hidden = false;
+  document.querySelectorAll("tr[data-entry-row].on").forEach((r) => r.classList.remove("on"));
+  document.querySelector('tr[data-entry-row="' + CSS.escape(id) + '"]')?.classList.add("on");
   loadHistory();
 }
 function archiveModal(id) {
@@ -2681,6 +2926,10 @@ document.addEventListener("change", async (e) => {
     if (t.id === "question-from" || t.id === "question-to") {
       if (t.id === "question-from") questionFrom = t.value;
       else questionTo = t.value;
+      main();
+    }
+    if (t.dataset.wikiFilter) {
+      wikiFilter[t.dataset.wikiFilter] = t.value;
       main();
     }
     if (t.id === "board-party") {
@@ -2804,7 +3053,7 @@ document.addEventListener("click", async (e) => {
     }
     if (d.requestCheck) {
       busy = true;
-      const modalOpen = $("#dialog").open;
+      const modalOpen = $("#dialog").open || !!sheetEntry;
       await api("/api/checks/request", { id: d.requestCheck });
       await load();
       if (modalOpen) {
@@ -2921,8 +3170,24 @@ document.addEventListener("click", async (e) => {
       main();
       return;
     }
-    if (d.wikiTab) {
-      wikiTab = d.wikiTab;
+    if (d.wikiType !== undefined) {
+      go("wiki", d.wikiType);
+      return;
+    }
+    if (d.wikiQuick) {
+      wikiQuick[d.wikiQuick] = !wikiQuick[d.wikiQuick];
+      saveWikiPrefs();
+      main();
+      return;
+    }
+    if (d.wikiSort) {
+      // Croissant, décroissant, puis retour à la pertinence.
+      wikiSort =
+        wikiSort.key !== d.wikiSort
+          ? { key: d.wikiSort, dir: 1 }
+          : wikiSort.dir > 0
+            ? { key: d.wikiSort, dir: -1 }
+            : { key: "", dir: 1 };
       main();
       return;
     }
@@ -3144,6 +3409,16 @@ document.addEventListener("click", async (e) => {
         break;
       case "close":
         closeModal();
+        break;
+      case "close-sheet":
+        closeSheet();
+        break;
+      case "wiki-reset":
+        wikiQuick = { decided: false, current: false, included: false };
+        wikiFilter = { maturity: "", priority: "", party: "", delivery: "" };
+        search = "";
+        saveWikiPrefs();
+        main();
         break;
       case "edit":
         modal(
@@ -3410,6 +3685,13 @@ const shortcuts = [
     ],
   ],
   [
+    "Wiki · fiche ouverte",
+    [
+      [["↑", "↓"], "Fiche précédente, suivante"],
+      [["Échap"], "Fermer la fiche"],
+    ],
+  ],
+  [
     "Vues · carte sous la souris",
     [
       [["Alt", "←"], "Vers la colonne précédente"],
@@ -3472,6 +3754,27 @@ document.addEventListener("keydown", (e) => {
       button.click();
     }
   }
+});
+// Wiki : une ligne du tableau ouvre sa fiche dans le panneau latéral ; ↑ / ↓
+// passent à la fiche voisine, Échap ferme le panneau.
+document.addEventListener("click", (e) => {
+  const row = e.target.closest?.("tr[data-entry-row]");
+  if (row && !e.target.closest("button, a, input, select")) entryModal(row.dataset.entryRow);
+});
+document.addEventListener("keydown", (e) => {
+  if (!sheetEntry || $("#dialog").open || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    closeSheet();
+    return;
+  }
+  if (typing(e) || view !== "wiki" || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
+  const i = wikiShown.indexOf(sheetEntry),
+    next = wikiShown[i + (e.key === "ArrowDown" ? 1 : -1)];
+  if (i < 0 || !next) return;
+  e.preventDefault();
+  entryModal(next);
+  document.querySelector('tr[data-entry-row="' + CSS.escape(next) + '"]')?.scrollIntoView({ block: "nearest" });
 });
 // Mode arbitre : → carte suivante, ← carte précédente.
 document.addEventListener("keydown", (e) => {
@@ -3542,7 +3845,7 @@ async function refresh() {
         for (const k of liveFields) p[k] = byId.get(p.id)[k];
     data.project = d.project;
     // Ticket d'une fiche ouverte : création suivie en direct.
-    const zone = $("#dialog .ticket-zone");
+    const zone = $("#sheet .ticket-zone") || $("#dialog .ticket-zone");
     if (zone) {
       data.tickets = d.tickets;
       const fresh = new Map(d.entries.map((e) => [e.entry_id, e]));

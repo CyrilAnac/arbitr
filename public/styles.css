@@ -2060,3 +2060,206 @@ kbd {
     overflow: visible;
   }
 }
+
+/* Wiki : accueil par type, tableau des fiches, panneau latéral d'une fiche */
+.type-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+}
+.type-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 160px;
+  padding: 20px;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-top: 4px solid var(--type-color, var(--ink));
+}
+.type-card:hover {
+  background: var(--selected);
+}
+.type-card.feature {
+  --type-color: #284f7a;
+}
+.type-card.rule {
+  --type-color: #807a52;
+}
+.type-card.decision {
+  --type-color: #624680;
+}
+.type-card.term {
+  --type-color: #25594c;
+}
+.type-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 650;
+  color: var(--type-color);
+}
+.type-count {
+  font:
+    750 44px/1 "Helvetica Neue",
+    Arial,
+    sans-serif;
+  letter-spacing: -0.03em;
+}
+.type-stats {
+  margin-top: auto;
+  font-size: 13px;
+  color: var(--muted);
+}
+.type-more {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+.wiki-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.wiki-filters select {
+  width: auto;
+  min-width: 140px;
+}
+.quick-filter {
+  border: 1px solid #a9b5c5;
+  background: #fff;
+  padding: 7px 11px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.quick-filter[aria-pressed="true"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fff;
+  font-weight: 650;
+}
+.table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.wiki-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.wiki-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  text-align: left;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.wiki-table th button {
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  padding: 0;
+}
+.wiki-table th[aria-sort="ascending"],
+.wiki-table th[aria-sort="descending"] {
+  color: var(--ink);
+}
+.wiki-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid #e6e9eb;
+  vertical-align: top;
+}
+.wiki-table tbody tr {
+  cursor: pointer;
+}
+.wiki-table tbody tr:hover {
+  background: #f7f5ee;
+}
+.wiki-table tbody tr.on {
+  background: var(--selected);
+  box-shadow: inset 3px 0 0 var(--ink);
+}
+.wiki-table .col-ref,
+.wiki-table .col-maturity,
+.wiki-table .col-priority,
+.wiki-table .col-delivery,
+.wiki-table .col-archived_at {
+  white-space: nowrap;
+}
+.wiki-table .col-title {
+  width: 100%;
+  min-width: 260px;
+  max-width: 0;
+}
+.row-title {
+  padding: 0;
+  font-weight: 650;
+  text-align: left;
+  color: var(--ink);
+}
+.row-title + .ticket-chip {
+  margin-left: 8px;
+}
+.row-sub {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.current-delivery {
+  font-weight: 650;
+  box-shadow: inset 0 -3px 0 var(--lime);
+}
+.sheet {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  width: min(540px, 100%);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-left: 1px solid var(--line);
+  box-shadow: -18px 0 60px #20202024;
+}
+.sheet[hidden] {
+  display: none;
+}
+.sheet-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--line);
+}
+.sheet-head h2 {
+  font:
+    750 23px/1.15 "Helvetica Neue",
+    Arial,
+    sans-serif;
+  letter-spacing: -0.03em;
+}
+.sheet-body {
+  flex: 1;
+  overflow-y: auto;
+}
