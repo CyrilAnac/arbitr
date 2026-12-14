@@ -66,6 +66,8 @@ Les propriétés dépendent du type : maturité pour les fonctionnalités, règl
 
 Les priorités, livraisons, parties prenantes et catégories de sources se règlent dans **Paramètres**. Leur ordre se change par glisser-déposer. Elles sont enregistrées dans `arbitr.config.json` (`priorities`, `deliveries`, `stakeholders`, `sourceKinds`) et partagées avec l’équipe par git. Une valeur retirée des paramètres reste sur les cartes qui la portent. Le schéma de `submit_proposals` propose aux agents les valeurs des paramètres, et le serveur refuse les autres.
 
+La **version en cours** du projet est l’une des livraisons. Elle s’affiche sous le nom du projet, où elle se change, et est enregistrée dans `arbitr.config.json` (`currentDelivery`).
+
 ## Arbitrer
 
 **Arbitrage** montre le backlog : une pile par source qui a encore des cartes à trancher. Dans une pile, les cartes s’empilent ; les flèches du clavier passent d’une carte à l’autre. Pour chaque carte : vérifier l’extrait, modifier si besoin le contenu et le type, régler les propriétés, puis choisir la sortie. « Enregistrer » garde un brouillon. Une pile disparaît du backlog quand toutes ses cartes sont traitées ; elle reste consultable depuis Sources.

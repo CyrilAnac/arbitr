@@ -374,15 +374,36 @@ function nav(k) {
     "</button>"
   );
 }
+// Version en cours du projet, choisie parmi les livraisons des paramètres.
+function currentDelivery() {
+  const set = data.settings;
+  return (
+    '<label class="project-version" title="Version en cours">' +
+    icon("box") +
+    '<select id="current-delivery" aria-label="Version en cours">' +
+    '<option value=""' +
+    (set.currentDelivery ? "" : " selected") +
+    ">Version en cours : aucune</option>" +
+    set.deliveries
+      .map(
+        (v) =>
+          '<option value="' + h(v) + '"' + (v === set.currentDelivery ? " selected" : "") + ">" + h(v) + "</option>",
+      )
+      .join("") +
+    "</select></label>"
+  );
+}
 function render() {
   $("#side").innerHTML =
     '<div class="brand">' +
     wordmark +
     '</div><div class="project"><span class="project-icon">' +
     icon("layers") +
-    "</span><b>" +
+    '</span><div class="project-text"><b>' +
     h(projectName()) +
-    '</b></div><div class="navlabel">Espace projet</div>' +
+    "</b>" +
+    currentDelivery() +
+    '</div></div><div class="navlabel">Espace projet</div>' +
     ["review", "wiki", "sources", "journal", "checks"].map(nav).join("") +
     '<div class="navlabel">Vues</div>' +
     boards.map(nav).join("") +
@@ -2141,6 +2162,11 @@ document.addEventListener("change", async (e) => {
         : boardSets.filter((k) => k !== t.dataset.boardSet);
       main();
     }
+    if (t.id === "current-delivery") {
+      data.settings = await api("/api/settings", { currentDelivery: t.value });
+      render();
+      toast(t.value ? "Version en cours : " + t.value + "." : "Aucune version en cours.");
+    }
     if (t.id === "fiche-source") $("#fiche-quote").hidden = !t.value;
     // Nouvelle fiche : les propriétés suivent le type choisi.
     if (t.name === "edit-category" && $("#dialog form.props")) {
@@ -2155,6 +2181,7 @@ document.addEventListener("change", async (e) => {
     }
   } catch (err) {
     warn(err);
+    if (t.id === "current-delivery") render();
   }
 });
 document.addEventListener("click", async (e) => {
@@ -2361,7 +2388,7 @@ document.addEventListener("click", async (e) => {
       data.settings = await api("/api/settings", {
         [d.settingAdd]: [...data.settings[d.settingAdd], value],
       });
-      main();
+      render();
       $('[data-setting-add="' + d.settingAdd + '"] input').focus();
       return;
     }
@@ -2370,7 +2397,7 @@ document.addEventListener("click", async (e) => {
       const list = [...data.settings[d.settingRemove]];
       list.splice(Number(d.index), 1);
       data.settings = await api("/api/settings", { [d.settingRemove]: list });
-      main();
+      render();
       return;
     }
     if (d.review) {
@@ -2562,7 +2589,7 @@ async function reorderSetting(key, from, to) {
   busy = true;
   try {
     data.settings = await api("/api/settings", { [key]: list });
-    main();
+    render();
   } catch (err) {
     warn(err);
   } finally {

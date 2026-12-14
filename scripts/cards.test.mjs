@@ -228,6 +228,18 @@ test("paramètres et catégorie de source", async (t) => {
   await call("/api/settings", { deliveries: ["À définir"] }, 400);
   assert.deepEqual((await state()).settings.stakeholders, ["DSI", "Métier"]);
 
+  // Version en cours : une des livraisons.
+  assert.equal(saved.currentDelivery, "");
+  assert.equal((await call("/api/settings", { currentDelivery: "Lot 2" })).currentDelivery, "Lot 2");
+  assert.equal((await state()).settings.currentDelivery, "Lot 2");
+  await call("/api/settings", { currentDelivery: "Lot 9" }, 400);
+  await call("/api/settings", { deliveries: ["Lot 1"], currentDelivery: "Lot 2" }, 400);
+  assert.equal((await call("/api/settings", { deliveries: ["Lot 1", "Lot 3"] })).currentDelivery, "");
+  assert.equal((await call("/api/settings", { deliveries: ["Lot 1", "Lot 2"] })).currentDelivery, "");
+  await call("/api/settings", { currentDelivery: "Lot 1" });
+  assert.equal((await call("/api/settings", { deliveries: ["Lot 2", "Lot 1"] })).currentDelivery, "Lot 1");
+  assert.equal((await call("/api/settings", { currentDelivery: "" })).currentDelivery, "");
+
   await call("/api/import", { source: { title: "Devis", transcript: "Devis.", key_document: true }, points: [] });
   const [src] = (await state()).sources;
   await call("/api/sources/kind", { source: src.id, kind: "Document client" });
