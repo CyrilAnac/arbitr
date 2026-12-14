@@ -31,12 +31,10 @@ async function setup(t, root = repo()) {
   const read = (file) => readFileSync(join(dir, file), "utf8");
   const files = () => readdirSync(dir).sort();
   // Fiche décidée par défaut : elle entre dans le wiki en vigueur.
-  async function approve(card, extra = {}) {
+  async function approve(card, { ticket, ...extra } = {}) {
     const res = await p.call("/api/review", {
       ...card,
-      status: "approved",
-      wiki: true,
-      ticket: false,
+      outcome: ticket ? "ticket" : "wiki",
       maturity: "Décidé",
       ...extra,
     });
@@ -95,21 +93,23 @@ test("une validation est écrite dans le dépôt, puis le dépôt fait foi", asy
   assert.equal(edits[0].target, id);
   assert.equal(r.read("cloture-d-un-dossier.md"), edited);
   assert.equal((await entry()).body, "Clôture d'un dossier.");
+  assert.equal((await r.p.call("/api/comments", { proposal: edits[0].id, body: "Pourquoi ce changement ?" })).status, 200);
 
-  // Défaite à la main : la carte n'a plus d'objet.
+  // Défaite à la main : la carte quitte l'arbitrage, écartée avec son commentaire.
   writeFileSync(join(r.dir, "cloture-d-un-dossier.md"), fiche);
   await r.sync();
-  assert.equal(
-    (await r.state()).proposals.filter((x) => x.origin === "repo" && x.status === "pending").length,
-    0,
-  );
+  let s = await r.state();
+  assert.equal(s.proposals.filter((x) => x.origin === "repo" && x.status === "pending").length, 0);
+  assert.equal(s.proposals.find((x) => x.id === edits[0].id).status, "rejected");
+  assert.deepEqual(s.comments.filter((c) => c.proposal === edits[0].id).map((c) => c.body), ["Pourquoi ce changement ?"]);
+  assert.equal(await r.sync(), 0);
 
   // Refusée : le fichier reprend la version publiée.
   writeFileSync(join(r.dir, "cloture-d-un-dossier.md"), edited);
   await r.sync();
   edits = (await r.state()).proposals.filter((x) => x.origin === "repo" && x.status === "pending");
   assert.equal(edits.length, 1);
-  await r.approve(edits[0], { status: "rejected" });
+  await r.approve(edits[0], { outcome: "rejected" });
   await r.sync();
   assert.equal(r.read("cloture-d-un-dossier.md"), fiche);
 
@@ -368,7 +368,7 @@ test("export en un clic : fiche « Décidé », file, réservation, échec, rela
   };
   const a = await r.submit("Export CSV", "On prévoit un export CSV.");
   // Sans destination, pas de ticket.
-  const early = await post("/api/review", { ...a, status: "approved", wiki: true, ticket: true, maturity: "Décidé" });
+  const early = await post("/api/review", { ...a, outcome: "ticket", maturity: "Décidé" });
   assert.equal(early.status, 409);
   assert.match(early.body.error, /Destination des tickets/);
   await r.p.tool("set_ticket_destination", { tool: "GitHub Issues", target: "acme/portail-client" });
@@ -378,6 +378,7 @@ test("export en un clic : fiche « Décidé », file, réservation, échec, rela
   // Une fiche en réflexion n'a pas de ticket ; décidée, elle en demande un.
   const fiche = (await r.state()).entries.find((e) => e.title === b.title);
   assert.equal((await post("/api/tickets/create", { entry: fiche.entry_id })).status, 409);
+  assert.equal((await post("/api/tickets/link", { entry: fiche.entry_id, tool: "Jira", reference: "X-1" })).status, 409);
   const decide = (base_rev) =>
     post("/api/wiki/update", { entry: fiche.entry_id, base_rev, changes: { maturity: "Décidé" } });
   assert.equal((await decide(fiche.entry_rev + 1)).status, 409);
@@ -414,7 +415,7 @@ test("export en un clic : fiche « Décidé », file, réservation, échec, rela
   assert.equal(tickets[0].export_error, "Accès refusé.");
   assert.equal((await r.p.tool("claim_next_ticket_export", { operation_id: "op-4" })).job, null);
   // Relance.
-  await post("/api/tickets/export", { ids: [A] });
+  await post("/api/tickets/export", { id: A });
   assert.equal((await r.state()).tickets[0].export_error, null);
   const again = await r.p.tool("claim_next_ticket_export", { operation_id: "op-5" });
   assert.equal(again.job.id, A);
@@ -432,7 +433,7 @@ test("export en un clic : fiche « Décidé », file, réservation, échec, rela
   assert.equal(done.export_requested, null);
   assert.equal(JSON.parse((await r.state()).entries.find((e) => e.entry_id === fiche.entry_id).external_ticket).ref, "#12");
   // Un ticket créé ne repart pas, et la fiche n'en demande pas d'autre.
-  assert.equal((await post("/api/tickets/export", { ids: [B] })).status, 409);
+  assert.equal((await post("/api/tickets/export", { id: B })).status, 409);
   assert.equal((await post("/api/tickets/create", { entry: fiche.entry_id })).status, 409);
 });
 
@@ -570,20 +571,20 @@ test("arbitr mcp transmet ses appels à l'interface déjà ouverte", async (t) =
   assert.match(logs, /Interface déjà ouverte/);
 });
 
-test("fiche écrite par une version antérieure : réécrite sans retouche à arbitrer", async (t) => {
+test("en-tête remis en forme à la main : fichier réécrit sans retouche à arbitrer", async (t) => {
   const r = await setup(t);
   const card = await r.submit("Clôture", "Seul le responsable clôture.");
   await r.approve(card);
   await r.sync();
   const fiche = r.read("cloture.md");
-  const id = fiche.match(/arbitr: (.+)/)[1];
-  const legacy = `---\narbitr: ${id}\nrevision: 1\ncategorie: "Règle métier"\nversion: "À définir"\nperimetre: "À préciser"\nsource: "Atelier"\n---\n\n# Clôture\n\nClôture.\n\n> Seul le responsable clôture.\n> — Atelier\n`;
-  writeFileSync(join(r.dir, "cloture.md"), legacy);
+  const handmade = fiche.replace('categorie: "Règle métier"', "categorie: Règle métier").replace('maturite: "Décidé"', "maturite: Décidé");
+  assert.notEqual(handmade, fiche);
+  writeFileSync(join(r.dir, "cloture.md"), handmade);
   await r.sync();
   assert.equal(r.read("cloture.md"), fiche);
   assert.deepEqual((await r.state()).proposals.filter((x) => x.status === "pending"), []);
   // Une vraie différence reste une retouche à arbitrer.
-  writeFileSync(join(r.dir, "cloture.md"), legacy.replace("perimetre: \"À préciser\"", "perimetre: \"Hors devis\""));
+  writeFileSync(join(r.dir, "cloture.md"), handmade.replace('perimetre: "À préciser"', 'perimetre: "Non inclus"'));
   await r.sync();
   const [edit] = (await r.state()).proposals.filter((x) => x.status === "pending");
   assert.equal(edit.scope, "Non inclus");

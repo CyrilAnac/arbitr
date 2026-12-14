@@ -8,29 +8,19 @@ test("vérification indépendante du wiki et des tickets, résultats MCP isolés
   const queue = () => tool("list_pending_code_checks");
   const before = await state();
   const draft = before.proposals.find((p) => p.status === "pending");
-  const review = {
-    ...draft,
-    wiki: false,
-    ticket: false,
-    check_code: true,
-    maturity: "Décidé",
-  };
-  await call("/api/review", review);
   // Une carte encore à trancher peut être vérifiée avant la décision.
+  await call("/api/checks/request", { id: draft.id });
   assert.deepEqual(
     (await queue()).map((c) => c.id),
     [draft.id],
   );
-  await call("/api/review", {
-    ...review,
-    rev: draft.rev + 1,
-    status: "approved",
-  });
+  // La vérification reste demandée une fois la carte publiée.
+  await call("/api/review", { ...draft, maturity: "Décidé", outcome: "wiki" });
   assert.deepEqual(
     (await queue()).map((c) => c.id),
     [draft.id],
   );
-  assert.equal((await state()).entries.length, before.entries.length);
+  assert.equal((await state()).entries.length, before.entries.length + 1);
   assert.equal((await state()).tickets.length, before.tickets.length);
   const old = before.entries[0];
   await call("/api/checks/request", { id: old.id });
@@ -55,7 +45,6 @@ test("vérification indépendante du wiki et des tickets, résultats MCP isolés
   );
   const updated = (await state()).proposals.find((p) => p.id === old.id);
   assert.equal(updated.code_status, "Écart");
-  assert.equal(updated.comment, old.comment);
   assert.equal(updated.status, "approved");
   // Relancer efface le constat et remet la carte dans la file.
   await call("/api/checks/request", { id: old.id });
@@ -79,14 +68,10 @@ test("vérification indépendante du wiki et des tickets, résultats MCP isolés
         : before.proposals.filter(
             (p) => p.status === "pending" && p.id !== draft.id,
           )[index - 1];
-    if (index)
-      await call("/api/review", {
-        ...item,
-            wiki: true,
-        ticket: false,
-        check_code: true,
-        status: "approved",
-      });
+    if (index) {
+      await call("/api/checks/request", { id: item.id });
+      await call("/api/review", { ...item, outcome: "wiki" });
+    }
     assert.equal(
       (await tool("report_code_check", { ...report, id: item.id, status }))
         .status,

@@ -4,28 +4,64 @@ Salle d'arbitrage humaine : des agents déposent des sources (transcriptions, do
 
 arbitr est un paquet npm installé dans le dépôt d'un projet (`npx arbitr init`, puis `npx arbitr` ou `npx arbitr mcp` via `.mcp.json`). Le README décrit le fonctionnement côté utilisateur.
 
-## Organisation
+Prototype en développement, sans données réelles (jeux de données factices) : ce qui devient obsolète se supprime (code, colonnes par une nouvelle migration, anciens formats lus), sans compatibilité.
 
-- `server/worker.js` : API et MCP, au format Worker (`fetch(req, env)`, `env.DB` compatible D1). `agentInstructions` contient les consignes envoyées aux agents à l'initialisation MCP.
+## Code
+
+- `server/worker.js` : API et MCP, au format Worker (`fetch(req, env)`, `env.DB` compatible D1). Un seul projet par instance, celui du dépôt (`env.PROJECT`) : ni route ni outil MCP n'a de paramètre `project`.
+  - `agentInstructions` : consignes envoyées aux agents à l'initialisation MCP.
+  - `cardRules` : rédaction des cartes et réponses aux questions, commun aux agents et au runner (analyse d'une source). Une règle sur les cartes s'écrit là, pas dans un seul des deux.
+  - `properties()` : propriétés d'une carte, validées avec les listes de `arbitr.config.json` (`env.SETTINGS`).
 - `public/` : interface en JavaScript sans framework, embarquée dans `dist/server/index.js` par `scripts/build.mjs`.
-- `cli/` : commandes `arbitr` (init, ui, mcp), serveur local, synchronisation du wiki avec `docs/arbitr/`, runner.
-- `cli/feedback.mjs` : retours sur arbitr (outil MCP `report_arbitr_feedback`, bouton « Retour ») publiés en issues dans le dépôt de `package.json` (`bugs`), avec `gh`, sinon par un lien pré-rempli.
-- `cli/runner.mjs` : exécute les travaux lancés depuis l'interface (vérification du code, commentaire IA d'une carte, hypothèse IA d'une question, sources déposées dans l'interface : transcription d'un PDF et cartes proposées, création de tickets) avec `claude -p`, en limitant strictement les outils autorisés.
-- `drizzle/` : migrations SQL numérotées, séparées par `--> statement-breakpoint`, appliquées au démarrage. `0000_schema.sql` est le schéma complet ; une évolution s'ajoute en nouvelle migration, sans modifier les précédentes. Toujours lister les colonnes dans les `INSERT`.
-- Carte : `category` (type : Fonctionnalité, Règle métier, Décision projet, Glossaire), `maturity` (Réflexion, Décidé, Implémenté), `priority`, `stakeholders` (JSON), `scope`, `delivery` (seulement si « Inclus »), `tags` (JSON, thèmes libres normalisés par `tagList()`, pour tous les types ; les agents réutilisent ceux du wiki, `knownTags()`). Les propriétés dépendent du type (`typeProps`, dans `server/worker.js` et `public/app.js`) ; celles qui ne s'appliquent pas restent vides. Sortie d'une pile : wiki, wiki + ticket ou écartée. Un ticket (`ticket_exports`) part d'une fiche (`entry`) « Décidé » : c'est une demande de création, traitée aussitôt par le runner (ou un agent), puis la fiche garde son lien (`entries.external_ticket`). Pas de page Tickets : tout se passe dans la fiche, destination comprise. Une fiche a au plus un ticket. Listes paramétrables dans `arbitr.config.json` (`env.SETTINGS`), validées par `properties()` dans `server/worker.js`.
-- Identifiants courts : `entries.ref` (`WIKI-<n>`, attribué par `numberEntries()` à l'entrée dans le wiki, sauf glossaire, jamais changé) et `questions.ref` (`Q-<n>`). Le numéro écrit dans la fiche Markdown (`ref:`) fait foi ; deux fiches au même numéro après une fusion git : la plus petite par id le garde, l'autre est renumérotée.
-- Archivage : `proposals.archived_at` et `archive_reason` suivent la version de la fiche ; archiver ou restaurer (`archiveFiche()`, origine de révision `archive` / `restore`) crée une révision au même contenu. Une fiche archivée reste publiée (`entries.wiki=1`) mais n'accepte ni mise à jour, ni ticket, ni vérification. Dans le fichier Markdown : `archivee:` et `motif_archivage:` en en-tête (absents : en vigueur), ligne lisible sous le titre, ignorée à la lecture.
-- Commentaires (`comments`) : fil d'une carte (`proposal`) ou d'une fiche (`entry`), par un humain (`author` : `me()`) ou un agent (`agent=1`, outil MCP `add_comment`, sans autorisation), sans révision. Ils remplacent la note d'arbitrage (`proposals.comment`, gardée pour les anciennes versions). Ceux d'une carte rejoignent sa fiche quand elle entre dans le wiki ; ceux d'une fiche sont écrits dans son fichier Markdown (section `## Commentaires`, chaque commentaire marqué `<!-- arbitr-commentaire id=… -->`), fusionnés par identifiant entre postes (pour un même identifiant, le fichier fait foi). Le runner et les tickets reçoivent le fil (`threadOf()`). Journal : onglet Commentaires, et compteur des nouveaux des autres sur l'entrée Journal.
-- Question ouverte (`questions`) : pas une carte. Origine (`asked_by` : partie prenante ou « Agent ») et destinataire (`asked_to`), ouverte depuis l'interface, par `open_questions` ou par le runner (`questions` de `report_source_analysis`), sans arbitrage. Une réponse la clôt et crée une source analysée par le runner (cartes proposées). Une source analysée par le runner peut aussi y répondre (`answers` de `report_source_analysis`, colonnes `proposed_*`) : réponse proposée, confirmée ou écartée par un humain (`/api/questions/proposed`) ; confirmée, la question est close avec cette source, sans nouvelle analyse.
-- Un seul projet par instance : celui du dépôt, fourni par le CLI (`env.PROJECT`). Les routes et les outils MCP n'ont pas de paramètre `project`.
-- Wiki et réflexion : le wiki ne contient que le décidé (« Décidé », « Implémenté », glossaire) ; une fiche « Réflexion » est publiée (`entries.wiki=1`) mais rangée à part : page « En réflexion » (`isReflection` dans `public/app.js`), dossier `docs/arbitr/reflexion/` (`ficheFolder` dans `cli/wiki-files.mjs`), status « en réflexion » dans `read_wiki`, ni ticket ni vérification du code. Une question peut porter sur une fiche (`questions.entry`).
-- Données d'un projet : `.arbitr/` (base locale, non versionnée) et `docs/arbitr/*.md` (wiki publié, versionné, fait foi après git). Ce qui doit être vu par toute l'équipe passe par ces fichiers : l'historique d'une fiche se lit dans git (`cli/wiki-history.mjs`, `env.HISTORY`), la référence du ticket exporté est dans l'en-tête (`entries.external_ticket`).
+- `cli/` : commandes `arbitr` (init, ui, mcp) et serveur local.
+  - `cli/wiki-files.mjs` : synchronisation avec `docs/arbitr/` (fiches, commentaires, questions, index).
+  - `cli/wiki-history.mjs` : historique d'une fiche lu dans git (`env.HISTORY`).
+  - `cli/runner.mjs` : travaux lancés depuis l'interface (vérification du code, commentaire IA d'une carte, hypothèse IA d'une question, source déposée : transcription d'un PDF, lecture d'un lien, cartes proposées ; création de tickets), avec `claude -p` et des outils strictement limités.
+  - `cli/feedback.mjs` : retours sur arbitr (outil MCP `report_arbitr_feedback`, bouton « Retour »), publiés en issues dans le dépôt de `package.json` (`bugs`) avec `gh`, sinon par un lien pré-rempli.
+- `drizzle/` : migrations SQL numérotées, séparées par `--> statement-breakpoint`, appliquées au démarrage. `0000_schema.sql` est le schéma de départ ; une évolution s'ajoute en nouvelle migration, sans modifier les précédentes. Toujours lister les colonnes dans les `INSERT`.
+
+## Modèle
+
+- **Carte** (`proposals`) : `category` (Fonctionnalité, Règle métier, Décision projet, Glossaire), `maturity` (Réflexion, Décidé, Implémenté), `priority`, `stakeholders` (JSON), `scope`, `delivery` (seulement si « Inclus »), `tags` (JSON, normalisés par `tagList()`, réutilisés du wiki par les agents : `knownTags()`). Les propriétés dépendent du type (`typeProps`, dans `server/worker.js` et `public/app.js`) ; les autres restent vides.
+- **Sortie d'une carte** (`outcome` de `/api/review`) : `wiki`, `ticket` (wiki + ticket), `rejected` ou `pending` (brouillon). Validée, elle devient une fiche ou la révision suivante de la fiche qu'elle cible (`target`, `base_rev`).
+- **Fiche** (`entries`) : sa version courante est une carte (`entries.proposal`), chaque version une révision (`revisions`, origine `arbitrage`, `wiki`, `direct`, `repo`, `archive`, `restore`).
+- **Wiki et réflexion** : le wiki ne contient que le décidé (« Décidé », « Implémenté », glossaire). Une fiche « Réflexion » est publiée (`entries.wiki=1`) mais rangée à part : page « En réflexion » (`isReflection`), dossier `docs/arbitr/reflexion/` (`ficheFolder`), status « en réflexion » dans `read_wiki`. Ni ticket ni vérification du code.
+- **Archivage** : `proposals.archived_at` et `archive_reason` suivent la version de la fiche ; archiver ou restaurer (`archiveFiche()`) crée une révision au même contenu. Une fiche archivée reste publiée mais n'accepte ni mise à jour, ni ticket, ni vérification.
+- **Identifiants** : `WIKI-<n>` (`entries.ref`, attribué par `numberEntries()` à l'entrée dans le wiki, sauf glossaire) et `Q-<n>` (`questions.ref`, `numberQuestions()`). Le numéro écrit dans le fichier fait foi ; deux numéros identiques après une fusion git : la plus petite par id le garde, l'autre est renumérotée.
+- **Source** (`sources`) : document déposé (texte au-delà de 128 Kio dans `transcript_parts`), éventuellement document clé. Les agents la lisent avec `list_sources` et `read_source` (par tranches).
+- **Vérification du code** : portée par la carte (`check_code`, `code_status`, `code_comment`). Une révision qui ne touche ni titre, ni contenu, ni type reprend le constat (`keptCheck`).
+- **Ticket** (`ticket_exports`) : part d'une fiche « Décidé », une au plus par fiche. C'est une demande de création, traitée aussitôt par le runner (ou un agent) ; la fiche garde ensuite son lien (`entries.external_ticket`). Pas de page Tickets : tout se passe dans la fiche, destination comprise.
+- **Commentaires** (`comments`) : fil d'une carte (`proposal`) ou d'une fiche (`entry`), par un humain (`author` : `me()`) ou un agent (`agent=1`, `add_comment`), sans révision. Ceux d'une carte rejoignent sa fiche quand elle entre dans le wiki. Le runner et les tickets reçoivent le fil (`threadOf()`).
+- **Question** (`questions`) : pas une carte, pas d'arbitrage. Origine (`asked_by` : partie prenante ou « Agent »), destinataire (`asked_to`), fiche concernée facultative (`entry`). Ouverte depuis l'interface, par `open_questions` ou par le runner. Une réponse la clôt et crée une source, analysée par le runner. Une source peut aussi proposer une réponse (`answers` de `submit_proposals` ou de `report_source_analysis`, `proposeAnswers()`, colonnes `proposed_*`), confirmée ou écartée par un humain. Décider ou archiver une fiche classe sans suite les questions choisies (`drop_questions`, `droppedQuestions()`) ; une fiche archivée ne reçoit plus de question.
+
+## Partagé ou local
+
+- `docs/arbitr/` (versionné, fait foi après git) : ce que toute l'équipe doit voir.
+  - Fiches, une par fichier ; dossier `reflexion/` pour les fiches en réflexion. En-tête : `ref`, `revision`, propriétés, `archivee` / `motif_archivage`, `ticket`. Lignes lisibles sous le titre (archivée, en réflexion), ignorées à la lecture. Une retouche à la main devient une carte « Modifiée dans le dépôt ».
+  - Commentaires d'une fiche, à la fin de son fichier (`## Commentaires`, marqueur `<!-- arbitr-commentaire id=… -->`), fusionnés par identifiant entre postes.
+  - Questions, une par fichier dans `questions/` (`renderQuestion()` / `parseQuestion()`), révision suivie par `questions.synced_rev`. Le fichier fait foi sans arbitrage, sauf révision locale pas encore écrite.
+  - Index `README.md` du wiki, de `reflexion/` et de `questions/`.
+- `.arbitr/` (base locale, non versionnée) : le travail d'arbitrage de chacun. Sources, cartes à trancher ou écartées, tickets pas encore exportés, vérifications du code, commentaires et hypothèses IA, réponses proposées, journal.
 
 ## Travailler
 
 - Node 22.13+ et aucune dépendance.
 - `npm test` : build puis tests. À lancer après chaque modification. `scripts/test-env.mjs` monte un projet en mémoire.
-- Projet d'essai : `../portail-client`, qui dépend d'arbitr par `file:../arbitr`. Après un changement : `npm run build` ici, puis relancer `npx arbitr` là-bas.
+- Projet d'essai : `../portail-client`, qui dépend d'arbitr par `file:../arbitr`. Pour voir un changement sans toucher à l'instance de l'utilisateur : skill `essai-portail-client` (copie du projet, autre port). Pour l'utilisateur : `npm run build` ici, puis relancer `npx arbitr` là-bas.
+
+## Ajouter ou modifier une fonctionnalité
+
+Passer en revue, et dire dans le compte rendu ce qui ne s'applique pas :
+
+- **Serveur** : route API et outil MCP (schéma, description) ; mêmes contrôles des deux côtés.
+- **Agents** : `agentInstructions`, `cardRules`, prompts du runner (`cli/runner.mjs`) ; un agent MCP et le runner doivent pouvoir faire la même chose.
+- **États** : fiche en réflexion, archivée, glossaire (sans maturité ni identifiant), carte de mise à jour (`target`) ou retouche du dépôt (`origin` `repo`) ; question ouverte, répondue, sans suite.
+- **Partage** : partagé par git (`cli/wiki-files.mjs`, format lisible, fusion entre postes) ou local à `.arbitr/` ; le dire dans le README.
+- **Interface** : vues concernées (arbitrage, wiki, réflexion, questions, partie prenante, journal), raccourcis clavier, boutons proposés seulement quand l'action est permise.
+- **Données** : nouvelle migration ; ce qui devient obsolète se supprime.
+- **Recoupement** : ce que rend un agent (références, citations, liens) est vérifié côté serveur.
+- **Documentation** : README (fonctionnement), CLAUDE.md (modèle, emplacements), consignes des agents.
+- **Tests** : le cas nominal, les refus et les états ci-dessus.
 
 ## Conventions
 

@@ -52,7 +52,7 @@ test("runner : réservation, renouvellement, échec, rapport et relance", async 
 
   // Une vérification demandée sur une carte en attente ne change pas sa décision.
   const pending = await card(b.id);
-  await call("/api/review", { ...pending, status: "approved", wiki: true, ticket: false });
+  await call("/api/review", { ...pending, outcome: "wiki" });
   assert.equal((await card(b.id)).check_code, 1);
 });
 

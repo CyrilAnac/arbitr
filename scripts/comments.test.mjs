@@ -17,7 +17,7 @@ test("commentaires : fil d'une carte puis de sa fiche, par un humain ou un agent
   await call("/api/comments", { proposal: card.id, body: " " }, 400);
   await tool("add_comment", { card: other.id, text: "Doublon probable avec l'autre carte." });
   card = (await state()).proposals.find((x) => x.id === card.id);
-  await call("/api/review", { ...card, status: "approved", wiki: true, ticket: false, maturity: "Décidé", add_comment: "Validé en atelier." });
+  await call("/api/review", { ...card, outcome: "wiki", maturity: "Décidé", add_comment: "Validé en atelier." });
   await call("/api/comments", { proposal: card.id, body: "Trop tard." }, 409);
   const s = await state();
   const entry = s.entries.find((e) => e.id === card.id);
@@ -59,8 +59,8 @@ test("commentaires : fil d'une carte puis de sa fiche, par un humain ou un agent
   // Le runner (vérification du code) reçoit le fil.
   await call("/api/checks/request", { id: card.id });
   const [check] = await tool("list_pending_code_checks", {});
-  assert.match(check.review_note, /^Cyril : À confirmer avec le client\.\nCyril : Validé en atelier\.\n/);
-  assert.match(check.review_note, /Agent : Test\.$/);
+  assert.match(check.comments, /^Cyril : À confirmer avec le client\.\nCyril : Validé en atelier\.\n/);
+  assert.match(check.comments, /Agent : Test\.$/);
 });
 
 function repo() {
@@ -97,7 +97,7 @@ test("commentaires dans le dépôt : publiés dans la fiche, fusionnés entre po
     points: [{ title: "Clôture", body: "Seul le responsable clôture.", category: "Règle métier", quote: "Seul le responsable clôture." }],
   });
   const [card] = (await a.state()).proposals;
-  await a.post("/api/review", { ...card, status: "approved", wiki: true, ticket: false, maturity: "Décidé", add_comment: "Validé.\n\nVoir le devis." });
+  await a.post("/api/review", { ...card, outcome: "wiki", maturity: "Décidé", add_comment: "Validé.\n\nVoir le devis." });
   await a.sync();
   let file = a.read("cloture.md");
   assert.match(
@@ -146,34 +146,4 @@ test("commentaires dans le dépôt : publiés dans la fiche, fusionnés entre po
   assert.equal(await a.sync(), 0);
   assert.equal((await a.state()).comments.length, 4);
 
-  // Fiche écrite par une version antérieure : sa note d'arbitrage devient un commentaire.
-  writeFileSync(
-    join(a.dir, "ancienne.md"),
-    [
-      "---",
-      "arbitr: ancienne-fiche",
-      "revision: 1",
-      'categorie: "Règle métier"',
-      'maturite: "Décidé"',
-      'source: "Atelier"',
-      "---",
-      "",
-      "# Ancienne",
-      "",
-      "Une règle.",
-      "",
-      "**Source :** Atelier",
-      "",
-      "**Note d'arbitrage :** Ligne 1",
-      "ligne 2",
-      "",
-    ].join("\n"),
-  );
-  await a.sync();
-  const old = (await a.state()).comments.filter((c) => c.entry === "ancienne-fiche");
-  assert.deepEqual(old.map((c) => [c.id, c.author, c.body, c.created]), [["note-ancienne-fiche", "", "Ligne 1\nligne 2", ""]]);
-  const rewritten = a.read("ancienne.md");
-  assert.doesNotMatch(rewritten, /\*\*Note d'arbitrage :\*\*/);
-  assert.match(rewritten, /## Commentaires\n\n\*\*Note d'arbitrage\*\* <!-- arbitr-commentaire id=note-ancienne-fiche -->\n\nLigne 1\nligne 2\n$/);
-  assert.equal(await a.sync(), 0);
 });

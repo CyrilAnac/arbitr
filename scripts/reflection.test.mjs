@@ -31,7 +31,7 @@ async function setup(t) {
       points: [{ title, body: title + ".", category: "Règle métier", quote }],
     });
     const card = (await state()).proposals.find((x) => x.title === title && x.status === "pending");
-    await post("/api/review", { ...card, status: "approved", wiki: true, ticket: false, maturity });
+    await post("/api/review", { ...card, outcome: "wiki", maturity });
     return (await state()).entries.find((e) => e.title === title);
   }
   return { root, p, post, state, dir, read, sync, fiche };

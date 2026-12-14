@@ -16,7 +16,6 @@ import { join } from "node:path";
 import { slug } from "./project.mjs";
 
 const yaml = (v) => JSON.stringify(String(v ?? ""));
-const noteLabel = "**Note d'arbitrage :** ";
 // Ligne lisible sous le titre d'une fiche archivée (l'en-tête fait foi).
 const archiveLabel = "**Fiche archivée";
 // Ligne sous le titre d'une fiche en réflexion.
@@ -47,10 +46,8 @@ const wikiRef = (n) => (n ? "WIKI-" + n : "");
 // fichier fait foi).
 const commentsTitle = "## Commentaires";
 const commentMark = /^\*\*(.*?)\*\*.*<!-- arbitr-commentaire (.*?) -->\s*$/;
-// Auteur vide : note d'arbitrage d'une version antérieure (sans date), sinon sans nom.
-const legacyNote = "Note d'arbitrage",
-  noName = "Sans nom";
-const authorLabel = (c) => c.author || (c.created ? noName : legacyNote);
+const noName = "Sans nom";
+const authorLabel = (c) => c.author || noName;
 const byDate = (a, b) => (a.created || "").localeCompare(b.created || "") || a.id.localeCompare(b.id);
 function renderComments(list) {
   if (!list?.length) return [];
@@ -97,7 +94,7 @@ function parseComments(lines) {
       const author = m[1].trim();
       list.push({
         id: attrs.id,
-        author: author === (created ? noName : legacyNote) ? "" : author,
+        author: author === noName ? "" : author,
         agent: attrs.agent === true,
         created,
         rev: /^\d+$/.test(attrs.rev || "") ? Number(attrs.rev) : null,
@@ -157,7 +154,6 @@ export function render(e) {
   return lines.join("\n");
 }
 
-const legacyTypes = { "Décision métier": "Règle métier" };
 // Propriétés sans objet selon le type (voir typeProps dans server/worker.js).
 const unused = {
   "Décision projet": ["scope", "delivery"],
@@ -174,7 +170,8 @@ const normalTags = (list) => [
   ),
 ].slice(0, 10);
 // Lecture tolérante : une fiche retouchée à la main reste lisible.
-export function parse(text) {
+// En-tête d'un fichier (meta) et la suite (rest) ; null sans en-tête.
+function frontMatter(text) {
   const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
   if (!m) return null;
   const meta = {};
@@ -188,7 +185,11 @@ export function parse(text) {
       } catch {}
     meta[line.slice(0, i).trim()] = v;
   }
-  if (!meta.arbitr) return null;
+  return { meta, rest: m[2] };
+}
+export function parse(text) {
+  const meta = frontMatter(text)?.meta;
+  if (!meta?.arbitr) return null;
   // Commentaires : tout ce qui suit leur titre ; head : le fichier sans eux.
   const all = text.split("\n"),
     start = commentsStart(all.map((l) => l.replace(/\r$/, ""))),
@@ -198,39 +199,30 @@ export function parse(text) {
   const t = lines.findIndex((l) => l.startsWith("# "));
   const rest = lines.slice(t + 1).filter((l) => !l.startsWith(archiveLabel) && !l.startsWith(reflectionLabel));
   const q = rest.findIndex((l) => l.startsWith(">"));
-  const n = rest.findIndex((l) => l.startsWith(noteLabel));
   const sl = rest.findIndex((l) => l.startsWith(sourceLabel));
-  const bodyEnd = [q, n, sl].filter((i) => i >= 0).reduce((a, b) => Math.min(a, b), rest.length);
+  const bodyEnd = [q, sl].filter((i) => i >= 0).reduce((a, b) => Math.min(a, b), rest.length);
   const quoteLines = [];
   for (let i = q; q >= 0 && i < rest.length && rest[i].startsWith(">"); i++)
     quoteLines.push(rest[i].replace(/^> ?/, ""));
   if (quoteLines.length > 1 && quoteLines.at(-1).startsWith("— ")) quoteLines.pop();
-  // Note d'arbitrage d'une version antérieure : dernier élément du fichier.
-  const legacy = n >= 0 ? [rest[n].slice(noteLabel.length), ...rest.slice(n + 1)].join("\n").trim() : "";
-  if (legacy && !comments.some((c) => c.id === "note-" + meta.arbitr))
-    comments.unshift({ id: "note-" + meta.arbitr, author: "", agent: false, created: "", rev: null, body: legacy });
   const fiche = {
     id: meta.arbitr,
     ref: /^WIKI-\d+$/i.test(meta.ref || "") ? Number(meta.ref.slice(5)) : undefined,
     revision: Number(meta.revision),
     title: t >= 0 ? lines[t].slice(2).trim() : "",
     body: rest.slice(0, bodyEnd).join("\n").trim(),
-    // Types d'une version antérieure.
-    category: legacyTypes[meta.categorie] ?? meta.categorie,
-    // Propriété absente (fiche d'une version antérieure) : celle de la base.
-    // « Prêt à implémenter » (version antérieure) se lit « Décidé ».
-    maturity: meta.maturite === "Prêt à implémenter" ? "Décidé" : meta.maturite,
+    category: meta.categorie,
+    // Propriété absente du fichier : celle de la base.
+    maturity: meta.maturite,
     priority: meta.priorite,
     stakeholders: meta.parties === undefined ? undefined : parties(meta.parties),
     // Absents : aucun tag. Une ligne « tags: a, b » écrite à la main se lit aussi.
     tags: normalTags(Array.isArray(meta.tags) ? meta.tags : typeof meta.tags === "string" ? meta.tags.split(",") : []),
-    scope: meta.perimetre === "Hors devis" ? "Non inclus" : meta.perimetre,
-    delivery: meta.livraison ?? meta.version,
+    scope: meta.perimetre,
+    delivery: meta.livraison,
     source: meta.source,
     url: meta.lien || "",
     quote: quoteLines.join("\n"),
-    // Pour l'historique des versions antérieures (elle est aussi dans comments).
-    comment: legacy,
     comments,
     head,
     // Absent : fiche en vigueur.
@@ -241,7 +233,7 @@ export function parse(text) {
         ? { tool: meta.ticket.outil, ref: meta.ticket.reference, url: meta.ticket.lien || "", at: meta.ticket.date }
         : null,
   };
-  // Propriété sans objet pour le type (fiche écrite avant) : ignorée.
+  // Propriété sans objet pour le type (écrite à la main) : ignorée.
   for (const k of unused[fiche.category] ?? []) fiche[k] = undefined;
   return fiche;
 }
@@ -303,7 +295,7 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
   const dir = join(root, config.wiki);
   mkdirSync(dir, { recursive: true });
   const { fiches, names } = readFiches(dir);
-  const { entries, edits } = await json(await call("/api/repo/state"));
+  const { entries, edits, questions } = await json(await call("/api/repo/state"));
   const ops = [],
     writes = [],
     removes = [],
@@ -380,8 +372,8 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
         writes.push(e);
       continue;
     }
-    // Même contenu dans un autre format (fiche écrite par une version
-    // antérieure) : on réécrit le fichier, sans retouche à arbitrer.
+    // Même contenu, autrement écrit (en-tête remis en forme à la main) : on
+    // réécrit le fichier, sans retouche à arbitrer.
     if (sameFields(e, f) && !open.length) {
       writes.push(e);
       continue;
@@ -401,13 +393,19 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
       if (f.comments.length) commentOps.push({ op: "comments", id: f.id, comments: f.comments });
     }
   ops.push(...commentOps);
+  // Questions, après les fiches (une question peut porter sur une fiche adoptée).
+  const qdir = join(dir, questionsDir),
+    shared = questionPlan(qdir, questions);
+  ops.push(...shared.ops);
+  again ||= shared.again;
 
   let renumbered = 0;
   if (ops.length) {
     const r = await json(await call("/api/repo/apply", { ops }));
-    for (const e of r.errors) log("Fiche " + (e.id || "?") + " ignorée :", e.error);
+    for (const e of r.errors) log((e.op?.startsWith("question") ? "Question " : "Fiche ") + (e.id || "?") + " ignorée :", e.error);
     renumbered = r.renumbered;
   }
+  writeQuestions(qdir, shared);
   for (const file of removes) {
     rmSync(join(dir, file), { force: true });
     names.delete(file);
@@ -440,18 +438,23 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
       .filter((x) => x.file.startsWith(reflectionDir + "/"))
       .map((x) => ({ ...x, file: x.file.slice(reflectionDir.length + 1) }));
   const pending = reflectionFiles.filter((x) => !x.e.archived_at).length;
+  const current = shared.ops.length ? (await json(await call("/api/repo/state"))).questions : questions;
+  const opened = current.filter((q) => q.status === "open").length;
   let indexes = writeIndex(
     dir,
     "Wiki du projet",
     wikiFiles,
     "Aucune fiche validée.",
-    reflectionFiles.length
-      ? [
-          `Les fiches en réflexion (${pending}), où rien n'est encore décidé, sont rangées à part : [${reflectionDir}/README.md](${reflectionDir}/README.md).`,
-          "",
-        ]
-      : [],
+    [
+      ...(reflectionFiles.length
+        ? [`Les fiches en réflexion (${pending}), où rien n'est encore décidé, sont rangées à part : [${reflectionDir}/README.md](${reflectionDir}/README.md).`, ""]
+        : []),
+      ...(current.length
+        ? [`Les questions du projet (${opened} ouverte${opened > 1 ? "s" : ""}) : [${questionsDir}/README.md](${questionsDir}/README.md).`, ""]
+        : []),
+    ],
   );
+  indexes += writeQuestionIndex(qdir, current, shared.names);
   const reflectionIndex = join(dir, reflectionDir, "README.md");
   if (reflectionFiles.length)
     indexes += writeIndex(join(dir, reflectionDir), "Fiches en réflexion", reflectionFiles, "", [
@@ -462,9 +465,197 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
     rmSync(reflectionIndex);
     indexes++;
   }
-  const done = ops.length + writes.length + removes.length + indexes;
+  const done = ops.length + writes.length + removes.length + shared.writes.length + indexes;
   // Fiches (re)numérotées par le serveur : un second passage réécrit leurs fichiers.
   return (renumbered || again) && depth < 2 ? done + (await run({ root, config, call }, log, depth + 1)) : done;
+}
+
+// Questions : une par fichier dans questions/, avec leur index. Partagées par
+// git comme les fiches, sans arbitrage : le fichier fait foi dès qu'il diffère
+// de la base, sauf si la base a une révision pas encore écrite. L'hypothèse IA
+// et la réponse proposée restent locales.
+export const questionsDir = "questions";
+const questionStatus = { open: "ouverte", answered: "répondue", dropped: "sans suite" };
+// Ligne lisible sous le titre (l'en-tête fait foi) et titre de la réponse.
+const ficheLine = "**Fiche concernée :** ";
+const answerTitle = "## Réponse";
+const oneLine = (t) => String(t).replace(/\s*\n\s*/g, " ").trim();
+// q : question de /api/repo/state.
+export function renderQuestion(q) {
+  const lines = ["---", "arbitr: " + q.id];
+  if (q.ref) lines.push("ref: Q-" + q.ref);
+  lines.push("revision: " + q.revision, "statut: " + yaml(questionStatus[q.status]));
+  if (q.asked_by) lines.push("origine: " + yaml(q.asked_by));
+  if (q.asked_to) lines.push("destinataire: " + yaml(q.asked_to));
+  if (q.priority) lines.push("priorite: " + yaml(q.priority));
+  if (q.entry) lines.push("fiche: " + yaml(q.entry));
+  if (q.source_title) lines.push("source: " + yaml(q.source_title));
+  if (q.source_url) lines.push("lien: " + yaml(q.source_url));
+  lines.push("creee: " + yaml(q.created));
+  if (q.status === "answered") lines.push("repondue: " + yaml(q.answered_at));
+  lines.push("---", "", "# " + oneLine(q.title), "");
+  if (q.entry) lines.push(ficheLine + (q.entry_ref ? wikiRef(q.entry_ref) + " · " : "") + oneLine(q.entry_title || q.entry), "");
+  if (q.body) lines.push(q.body, "");
+  if (q.quote) lines.push(...q.quote.split("\n").map((l) => "> " + l), ...(q.source_title ? ["> — " + q.source_title] : []), "");
+  if (q.status === "answered") lines.push(answerTitle, "", q.answer, "");
+  return lines.join("\n");
+}
+export function parseQuestion(text) {
+  const fm = frontMatter(text);
+  if (!fm?.meta.arbitr || fm.meta.arbitr === "index") return null;
+  const { meta } = fm,
+    lines = fm.rest.split(/\r?\n/),
+    t = lines.findIndex((l) => l.startsWith("# "));
+  let rest = lines.slice(t + 1).filter((l) => !l.startsWith(ficheLine));
+  const a = rest.findIndex((l) => l.trim() === answerTitle);
+  const answer = a >= 0 ? rest.slice(a + 1).join("\n").trim() : "";
+  if (a >= 0) rest = rest.slice(0, a);
+  const q = rest.findIndex((l) => l.startsWith(">"));
+  const quote = [];
+  for (let i = q; q >= 0 && i < rest.length && rest[i].startsWith(">"); i++) quote.push(rest[i].replace(/^> ?/, ""));
+  if (quote.length > 1 && quote.at(-1).startsWith("— ")) quote.pop();
+  return {
+    id: String(meta.arbitr),
+    ref: /^Q-\d+$/i.test(meta.ref || "") ? Number(meta.ref.slice(2)) : undefined,
+    revision: Number(meta.revision),
+    status: meta.statut,
+    title: t >= 0 ? lines[t].slice(2).trim() : "",
+    body: (q >= 0 ? rest.slice(0, q) : rest).join("\n").trim(),
+    asked_by: meta.origine || "",
+    asked_to: meta.destinataire || "",
+    priority: meta.priorite || "",
+    entry: meta.fiche || null,
+    source: meta.source || "",
+    url: meta.lien || "",
+    quote: quote.join("\n"),
+    created: meta.creee || "",
+    answered_at: meta.repondue || "",
+    answer,
+  };
+}
+// La question de la base (q) et celle du fichier (f) disent la même chose.
+const sameQuestion = (q, f) =>
+  oneLine(q.title) === f.title &&
+  (q.body || "") === f.body &&
+  (q.asked_by || "") === f.asked_by &&
+  (q.asked_to || "") === f.asked_to &&
+  (q.priority || "") === f.priority &&
+  questionStatus[q.status] === f.status &&
+  (q.status !== "answered" || ((q.answer || "") === f.answer && (q.answered_at || "") === f.answered_at)) &&
+  (q.entry || null) === f.entry &&
+  (q.source_title || "") === f.source &&
+  (q.quote || "") === f.quote &&
+  (q.created || "") === f.created &&
+  (f.ref === undefined || f.ref === q.ref);
+// Opérations sur la base et fichiers à écrire, d'après les fichiers du dossier.
+function questionPlan(qdir, questions) {
+  const files = new Map(),
+    names = new Map();
+  let list = [];
+  try {
+    list = readdirSync(qdir);
+  } catch {}
+  for (const name of list) {
+    if (!name.endsWith(".md") || name === "README.md") continue;
+    const text = readFileSync(join(qdir, name), "utf8"),
+      f = parseQuestion(text);
+    if (!f) continue;
+    files.set(f.id, { ...f, file: name, text });
+    names.set(name, f.id);
+  }
+  const ops = [],
+    writes = [],
+    known = new Set();
+  let again = false;
+  // Numéro du fichier, sauf s'il est déjà pris par une question au plus petit id.
+  const refOf = (x) => files.get(x.id)?.ref ?? x.ref;
+  for (const q of questions) {
+    known.add(q.id);
+    const f = files.get(q.id);
+    // Révision plus récente reçue par git : elle l'emporte.
+    if (f && q.synced_rev != null && f.revision > q.synced_rev && f.revision >= q.revision) {
+      ops.push({ op: "question", question: f });
+      again = true;
+      continue;
+    }
+    // Question ouverte, modifiée, répondue ou classée ici : on l'écrit.
+    if (q.synced_rev == null || q.revision > q.synced_rev) {
+      writes.push(q);
+      ops.push({ op: "question-synced", id: q.id, rev: q.revision });
+      continue;
+    }
+    if (!f) {
+      ops.push({ op: "question-removed", id: q.id });
+      continue;
+    }
+    const taken = f.ref !== undefined && f.ref !== q.ref && questions.some((o) => o.id < q.id && refOf(o) === f.ref);
+    const file = taken ? { ...f, ref: q.ref } : f;
+    // Retouche à la main, ou numéro changé ailleurs : le fichier fait foi.
+    if (!sameQuestion(q, file)) {
+      ops.push({ op: "question", question: file });
+      again = true;
+    } else if (renderQuestion(q) !== f.text) writes.push(q);
+  }
+  for (const f of files.values())
+    if (!known.has(f.id)) {
+      ops.push({ op: "question", question: f });
+      again = true;
+    }
+  return { ops, writes, again, files, names };
+}
+function writeQuestions(qdir, { writes, files, names }) {
+  for (const q of writes) {
+    const old = files.get(q.id)?.file;
+    if (old) names.delete(old);
+    let name = slug(q.title) + ".md",
+      n = 2;
+    while ((names.has(name) && names.get(name) !== q.id) || name === "README.md") name = slug(q.title) + "-" + n++ + ".md";
+    if (old && old !== name) rmSync(join(qdir, old), { force: true });
+    mkdirSync(qdir, { recursive: true });
+    writeFileSync(join(qdir, name), renderQuestion(q));
+    names.set(name, q.id);
+  }
+}
+// Index des questions : ouvertes par destinataire, puis répondues et classées
+// sans suite. Rend 1 s'il a changé.
+function writeQuestionIndex(qdir, questions, names) {
+  const fileOf = new Map([...names].map(([file, id]) => [id, file]));
+  const listed = questions.filter((q) => fileOf.has(q.id));
+  const path = join(qdir, "README.md");
+  if (!listed.length) {
+    if (!existsSync(path)) return 0;
+    rmSync(path);
+    return 1;
+  }
+  const item = (q, more = "") =>
+    "- " + (q.ref ? "Q-" + q.ref + " · " : "") + `[${oneLine(q.title)}](${fileOf.get(q.id)})` +
+    (q.entry ? " · fiche " + (wikiRef(q.entry_ref) || oneLine(q.entry_title || q.entry)) : "") + more;
+  const byRef = (a, b) => (a.ref ?? 0) - (b.ref ?? 0);
+  const index = ["---", "arbitr: index", "---", "", "# Questions", ""];
+  const open = listed.filter((q) => q.status === "open").sort(byRef);
+  if (open.length) {
+    index.push("## Ouvertes", "");
+    for (const to of [...new Set(open.map((q) => q.asked_to || ""))].sort((a, b) => (!a) - (!b) || a.localeCompare(b, "fr"))) {
+      index.push("### " + (to ? "Pour : " + to : "Destinataire à définir"), "");
+      for (const q of open.filter((x) => (x.asked_to || "") === to)) index.push(item(q, q.priority ? " · " + q.priority : ""));
+      index.push("");
+    }
+  }
+  for (const [status, title] of [["answered", "Répondues"], ["dropped", "Sans suite"]]) {
+    const items = listed.filter((q) => q.status === status).sort(byRef);
+    if (!items.length) continue;
+    index.push("## " + title, "");
+    for (const q of items) index.push(item(q, status === "answered" ? " — répondue le " + frenchDay(q.answered_at) : ""));
+    index.push("");
+  }
+  const text = index.join("\n");
+  let current = null;
+  try {
+    current = readFileSync(path, "utf8");
+  } catch {}
+  if (current === text) return 0;
+  writeFileSync(path, text);
+  return 1;
 }
 
 // Index d'un dossier de fiches : par type, puis les archivées. Rend 1 s'il a changé.

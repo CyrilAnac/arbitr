@@ -62,8 +62,8 @@ test("propriétés d'une carte : valeurs des paramètres, livraison seulement si
 
   // Une valeur retirée des paramètres reste acceptée sur la carte qui la porte.
   env.SETTINGS.set({ priorities: ["Haute", "Basse"], stakeholders: ["Client"] });
-  await call("/api/review", { ...exp, status: "pending", wiki: true, ticket: false });
-  await call("/api/review", { ...rel, status: "pending", priority: "P1", wiki: true, ticket: false }, 400);
+  await call("/api/review", { ...exp, outcome: "pending" });
+  await call("/api/review", { ...rel, outcome: "pending", priority: "P1" }, 400);
 
   // Le schéma MCP propose les valeurs des paramètres.
   const tools = await call("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" });
@@ -71,6 +71,8 @@ test("propriétés d'une carte : valeurs des paramètres, livraison seulement si
   assert.deepEqual(submit.properties.points.items.properties.priority.enum, ["", "Haute", "Basse"]);
   assert.deepEqual(submit.properties.points.items.properties.stakeholders.items.enum, ["Client"]);
   assert.deepEqual(submit.properties.points.items.properties.delivery.enum, ["À définir", "V1", "V2", "V3"]);
+  // Un point à trancher n'est pas un type de carte.
+  assert.doesNotMatch(submit.properties.points.items.properties.category.description, /Question ouverte/);
 });
 
 test("sortie d'une carte : wiki, wiki + ticket ou écartée ; un ticket part d'une fiche « Décidé »", async (t) => {
@@ -78,17 +80,16 @@ test("sortie d'une carte : wiki, wiki + ticket ou écartée ; un ticket part d'u
   await seed(["pending", "pending", "pending"]);
   const cards = (await state()).proposals;
   const card = (i) => cards.find((c) => c.title === "Carte " + i);
-  await call("/api/review", { ...card(0), status: "approved", wiki: true, ticket: false });
-  // Un ticket part toujours d'une fiche du wiki, décidée, vers une destination.
-  const refused = await call("/api/review", { ...card(1), status: "approved", wiki: false, ticket: true }, 400);
-  assert.match(refused.error, /fiche du wiki/);
+  await call("/api/review", { ...card(0), outcome: "wiki" });
+  // Une sortie inconnue est refusée ; un ticket part d'une fiche décidée, vers une destination.
+  assert.match((await call("/api/review", { ...card(1), outcome: "tickets" }, 400)).error, /sortie/);
   const wikiTicket = (more, expected) =>
-    call("/api/review", { ...card(1), status: "approved", wiki: true, ticket: true, ...more }, expected);
+    call("/api/review", { ...card(1), outcome: "ticket", ...more }, expected);
   assert.match((await wikiTicket({ maturity: "Décidé" }, 409)).error, /Destination des tickets/);
   await call("/api/tickets/destination", { tool: "GitHub Issues", target: "acme/app" });
   assert.match((await wikiTicket({}, 409)).error, /« Décidé »/);
   await wikiTicket({ maturity: "Décidé" });
-  await call("/api/review", { ...card(2), status: "rejected", wiki: false, ticket: false });
+  await call("/api/review", { ...card(2), outcome: "rejected" });
   let s = await state();
   assert.ok(s.proposals.every((p) => p.decided_at));
   assert.equal(s.entries.length, 2);
@@ -149,9 +150,7 @@ test("fiche déplacée dans une vue : nouvelle révision, la mise à jour en att
     ...card,
     scope: "Inclus",
     delivery: "V2",
-    status: "approved",
-    wiki: true,
-    ticket: false,
+    outcome: "wiki",
   });
   let entry = (await state()).entries[0];
   // Mise à jour de la fiche proposée par un agent, en attente.
@@ -176,7 +175,7 @@ test("fiche déplacée dans une vue : nouvelle révision, la mise à jour en att
   assert.deepEqual([s.entries[0].scope, s.entries[0].delivery], ["Non inclus", "À définir"]);
   const open = s.proposals.find((x) => x.status === "pending");
   assert.deepEqual([open.base_rev, open.maturity, open.scope], [3, "Implémenté", "Non inclus"]);
-  await call("/api/review", { ...open, status: "approved", wiki: true, ticket: false });
+  await call("/api/review", { ...open, outcome: "wiki" });
   s = await state();
   assert.deepEqual([s.entries[0].entry_rev, s.entries[0].title], [4, "Carte 0 revue"]);
 });
@@ -188,7 +187,7 @@ test("fiche créée dans le wiki : source existante ou arbitrage du jour", async
   const fiche = {
     title: "Clôture réservée",
     body: "Seul le responsable clôture.",
-    category: "Décision métier",
+    category: "Règle métier",
     maturity: "Décidé",
     stakeholders: ["Client"],
   };
@@ -305,7 +304,6 @@ test("migrations : livraison, « Non inclus », un ticket part d'une fiche, « P
     db.prepare("SELECT id,entry,proposal,created FROM ticket_exports").all().results.map((r) => ({ ...r })),
     [{ id: "b", entry: entries[1].id, proposal: "b", created: "2026-01-03" }],
   );
-  assert.equal(db.prepare("SELECT wiki FROM proposals WHERE id='b'").first().wiki, 1);
   // Identifiants : fiches publiées numérotées (WIKI-<n>), hors questions ; questions Q-<n>.
   assert.deepEqual(
     db.prepare("SELECT proposal,ref FROM entries ORDER BY proposal").all().results.map((r) => [r.proposal, r.ref]),
@@ -330,7 +328,6 @@ test("fiche Markdown : nouvelles propriétés, fiche d'une version antérieure l
     stakeholders: '["Client","DSI"]',
     scope: "Inclus",
     delivery: "V2",
-    comment: "",
     source: { title: "Atelier", url: "", quote: "" },
   };
   const text = render(e);
@@ -342,14 +339,14 @@ test("fiche Markdown : nouvelles propriétés, fiche d'une version antérieure l
     [back.maturity, back.priority, back.stakeholders, back.scope, back.delivery, back.body, back.quote],
     ["Implémenté", "P1", ["Client", "DSI"], "Inclus", "V2", "Export CSV.", ""],
   );
-  assert.equal(parse(render({ ...e, maturity: "Prêt à implémenter" })).maturity, "Décidé");
   assert.doesNotMatch(render({ ...e, scope: "Non inclus" }), /livraison/);
-  const legacy = parse(
-    '---\narbitr: y\nrevision: 1\ncategorie: "Règle métier"\nversion: "V1"\nperimetre: "Hors devis"\nsource: "S"\n---\n\n# T\n\nCorps.\n\n> cite\n> — S\n',
+  // Propriété absente du fichier : non renseignée (la base garde la sienne).
+  const partial = parse(
+    '---\narbitr: y\nrevision: 1\ncategorie: "Règle métier"\nperimetre: "Inclus"\nsource: "S"\n---\n\n# T\n\nCorps.\n\n> cite\n> — S\n',
   );
   assert.deepEqual(
-    [legacy.scope, legacy.delivery, legacy.maturity, legacy.stakeholders, legacy.quote],
-    ["Non inclus", "V1", undefined, undefined, "cite"],
+    [partial.scope, partial.delivery, partial.maturity, partial.stakeholders, partial.quote],
+    ["Inclus", undefined, undefined, undefined, "cite"],
   );
 });
 
@@ -385,7 +382,7 @@ test("propriétés selon le type ; anciens types encore acceptés", async (t) =>
   );
   // Type changé : les propriétés reprennent leurs valeurs par défaut.
   const glossary = cards.find((c) => c.title === "Dossier");
-  await call("/api/review", { ...glossary, category: "Fonctionnalité", priority: "P1", status: "approved", wiki: true, ticket: false });
+  await call("/api/review", { ...glossary, category: "Fonctionnalité", priority: "P1", outcome: "wiki" });
   const fiche = (await state()).entries[0];
   assert.deepEqual(props(fiche), ["Fonctionnalité", "Réflexion", "P1", [], "À préciser", "À définir"]);
   // Un glossaire n'a pas de ticket (pas de maturité).
@@ -395,7 +392,7 @@ test("propriétés selon le type ; anciens types encore acceptés", async (t) =>
     points: [point("Client", "Un client est une entreprise.", { category: "Glossaire" })],
   });
   const term = (await state()).proposals.find((c) => c.title === "Client");
-  await call("/api/review", { ...term, status: "approved", wiki: true, ticket: true }, 409);
+  await call("/api/review", { ...term, outcome: "ticket" }, 409);
 });
 
 test("fiche Markdown : seules les propriétés du type ; anciens types lus", () => {
@@ -410,7 +407,6 @@ test("fiche Markdown : seules les propriétés du type ; anciens types lus", () 
     stakeholders: "[]",
     scope: "",
     delivery: "À définir",
-    comment: "",
     source: { title: "Atelier", url: "", quote: "" },
   };
   const text = render(e);
@@ -421,8 +417,7 @@ test("fiche Markdown : seules les propriétés du type ; anciens types lus", () 
   assert.match(decision, /priorite: "P1"/);
   assert.match(decision, /maturite: "Décidé"/);
   assert.doesNotMatch(decision, /perimetre/);
-  assert.equal(parse(text.replace('"Glossaire"', '"Décision métier"')).category, "Règle métier");
-  // Écrite avant : la maturité d'un glossaire est ignorée.
+  // Écrite à la main : la maturité d'un glossaire est ignorée.
   const old = parse(text.replace('categorie: "Glossaire"', 'categorie: "Glossaire"\nmaturite: "Décidé"\nperimetre: "Inclus"'));
   assert.deepEqual([old.maturity, old.scope], [undefined, undefined]);
 });

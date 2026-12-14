@@ -140,3 +140,45 @@ test("source déposée : réponses aux questions ouvertes, à confirmer", async 
   assert.deepEqual([cb.status, cb.proposed_answer, cb.proposed_source, cb.rev], ["open", "", null, qb.rev]);
   assert.equal(s.source_jobs.length, 1);
 });
+
+test("réponse trouvée par un agent : jointe à submit_proposals, même sans carte, confirmée par un humain", async (t) => {
+  const { call, state, tool } = testEnv(t);
+  const { id } = await call("/api/questions/open", { title: "Qui valide les remboursements ?", asked_to: "Client" });
+  const closed = await call("/api/questions/open", { title: "Faut-il un export ?" });
+  await call("/api/questions/status", { id: closed.id, rev: 1, status: "dropped" });
+  const transcript = "Compte rendu.\nLes remboursements sont validés par le responsable financier.";
+  const source = { title: "Compte rendu du 3", transcript };
+  // Consignes et schéma : les agents connaissent answers.
+  const init = await call("/mcp", { jsonrpc: "2.0", id: 1, method: "initialize" });
+  assert.match(init.result.instructions, /answers/);
+  assert.match(init.result.instructions, /fiche en réflexion[\s\S]*propose sa révision/);
+  // Extrait absent ou question inconnue : rien n'est enregistré.
+  await tool(
+    "submit_proposals",
+    { source, answers: [{ question: "Q-1", answer: "Le responsable financier.", quote: "validés par le directeur" }] },
+    true,
+  );
+  await tool("submit_proposals", { source, answers: [{ question: "Q-9", answer: "Oui.", quote: "Compte rendu." }] }, true);
+  assert.equal((await state()).sources.length, 0);
+  // Réponse seule, et réponse à une question close : ignorée.
+  const r = await tool("submit_proposals", {
+    source,
+    answers: [
+      { question: "q-1", answer: "Le responsable financier.", quote: "validés par le responsable financier" },
+      { question: "Q-2", answer: "Non.", quote: "Compte rendu." },
+    ],
+  });
+  assert.deepEqual([r.count, r.answers], [0, 1]);
+  const s = await state();
+  const q = s.questions.find((x) => x.id === id);
+  assert.deepEqual(
+    [q.status, q.proposed_answer, q.proposed_quote, q.proposed_source],
+    ["open", "Le responsable financier.", "validés par le responsable financier", r.source],
+  );
+  assert.equal(s.questions.find((x) => x.id === closed.id).proposed_answer, "");
+  assert.equal((await tool("list_questions", {})).find((x) => x.id === id).proposed_answer, "Le responsable financier.");
+  // Confirmée : la question est close avec cette source.
+  await call("/api/questions/proposed", { id, source: r.source, confirm: true });
+  const done = (await state()).questions.find((x) => x.id === id);
+  assert.deepEqual([done.status, done.answer, done.answer_source], ["answered", "Le responsable financier.", r.source]);
+});

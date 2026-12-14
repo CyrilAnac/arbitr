@@ -41,9 +41,7 @@ test("tags : normalisés, pour tous les types, suggérés aux agents, filtrés d
     await call("/api/review", {
       ...c,
       tags: c.title === "Relance" ? ["paiement", "relances"] : c.tags,
-      status: "approved",
-      wiki: true,
-      ticket: false,
+      outcome: "wiki",
     });
   assert.match(await tools(), /Tags du wiki : « paiement », « contrat »/);
 
@@ -91,7 +89,6 @@ test("tags dans le fichier Markdown : ligne seulement s'il y en a, lus normalis�
     title: "Export",
     body: "Export CSV.",
     category: "Glossaire",
-    comment: "",
     tags: '["export","espace client"]',
     source: { title: "Atelier", url: "", quote: "" },
   };
@@ -114,7 +111,7 @@ test("tags retouchés dans le dépôt : soumis à l'arbitrage, puis écrits", as
   const dir = join(root, "docs/arbitr");
   await p.tool("submit_proposals", { source: { title: "Atelier", transcript }, points: [points[1]] });
   const card = (await state()).proposals[0];
-  await p.call("/api/review", { ...card, maturity: "Décidé", status: "approved", wiki: true, ticket: false });
+  await p.call("/api/review", { ...card, maturity: "Décidé", outcome: "wiki" });
   await sync();
   const file = join(dir, readdirSync(dir).find((f) => f.endsWith(".md") && f !== "README.md"));
   assert.match(readFileSync(file, "utf8"), /^tags: \["relances"\]$/m);
@@ -125,7 +122,7 @@ test("tags retouchés dans le dépôt : soumis à l'arbitrage, puis écrits", as
   await sync();
   const edit = (await state()).proposals.find((x) => x.origin === "repo" && x.status === "pending");
   assert.deepEqual(JSON.parse(edit.tags), ["relances", "impayés"]);
-  await p.call("/api/review", { ...edit, status: "approved", wiki: true, ticket: false });
+  await p.call("/api/review", { ...edit, outcome: "wiki" });
   await sync();
   assert.match(readFileSync(file, "utf8"), /^tags: \["relances","impayés"\]$/m);
   assert.equal(await sync(), 0);

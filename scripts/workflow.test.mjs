@@ -26,10 +26,10 @@ test("import, validation, wiki, export de tickets et mise à jour concurrente", 
   await call("/api/import", batch);
   assert.equal((await call("/api/import", batch)).duplicate, true);
   assert.equal((await wiki()).length, 0);
-  const review = (x, status, more = {}, code = 200) =>
+  const review = (x, status, { ticket, ...more } = {}, code = 200) =>
     call(
       "/api/review",
-      { ...x, status, wiki: true, ticket: false, ...more },
+      { ...x, outcome: ticket ? "ticket" : status === "approved" ? "wiki" : status, ...more },
       code,
     );
   const mcp = async (name, args, failed = false) => {
@@ -100,7 +100,6 @@ test("import, validation, wiki, export de tickets et mise à jour concurrente", 
     (x) => x.status === "pending",
   );
   // La fiche a déjà son ticket : une mise à jour n'en demande pas d'autre.
-  await review(pending[0], "approved", { wiki: false, ticket: true }, 400);
   await review(pending[0], "approved", { ticket: true, maturity: "Décidé" }, 409);
   await review(pending[0], "approved");
   await review(pending[1], "approved", {}, 409);
@@ -130,7 +129,6 @@ test("import, validation, wiki, export de tickets et mise à jour concurrente", 
   const ticketOnly = (await state()).proposals.find(
     (x) => x.title === "Seulement un ticket",
   );
-  await review(ticketOnly, "approved", { wiki: false, ticket: true }, 400);
   await review(ticketOnly, "approved", { ticket: true, maturity: "Décidé" });
   assert.equal((await wiki()).length, 2);
   const open = (await state()).tickets.find((t) => t.title === "Seulement un ticket");

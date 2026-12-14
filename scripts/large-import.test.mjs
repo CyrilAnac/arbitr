@@ -64,7 +64,7 @@ test("import HTTP volumineux, fidélité Unicode et reprise après interruption"
     title: "Point " + i,
     body: "Lire la décision",
     quote,
-    category: "Décision métier",
+    category: "Règle métier",
   }));
   const body = { source: { title: "Long atelier", transcript }, points };
   const bytes = Buffer.from(JSON.stringify(body));

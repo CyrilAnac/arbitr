@@ -817,8 +817,7 @@ function comparison(x) {
   );
 }
 // Commentaires : fil d'une carte ou d'une fiche, par un humain ou un agent.
-// Auteur vide : note d'arbitrage d'une version antérieure (sans date).
-const commentAuthor = (c) => c.author || (c.created ? "Sans nom" : "Note d’arbitrage");
+const commentAuthor = (c) => c.author || "Sans nom";
 const commentTime = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 const entryComments = (id) => data.comments.filter((c) => c.entry === id);
 // Commentaire en cours d'écriture sur une fiche : il survit aux rechargements.
@@ -880,7 +879,7 @@ function detail(original, n, total) {
     badge(x.category) +
     (x.target
       ? '<span class="badge">' +
-        (x.origin === "repo" ? "Modifiée dans le dépôt" : "Mise à jour") +
+        (x.origin?.startsWith("repo") ? "Modifiée dans le dépôt" : "Mise à jour") +
         "</span>"
       : "") +
     (pending
@@ -934,10 +933,13 @@ function reviewFoot(x) {
     "Enregistrer</button>" +
     (reflecting
       ? '<button class="primary push" data-review="wiki" aria-keyshortcuts="W">' + icon("idea") + "En réflexion</button>"
-      : '<button class="outline push" data-review="ticket" aria-keyshortcuts="T">' +
-        icon("link") +
-        "Wiki + ticket</button>" +
-        '<button class="primary" data-review="wiki" aria-keyshortcuts="W">' +
+      : // Un ticket part d'une fiche « Décidé ».
+        (x.maturity === decided
+          ? '<button class="outline push" data-review="ticket" aria-keyshortcuts="T">' + icon("link") + "Wiki + ticket</button>"
+          : "") +
+        '<button class="primary' +
+        (x.maturity === decided ? "" : " push") +
+        '" data-review="wiki" aria-keyshortcuts="W">' +
         icon("book") +
         "Wiki</button>") +
     "</div>"
@@ -1940,6 +1942,8 @@ function answerState(q) {
   const job = data.source_jobs.find((j) => j.source === q.answer_source);
   const cards = data.proposals.filter((p) => p.source === q.answer_source);
   const date = new Date(q.answered_at).toLocaleDateString("fr-FR");
+  // Répondue sur un autre poste (reçue par git) : ses cartes y ont été proposées.
+  if (!q.answer_source) return "Répondue le " + date;
   // Réponse confirmée depuis une source déposée : la source, pas ses cartes.
   if (job && !job.title.startsWith("Réponse à " + questionRef(q) + " –"))
     return (
@@ -2353,7 +2357,6 @@ const fieldNames = {
   scope: "Périmètre",
   delivery: "Livraison",
   tags: "Tags",
-  comment: "Note d’arbitrage",
 };
 function changes(before, after) {
   const text = (x, k) =>
@@ -2361,8 +2364,8 @@ function changes(before, after) {
   return Object.keys(fieldNames)
     .filter((k) => text(before, k) !== text(after, k))
     .map((k) =>
-      ["title", "body", "comment"].includes(k)
-        ? fieldNames[k] + (k === "comment" ? " modifiée" : " modifié")
+      ["title", "body"].includes(k)
+        ? fieldNames[k] + " modifié"
         : fieldNames[k] + " : " + (text(before, k) || "—") + " → " + (text(after, k) || "—"),
     );
 }
@@ -3058,7 +3061,6 @@ async function loadHistory() {
           h(v.body) +
           "</p>" +
           chips(v) +
-          (v.comment ? '<p class="meta">Note : ' + h(v.comment) + "</p>" : "") +
           "</div></details></li>"
         );
       })
@@ -3171,11 +3173,54 @@ function showSheet() {
   document.querySelector('tr[data-entry-row="' + CSS.escape(id) + '"]')?.classList.add("on");
   loadHistory();
 }
+// Questions ouvertes d'une fiche qu'on décide ou qu'on archive : classées
+// sans suite avec elle, sauf celles qu'on décoche.
+function questionDrops(x) {
+  const asked = ficheQuestions(x);
+  if (!asked.length) return "";
+  return (
+    '<fieldset class="question-drops"><legend>Questions ouvertes classées sans suite</legend>' +
+    asked
+      .map(
+        (q) =>
+          '<label><input type="checkbox" name="drop-question" value="' +
+          h(q.id) +
+          '" checked><span>' +
+          refTag(questionRef(q)) +
+          h(q.title) +
+          "</span></label>",
+      )
+      .join("") +
+    "</fieldset>"
+  );
+}
+const chosenDrops = () => [...document.querySelectorAll('#dialog input[name="drop-question"]:checked')].map((i) => i.value);
+function decideModal(id) {
+  const x = data.entries.find((r) => r.entry_id === id);
+  modal(
+    "Décider " + (ficheRef(x) ? h(ficheRef(x)) + " · " : "") + h(x.title),
+    questionDrops(x) +
+      '<div class="actions"><button class="primary" data-decide-confirm="' +
+      h(id) +
+      '">' +
+      icon("check") +
+      "Décider</button></div>",
+  );
+}
+async function decide(id, drops = []) {
+  const x = data.entries.find((e) => e.entry_id === id);
+  await api("/api/wiki/update", { entry: x.entry_id, base_rev: x.entry_rev, changes: { maturity: decided }, drop_questions: drops });
+  if ($("#dialog").open) closeModal();
+  await load();
+  entryModal(x.entry_id);
+  toast((ficheRef(x) || "La fiche") + " est décidée : elle entre dans le wiki.");
+}
 function archiveModal(id) {
   const x = data.entries.find((r) => r.entry_id === id);
   modal(
     "Archiver " + (ficheRef(x) ? h(ficheRef(x)) + " · " : "") + h(x.title),
     '<label class="field"><span>Motif</span><textarea id="archive-reason" rows="3" maxlength="2000" placeholder="Remplacée, abandonnée, hors projet…"></textarea></label>' +
+      questionDrops(x) +
       '<div class="actions"><button class="primary" data-archive-confirm="' +
       h(id) +
       '">' +
@@ -3184,9 +3229,9 @@ function archiveModal(id) {
   );
   $("#archive-reason").focus();
 }
-async function setArchived(id, archived, reason = "") {
+async function setArchived(id, archived, reason = "", drops = []) {
   const x = data.entries.find((r) => r.entry_id === id);
-  await api("/api/wiki/archive", { entry: id, base_rev: x.entry_rev, archived, reason });
+  await api("/api/wiki/archive", { entry: id, base_rev: x.entry_rev, archived, reason, drop_questions: drops });
   await load();
   entryModal(id);
   toast((ficheRef(x) || "Fiche") + (archived ? " archivée." : " restaurée."));
@@ -3205,11 +3250,9 @@ async function reviewCard(kind) {
     ...x,
     stakeholders: parties(x),
     tags: tagsOf(x),
-    status: { wiki: "approved", ticket: "approved" }[kind] || kind,
+    outcome: kind,
     // Commentaire en cours d'écriture : il part avec la décision.
     add_comment: x.reply || "",
-    wiki: kind === "pending" ? !!x.wiki : kind === "wiki" || kind === "ticket",
-    ticket: kind === "pending" ? !!x.ticket : kind === "ticket",
   });
   if ($("#dialog").open) closeModal();
   let play = () => {};
@@ -3435,7 +3478,7 @@ document.addEventListener("click", async (e) => {
     if (d.export) {
       busy = true;
       const entry = data.tickets.find((x) => x.id === d.export)?.entry_id;
-      await api("/api/tickets/export", { ids: [d.export] });
+      await api("/api/tickets/export", { id: d.export });
       await load();
       if (entry) entryModal(entry);
       toast("Création du ticket relancée.");
@@ -3644,7 +3687,7 @@ document.addEventListener("click", async (e) => {
     }
     if (d.archiveConfirm) {
       busy = true;
-      await setArchived(d.archiveConfirm, true, $("#archive-reason").value.trim());
+      await setArchived(d.archiveConfirm, true, $("#archive-reason").value.trim(), chosenDrops());
       return;
     }
     if (d.restore) {
@@ -3680,12 +3723,15 @@ document.addEventListener("click", async (e) => {
       return;
     }
     if (d.decide) {
+      // Questions ouvertes : on choisit d'abord celles qui sont classées sans suite.
+      if (ficheQuestions(data.entries.find((e) => e.entry_id === d.decide)).length) return decideModal(d.decide);
       busy = true;
-      const x = data.entries.find((e) => e.entry_id === d.decide);
-      await api("/api/wiki/update", { entry: x.entry_id, base_rev: x.entry_rev, changes: { maturity: decided } });
-      await load();
-      entryModal(x.entry_id);
-      toast((ficheRef(x) || "La fiche") + " est décidée : elle entre dans le wiki.");
+      await decide(d.decide);
+      return;
+    }
+    if (d.decideConfirm) {
+      busy = true;
+      await decide(d.decideConfirm, chosenDrops());
       return;
     }
     if (d.questionSave !== undefined) {
@@ -3984,9 +4030,7 @@ async function moveCard(kind, key, value) {
       await api("/api/review", {
         ...card,
         [criterion]: value,
-        status: "pending",
-        wiki: !!card.wiki,
-        ticket: !!card.ticket,
+        outcome: "pending",
       });
       const draft = drafts.get(key);
       if (draft && criterion in draft) draft[criterion] = value;

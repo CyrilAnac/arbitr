@@ -2010,6 +2010,24 @@ kbd {
   align-items: center;
   gap: 6px;
 }
+.question-drops {
+  display: grid;
+  gap: 8px;
+  margin: 4px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.question-drops legend {
+  padding: 0 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.question-drops label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
 .job-tile .agent-comment {
   margin: 10px 0 0;
   font-size: 13px;

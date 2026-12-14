@@ -57,7 +57,7 @@ export function testEnv(t) {
       if (status === "pending") continue;
       const card = cards.find((c) => c.title === "Carte " + i);
       // Fiche validée : décidée, donc dans le wiki en vigueur.
-      await call("/api/review", { ...card, status, wiki: true, ticket: false, ...(status === "approved" ? { maturity: "Décidé" } : {}) });
+      await call("/api/review", { ...card, outcome: status === "approved" ? "wiki" : status, ...(status === "approved" ? { maturity: "Décidé" } : {}) });
     }
     return state();
   }
