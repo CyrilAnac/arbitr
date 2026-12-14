@@ -417,12 +417,6 @@ onAction({
   step: async (d) => {
     step(Number(d.step));
   },
-  id: async (d) => {
-    setSelected(d.id);
-    main();
-    if (matchMedia("(max-width:640px)").matches)
-      $("#detail").scrollIntoView({ behavior: "smooth" });
-  },
   jump: async (d) => {
     const x = data.proposals.find((r) => r.id === d.jump);
     closeModal();
