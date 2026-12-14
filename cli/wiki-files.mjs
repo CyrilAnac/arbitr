@@ -28,11 +28,13 @@ export function render(e) {
     "arbitr: " + e.id,
     "revision: " + e.revision,
     "categorie: " + yaml(e.category),
-    "maturite: " + yaml(e.maturity),
-    "priorite: " + yaml(e.priority),
-    "parties: " + JSON.stringify(parties(e.stakeholders)),
-    "perimetre: " + yaml(e.scope),
   ];
+  // Seules les propriétés du type de la fiche sont écrites (maturité et
+  // périmètre vides : sans objet pour ce type).
+  if (e.maturity) lines.push("maturite: " + yaml(e.maturity));
+  if (e.category !== "Glossaire")
+    lines.push("priorite: " + yaml(e.priority), "parties: " + JSON.stringify(parties(e.stakeholders)));
+  if (e.scope) lines.push("perimetre: " + yaml(e.scope));
   if (e.scope === "Inclus") lines.push("livraison: " + yaml(e.delivery));
   lines.push("source: " + yaml(e.source.title));
   if (e.source.url) lines.push("lien: " + yaml(e.source.url));
@@ -51,6 +53,13 @@ export function render(e) {
   return lines.join("\n");
 }
 
+const legacyTypes = { "Décision métier": "Règle métier", Question: "Question ouverte" };
+// Propriétés sans objet selon le type (voir typeProps dans server/worker.js).
+const unused = {
+  "Décision projet": ["scope", "delivery"],
+  Glossaire: ["maturity", "priority", "stakeholders", "scope", "delivery"],
+  "Question ouverte": ["maturity", "scope", "delivery"],
+};
 // Lecture tolérante : une fiche retouchée à la main reste lisible.
 export function parse(text) {
   const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
@@ -78,12 +87,13 @@ export function parse(text) {
   for (let i = q; q >= 0 && i < rest.length && rest[i].startsWith(">"); i++)
     quoteLines.push(rest[i].replace(/^> ?/, ""));
   if (quoteLines.length > 1 && quoteLines.at(-1).startsWith("— ")) quoteLines.pop();
-  return {
+  const fiche = {
     id: meta.arbitr,
     revision: Number(meta.revision),
     title: t >= 0 ? lines[t].slice(2).trim() : "",
     body: rest.slice(0, bodyEnd).join("\n").trim(),
-    category: meta.categorie,
+    // Types d'une version antérieure.
+    category: legacyTypes[meta.categorie] ?? meta.categorie,
     // Propriété absente (fiche d'une version antérieure) : celle de la base.
     // « Prêt à implémenter » (version antérieure) se lit « Décidé ».
     maturity: meta.maturite === "Prêt à implémenter" ? "Décidé" : meta.maturite,
@@ -100,6 +110,9 @@ export function parse(text) {
         ? { tool: meta.ticket.outil, ref: meta.ticket.reference, url: meta.ticket.lien || "", at: meta.ticket.date }
         : null,
   };
+  // Propriété sans objet pour le type (fiche écrite avant) : ignorée.
+  for (const k of unused[fiche.category] ?? []) fiche[k] = undefined;
+  return fiche;
 }
 
 // b : fiche lue dans le dépôt ; une propriété qu'elle ne porte pas ne compte pas.
@@ -223,7 +236,7 @@ async function run({ root, config, call }, log = () => {}) {
   const published = new Map(
     (await json(await call("/api/wiki"))).map((e) => [e.id, e]),
   );
-  const categories = ["Règle métier", "Décision métier", "Glossaire", "Question"];
+  const categories = ["Fonctionnalité", "Règle métier", "Décision projet", "Glossaire", "Question ouverte"];
   const listed = [...names]
     .filter(([, id]) => published.has(id))
     .map(([file, id]) => ({ file, e: published.get(id) }))

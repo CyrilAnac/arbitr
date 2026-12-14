@@ -454,6 +454,11 @@ h1 {
   background: #f2f0e7;
   color: #41546e;
 }
+.badge.feature {
+  color: #284f7a;
+  background: #e8f0f8;
+  border-color: #b9cde3;
+}
 .badge.rule {
   color: #504c38;
   background: #f1eee1;

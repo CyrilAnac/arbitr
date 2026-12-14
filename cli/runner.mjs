@@ -75,10 +75,10 @@ export function facts(c) {
   const parties = JSON.parse(c.stakeholders || "[]");
   return [
     "Type : " + c.category,
-    "Maturité : " + c.maturity,
+    c.maturity ? "Maturité : " + c.maturity : "",
     c.priority ? "Priorité : " + c.priority : "",
     parties.length ? "Parties prenantes : " + parties.join(", ") : "",
-    "Périmètre : " + c.scope + (c.scope === "Inclus" ? " · Livraison : " + c.delivery : ""),
+    c.scope ? "Périmètre : " + c.scope + (c.scope === "Inclus" ? " · Livraison : " + c.delivery : "") : "",
   ]
     .filter(Boolean)
     .join(" · ");

@@ -20,6 +20,7 @@ const paths = {
   plus: "M12 5v14 M5 12h14",
   upload: "M12 16V4 M7 9l5-5 5 5 M4 15v5h16v-5",
   search: "M20 20l-5-5 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0",
+  feature: "M3 5h18v14H3z M3 9h18 M7 13h6 M7 16h4",
   rule: "M5 5h14 M5 12h14 M5 19h14 M8 3v4 M15 10v4 M10 17v4",
   decision: "m12 3 9 9-9 9-9-9z M8.5 12l2.5 2.5 4.5-5",
   question:
@@ -55,11 +56,22 @@ const icon = (name, cls = "") =>
   (paths[name] || "") +
   '"/></svg>';
 const cats = {
+  Fonctionnalité: "feature",
   "Règle métier": "rule",
-  "Décision métier": "decision",
+  "Décision projet": "decision",
   Glossaire: "term",
-  Question: "question",
+  "Question ouverte": "question",
 };
+// Propriétés qui s'appliquent à chaque type (les autres restent vides).
+const allProps = ["maturity", "priority", "stakeholders", "scope", "delivery"];
+const typeProps = {
+  Fonctionnalité: allProps,
+  "Règle métier": allProps,
+  "Décision projet": ["maturity", "priority", "stakeholders"],
+  Glossaire: [],
+  "Question ouverte": ["priority", "stakeholders"],
+};
+const takes = (x, k) => (typeProps[x.category] ?? allProps).includes(k);
 // Propriétés d'une carte. Les listes paramétrables viennent de data.settings.
 // Un ticket se crée depuis une fiche « Décidé ».
 const maturities = ["Réflexion", "Décidé", "Implémenté"],
@@ -130,9 +142,9 @@ function chips(x, skip = []) {
   return (
     '<span class="chips">' +
     [
-      !skip.includes("maturity") && chip("maturity " + maturityClass(x.maturity), x.maturity, "steps"),
+      x.maturity && !skip.includes("maturity") && chip("maturity " + maturityClass(x.maturity), x.maturity, "steps"),
       x.priority && chip("priority" + (priorityRank(x.priority) === 0 ? " top" : ""), x.priority, "flag"),
-      !skip.includes("scope") && chip("scope", x.scope, "target"),
+      x.scope && !skip.includes("scope") && chip("scope", x.scope, "target"),
       x.scope === "Inclus" && !skip.includes("delivery") && chip("delivery", x.delivery, "box"),
       ...parties(x).map((v) => chip("party", v, "users")),
     ]
@@ -172,18 +184,25 @@ function propsEditor(x) {
   const prop = (label, symbol, body, extra = "") =>
     '<div class="prop"' + extra + '><span class="prop-label">' + icon(symbol, "mini") + label + "</span>" + body + "</div>";
   const priorities = withValue(set.priorities, x.priority);
+  // Seules les propriétés du type ; une valeur vide (type changé) prend la valeur par défaut.
+  const has = (k) => takes(x, k);
+  if (!["maturity", "priority", "scope"].some(has)) return '<form class="props"></form>';
   return (
     '<form class="props">' +
-    prop("Maturité", "steps", segmented("maturity", maturities, x.maturity)) +
-    prop("Priorité", "flag", segmented("priority", ["", ...priorities], x.priority || "", ["Aucune", ...priorities])) +
-    prop("Périmètre", "target", segmented("scope", scopes, x.scope)) +
-    prop(
-      "Livraison",
-      "box",
-      segmented("delivery", [undecided, ...withValue(set.deliveries, x.delivery)], inclus ? x.delivery : undecided),
-      ' data-delivery' + (inclus ? "" : " hidden"),
-    ) +
-    prop(
+    (has("maturity") ? prop("Maturité", "steps", segmented("maturity", maturities, x.maturity || maturities[0])) : "") +
+    (has("priority")
+      ? prop("Priorité", "flag", segmented("priority", ["", ...priorities], x.priority || "", ["Aucune", ...priorities]))
+      : "") +
+    (has("scope")
+      ? prop("Périmètre", "target", segmented("scope", scopes, x.scope || scopes[0])) +
+        prop(
+          "Livraison",
+          "box",
+          segmented("delivery", [undecided, ...withValue(set.deliveries, x.delivery)], inclus ? x.delivery : undecided),
+          ' data-delivery' + (inclus ? "" : " hidden"),
+        )
+      : "") +
+    (has("stakeholders") ? prop(
       "Parties prenantes",
       "users",
       all.length
@@ -202,7 +221,7 @@ function propsEditor(x) {
               .join("") +
             "</div>"
         : '<span class="meta">Aucune partie prenante paramétrée</span>',
-    ) +
+    ) : "") +
     "</form>"
   );
 }
@@ -784,8 +803,8 @@ function newFicheModal() {
   const fresh = "Arbitrage" + (data.me ? " " + data.me : "") + " – " + day;
   modal(
     "Nouvelle fiche",
-    editForm({ title: "", body: "", category: "Décision métier" }) +
-      propsEditor({ maturity: "Décidé", scope: "À préciser", delivery: undecided, priority: "", stakeholders: [] }) +
+    editForm({ title: "", body: "", category: "Fonctionnalité" }) +
+      propsEditor({ category: "Fonctionnalité", maturity: decided, scope: scopes[0], delivery: undecided, priority: "", stakeholders: [] }) +
       '<label class="field"><span>Source</span><select id="fiche-source"><option value="">Nouvelle source : ' +
       h(fresh) +
       "</option>" +
@@ -1213,7 +1232,7 @@ function ticketText(x) {
       x.maturity,
       x.priority,
       parties(x).join(", "),
-      x.scope + (x.scope === "Inclus" ? " · " + x.delivery : ""),
+      x.scope && x.scope + (x.scope === "Inclus" ? " · " + x.delivery : ""),
     ]
       .filter(Boolean)
       .join(" · "),
@@ -1628,7 +1647,7 @@ function boardCards() {
   return cards.filter((c) => matches(c) && (!boardParty || parties(c).includes(boardParty)));
 }
 function boardView(criterion) {
-  const cards = boardCards().filter((c) => criterion !== "delivery" || c.scope === "Inclus");
+  const cards = boardCards().filter((c) => takes(c, criterion) && (criterion !== "delivery" || c.scope === "Inclus"));
   const values = {
     maturity: maturities,
     scope: scopes,
@@ -2123,6 +2142,12 @@ document.addEventListener("change", async (e) => {
       main();
     }
     if (t.id === "fiche-source") $("#fiche-quote").hidden = !t.value;
+    // Nouvelle fiche : les propriétés suivent le type choisi.
+    if (t.name === "edit-category" && $("#dialog form.props")) {
+      const form = $("#dialog form.props");
+      const kept = Object.fromEntries(Object.entries(readProps(form)).filter(([, v]) => v !== undefined));
+      form.outerHTML = propsEditor({ maturity: decided, scope: scopes[0], delivery: undecided, priority: "", stakeholders: [], ...kept, category: t.value });
+    }
     if (t.id === "source-kind") {
       await api("/api/sources/kind", { source: t.dataset.kindSource, kind: t.value });
       await load();

@@ -49,7 +49,15 @@ Tant que le travail n’est pas terminé, la source apparaît sous « En cours �
 
 ## Propriétés d’une carte
 
-- **Type** : règle métier, décision métier, glossaire ou question.
+- **Type** :
+  - **Fonctionnalité** : ce que l’utilisateur peut faire, un parcours ;
+  - **Règle métier** : une contrainte, un calcul, une condition ;
+  - **Décision projet** : technique, organisation, planning, contrat ;
+  - **Glossaire** : ce que veut dire un terme dans le projet ;
+  - **Question ouverte** : ce qui reste à trancher. Une fois tranchée, la fiche est révisée et change de type.
+
+Les propriétés dépendent du type : maturité pour les fonctionnalités, règles métier et décisions projet ; périmètre et livraison pour les fonctionnalités et règles métier ; priorité et parties prenantes pour tous sauf le glossaire. Les autres restent vides, et ne s’écrivent pas dans le fichier de la fiche. Les vues Maturité, Périmètre et Livraison ne montrent que les cartes concernées.
+
 - **Maturité** : réflexion, décidé, implémenté. Un ticket se crée depuis une fiche « Décidé ».
 - **Priorité** : P1, P2, P3 par défaut.
 - **Parties prenantes** : une ou plusieurs.
