@@ -119,7 +119,7 @@ function aiPrompt(job, docs) {
 Carte (${job.status === "approved" ? "déjà validée" : "à trancher"}) : ${job.title}
 ${facts(job)}
 Contenu : ${job.body}
-${job.review_note ? "Note d'arbitrage : " + job.review_note + "\n" : ""}${job.target ? "Cette carte révise la fiche du wiki d'id " + job.target + ".\n" : ""}${excerptLine(job)}
+${job.review_note ? "Commentaires :\n" + job.review_note + "\n" : ""}${job.target ? "Cette carte révise la fiche du wiki d'id " + job.target + ".\n" : ""}${excerptLine(job)}
 ${code}
 
 Le dossier courant contient :
@@ -249,6 +249,7 @@ Le dossier courant contient :
 - wiki/ : les fiches validées du projet, une par fichier ; l'id de chaque fiche est la valeur « arbitr » de son en-tête, sa révision la valeur « revision ».
 
 Lis toute la source, puis les fiches du wiki qui portent sur les mêmes sujets.
+Une fiche en réflexion (« maturite: Réflexion » dans son en-tête) est une piste, pas une décision : si la source la tranche, propose sa révision (target, base_rev) avec maturity « Décidé », ou « Implémenté » si c'est déjà en place, plutôt qu'une nouvelle carte.
 
 ${rules}
 - quote est recopié tel quel depuis source.txt : mêmes mots, même ponctuation, sans « … » ni retouche, sur un seul passage.
@@ -256,7 +257,8 @@ ${rules}
 Le dossier contient aussi questions.json : les questions déjà ouvertes ou répondues du projet.
 
 Rends points : les cartes proposées ; liste vide si la source n'apporte rien de nouveau au wiki.
-Rends questions : les points à éclaircir que la source laisse ouverts, absents de questions.json ; quote est alors un extrait exact de source.txt, ou vide. Liste vide s'il n'y en a pas.${
+Rends questions : les points à éclaircir que la source laisse ouverts, absents de questions.json ; quote est alors un extrait exact de source.txt, ou vide. Liste vide s'il n'y en a pas.
+Rends answers : les questions ouvertes de questions.json (status « ouverte ») auxquelles la source répond, directement et sans déduction : question est leur ref (Q-<n>), answer la réponse formulée comme une réponse à la question, 80 mots maximum, quote l'extrait exact de source.txt qui la contient. Un humain confirmera chaque réponse. Liste vide s'il n'y en a pas.${
     refused
       ? `
 
@@ -268,10 +270,12 @@ Corrige ou retire les points concernés, et rends la liste complète.`
   }`;
 }
 // Schéma de réponse : la liste des cartes, au format de submit_proposals, et
-// les questions ouvertes pour éclaircir la source.
-function pointsSchema(point, question) {
+// les questions ouvertes pour éclaircir la source, et les réponses qu'elle
+// apporte aux questions déjà ouvertes.
+function pointsSchema(point, question, answer) {
   const properties = { points: { type: "array", items: { ...point, additionalProperties: false } } };
   if (question) properties.questions = { type: "array", items: { ...question, additionalProperties: false } };
+  if (answer) properties.answers = { type: "array", items: { ...answer, additionalProperties: false } };
   return {
     type: "object",
     properties,
@@ -336,7 +340,7 @@ function prompt(job, revision) {
 Carte : ${job.title}
 ${facts(job)}
 Contenu : ${job.body}
-${job.review_note ? "Note d'arbitrage : " + job.review_note + "\n" : ""}${excerptLine(job)}
+${job.review_note ? "Commentaires :\n" + job.review_note + "\n" : ""}${excerptLine(job)}
 ${revision ? "Révision examinée : " + revision + "\n" : ""}
 Suis le parcours concerné dans le code, y compris les conditions et les tests pertinents. Ne modifie rien.
 
@@ -355,7 +359,7 @@ function ticketText(t) {
     t.title,
     t.body,
     facts(t),
-    t.comment ? "Note d'arbitrage : " + t.comment : "",
+    t.comments ? "Commentaires :\n" + t.comments : "",
     "Source : " + t.source_title + (t.source_url ? " — " + t.source_url : ""),
     t.quote ? "« " + t.quote + " »" : "",
     t.ref ? "Fiche arbitr : WIKI-" + t.ref : "",
@@ -646,7 +650,7 @@ export function startRunner({ tool, repo, agent = "claude", model, name, log }) 
       writeFileSync(join(dir, "source.txt"), text);
       await writeWiki(tool, dir);
       writeFileSync(join(dir, "questions.json"), JSON.stringify(await tool("list_questions", {}), null, 2));
-      const output = pointsSchema(claim.point_schema, claim.question_schema);
+      const output = pointsSchema(claim.point_schema, claim.question_schema, claim.answer_schema);
       let refused = "";
       for (let attempt = 1; ; attempt++) {
         const answer = await ask(sourcePrompt(job, claim.rules, refused), {
@@ -661,11 +665,14 @@ export function startRunner({ tool, repo, agent = "claude", model, name, log }) 
           operation_id: key,
           points: answer.points,
           questions: answer.questions ?? [],
+          answers: answer.answers ?? [],
         });
         if (!r.refused) {
           log(
             "Source analysée (" + r.count + " carte" + (r.count > 1 ? "s" : "") +
-              (r.questions ? ", " + r.questions + " question" + (r.questions > 1 ? "s" : "") : "") + ") :",
+              (r.questions ? ", " + r.questions + " question" + (r.questions > 1 ? "s" : "") : "") +
+              (r.answers ? ", " + r.answers + " réponse" + (r.answers > 1 ? "s" : "") + " proposée" + (r.answers > 1 ? "s" : "") : "") +
+              ") :",
             job.title,
           );
           break;

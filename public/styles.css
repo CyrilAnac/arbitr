@@ -2063,11 +2063,20 @@ kbd {
   margin: 8px 0;
   font-weight: 600;
 }
-.hypothesis .code-check-foot {
+.hypothesis .code-check-foot,
+.proposed-answer .code-check-foot {
   justify-content: flex-end;
 }
-.hypothesis .code-check-foot .meta {
+.hypothesis .code-check-foot .meta,
+.proposed-answer .code-check-foot .meta {
   margin-right: auto;
+}
+/* Réponse trouvée dans une source : à confirmer. */
+.proposed-answer {
+  border-left: 3px solid var(--lime);
+}
+.chip.proposed {
+  background: var(--lime);
 }
 
 /* Partie prenante : choix de la partie prenante ; à l'impression, la vue seule. */
@@ -2333,4 +2342,81 @@ kbd {
   margin: -4px 0 4px;
   font-size: 13px;
   color: var(--muted);
+}
+
+/* Commentaires : fil d'une carte ou d'une fiche */
+.comments {
+  margin: 18px 0;
+  display: grid;
+  gap: 8px;
+}
+.comments .label .count {
+  font-weight: 500;
+  color: var(--muted);
+}
+.comment-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.comment {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line);
+  padding: 9px 12px;
+}
+.comment.by-agent {
+  border-left-color: #819e35;
+}
+.comment.fresh {
+  background: #f6fbe4;
+}
+.comment-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+  font-size: 13px;
+}
+.comment-head b {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+}
+.comment-head .meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+.comment p {
+  margin: 4px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.comment-form {
+  display: grid;
+  gap: 6px;
+  justify-items: end;
+}
+.comment-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+.journal-item.comment .journal-mark {
+  background: #eef3e0;
+}
+.journal-item.fresh .journal-mark {
+  background: var(--lime);
+  border-color: #819e35;
+}
+.journal-item.comment .journal-text > span:last-child {
+  white-space: pre-wrap;
+}
+.tab .new-badge {
+  margin: 0 0 0 6px;
+  padding: 1px 5px;
+  font-size: 10px;
 }

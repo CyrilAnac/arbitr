@@ -187,7 +187,7 @@ const bookQuery =
   "SELECT p.*, e.id AS entry_id,e.rev AS entry_rev,e.ref AS ref,e.wiki AS published,e.external_ticket,s.title AS source_title,s.url AS source_url FROM entries e JOIN proposals p ON p.id=e.proposal JOIN sources s ON s.id=p.source WHERE e.project=?";
 async function state(db, p, env = {}) {
   await project(db, p);
-  const [project_, sources, proposals, entries, tickets, revisions, name, sourceJobs, questions] = await Promise.all([
+  const [project_, sources, proposals, entries, tickets, revisions, name, sourceJobs, questions, comments] = await Promise.all([
     first(db, "SELECT id,name,runner_seen,runner_name,runner_agent,runner_agent_error FROM projects WHERE id=?", p),
     rows(
       db,
@@ -209,12 +209,14 @@ async function state(db, p, env = {}) {
     me(db, env),
     rows(db, "SELECT " + sourceJobColumns + " FROM source_jobs WHERE project=? ORDER BY requested DESC", p),
     questionRows(db, p),
+    commentRows(db, p),
   ]);
   return {
     project: project_,
     sources,
     source_jobs: sourceJobs,
     questions,
+    comments,
     proposals,
     entries,
     tickets,
@@ -632,6 +634,16 @@ const questionSchema = (env) => {
   item.required = ["question", "context", "asked_to", "priority", "quote"];
   return item;
 };
+// Schéma d'une réponse trouvée dans la source pour une question ouverte.
+const answerSchema = {
+  type: "object",
+  properties: {
+    question: { type: "string", description: "Identifiant Q-<n> d'une question ouverte de questions.json." },
+    answer: { type: "string", description: "La réponse que donne la source, formulée comme une réponse à la question." },
+    quote: { type: "string", description: "Extrait exact de la source qui contient la réponse." },
+  },
+  required: ["question", "answer", "quote"],
+};
 // Schéma d'une carte, complété par les valeurs paramétrées du projet et les tags du wiki.
 const pointSchema = (env, tags) =>
   toolList(env, tags).find((t) => t.name === "submit_proposals").inputSchema.properties.points.items;
@@ -689,7 +701,7 @@ async function claimNextSourceJob(db, a, env) {
       )
         .map((x) => x.content)
         .join("");
-    return { job, rules: cardRules, point_schema: pointSchema(env, await knownTags(db, p)), question_schema: questionSchema(env), operation_id: key };
+    return { job, rules: cardRules, point_schema: pointSchema(env, await knownTags(db, p)), question_schema: questionSchema(env), answer_schema: answerSchema, operation_id: key };
   }
   return { job: null };
 }
@@ -787,6 +799,15 @@ async function reportSourceAnalysis(db, a, env) {
       if (e instanceof Problem) return { refused: e.message };
       throw e;
     }
+  // Réponses aux questions ouvertes trouvées dans la source : proposées, un
+  // humain les confirme.
+  let found;
+  try {
+    found = await answersChecked(db, job.project, a.answers ?? [], await sourceText(db, s));
+  } catch (e) {
+    if (e instanceof Problem) return { refused: e.message };
+    throw e;
+  }
   if (a.points.length) {
     try {
       await ingest(
@@ -807,14 +828,66 @@ async function reportSourceAnalysis(db, a, env) {
         transcript: await sourceText(db, s),
       })
     : { opened: [] };
+  const time = now();
+  let answers = 0;
+  if (found.length) {
+    const results = await db.batch(
+      found.map((x) =>
+        sql(
+          db,
+          `UPDATE questions SET proposed_answer=?,proposed_quote=?,proposed_source=?,proposed_at=?
+          WHERE id=? AND project=? AND status='open'`,
+          x.answer,
+          x.quote,
+          job.source,
+          time,
+          x.id,
+          job.project,
+        ),
+      ),
+    );
+    answers = results.filter((r) => r.meta.changes === 1).length;
+  }
   await sql(
     db,
     "UPDATE source_jobs SET done_at=?,count=?,claim=NULL,claim_until=NULL WHERE id=?",
-    now(),
+    time,
     a.points.length,
     job.id,
   ).run();
-  return { source: job.source, count: a.points.length, questions: opened.length };
+  return { source: job.source, count: a.points.length, questions: opened.length, answers };
+}
+// Réponses relevées dans une source : chaque question doit être ouverte (une
+// question close entre-temps est ignorée), une seule fois, et l'extrait doit
+// figurer tel quel dans la source.
+async function answersChecked(db, p, list, transcript) {
+  requireThat(Array.isArray(list) && list.length <= 100, "answers : liste attendue (100 au plus).");
+  if (!list.length) return [];
+  const byRef = new Map(
+    (await rows(db, "SELECT id,ref,status FROM questions WHERE project=?", p)).map((q) => [questionRef(q.ref), q]),
+  );
+  const errors = [],
+    seen = new Set(),
+    found = [];
+  list.forEach((x, i) => {
+    try {
+      requireThat(x && typeof x === "object", "objet attendu");
+      const ref = typeof x.question === "string" ? x.question.trim().toUpperCase() : "";
+      const q = byRef.get(ref);
+      requireThat(q, "question « " + (x.question ?? "") + " » inconnue (identifiant Q-<n> de questions.json attendu)");
+      requireThat(!seen.has(q.id), "question " + ref + " déjà donnée");
+      seen.add(q.id);
+      const answer = str(x.answer, "réponse", 4000),
+        quote = str(x.quote, "extrait", 4000);
+      requireThat(transcript.includes(quote), "extrait absent de la source (citation exacte attendue)");
+      if (q.status === "open") found.push({ id: q.id, answer, quote });
+    } catch (e) {
+      if (!(e instanceof Problem)) throw e;
+      errors.push("Réponse " + (i + 1) + " : " + e.message);
+    }
+  });
+  requireThat(!errors.length, "Réponses refusées :\n- " + errors.join("\n- "));
+  return found;
 }
 // Interface : relancer un travail en échec, ou retirer un travail qui n'est pas en cours.
 async function retrySourceJob(db, p, b) {
@@ -868,7 +941,7 @@ async function claimNextAiReview(db, a) {
   const time = now();
   const candidates = await rows(
     db,
-    `SELECT p.id,p.title,p.body,p.category,p.maturity,p.priority,p.stakeholders,p.tags,p.scope,p.delivery,p.comment AS review_note,p.status,p.target,
+    `SELECT p.id,p.title,p.body,p.category,p.maturity,p.priority,p.stakeholders,p.tags,p.scope,p.delivery,${threadOf("p")} AS review_note,p.status,p.target,
     p.quote,p.check_code,p.code_status,p.code_comment,p.checked_at,s.id AS source_id,s.title AS source_title
     FROM proposals p JOIN sources s ON s.id=p.source
     WHERE p.project=? AND p.ai_requested IS NOT NULL AND p.ai_review IS NULL AND p.ai_error IS NULL
@@ -1130,11 +1203,8 @@ async function review(db, p, b, env = {}) {
     status !== "approved" || b.wiki || checkCode,
     "Choisis au moins une destination.",
   );
-  const comment = b.comment || "";
-  requireThat(
-    typeof comment === "string" && comment.length <= 12000,
-    "Commentaire trop long.",
-  );
+  // Commentaire écrit au moment de trancher : il rejoint le fil de la carte.
+  const added = typeof b.add_comment === "string" && b.add_comment.trim() ? commentText(b.add_comment) : "";
   const reviewToken = id(),
     props = properties(b, env, item),
     time = now();
@@ -1159,7 +1229,6 @@ async function review(db, p, b, env = {}) {
     props.stakeholders,
     props.tags,
     status === "pending" ? null : time,
-    comment,
     status,
     +b.wiki,
     +b.ticket,
@@ -1178,11 +1247,27 @@ async function review(db, p, b, env = {}) {
   const batch = [
     sql(
       db,
-      "UPDATE proposals SET title=?,body=?,category=?,delivery=?,scope=?,maturity=?,priority=?,stakeholders=?,tags=?,decided_at=?,comment=?,status=?,wiki=?,ticket=?,check_code=?,review_token=?,rev=rev+1 WHERE id=? AND project=? AND rev=? AND status='pending'" +
+      "UPDATE proposals SET title=?,body=?,category=?,delivery=?,scope=?,maturity=?,priority=?,stakeholders=?,tags=?,decided_at=?,status=?,wiki=?,ticket=?,check_code=?,review_token=?,rev=rev+1 WHERE id=? AND project=? AND rev=? AND status='pending'" +
         guard,
       ...args,
     ),
   ];
+  if (added)
+    batch.push(
+      sql(
+        db,
+        `INSERT INTO comments(id,project,entry,proposal,rev,author,agent,body,created)
+        SELECT ?,?,NULL,?,NULL,?,0,?,? WHERE EXISTS(SELECT 1 FROM proposals WHERE id=? AND review_token=?)`,
+        id(),
+        p,
+        item.id,
+        await me(db, env),
+        added,
+        time,
+        item.id,
+        reviewToken,
+      ),
+    );
   // Seule une carte publiée dans le wiki devient une fiche.
   const entry = item.target || id();
   if (status === "approved" && b.wiki) {
@@ -1213,6 +1298,22 @@ async function review(db, p, b, env = {}) {
         ),
       );
     batch.push(revision(db, p, item.id, "arbitrage", time));
+    // Les commentaires de la carte rejoignent le fil de la fiche, rattachés à
+    // la révision qu'elle devient.
+    batch.push(
+      sql(
+        db,
+        `UPDATE comments SET entry=?,rev=(SELECT rev FROM entries WHERE id=?)
+        WHERE proposal=? AND project=? AND entry IS NULL
+        AND EXISTS(SELECT 1 FROM entries WHERE id=? AND proposal=?)`,
+        entry,
+        entry,
+        item.id,
+        p,
+        entry,
+        item.id,
+      ),
+    );
   }
   if (withTicket) batch.push(newTicket(db, p, entry, item.id, time));
   const result = await db.batch(batch);
@@ -1314,7 +1415,7 @@ function ticketRows(db, projectId, onlyOpen = false) {
     db,
     `SELECT t.id,t.project,t.entry AS entry_id,e.rev AS entry_rev,e.ref,t.created,
     p.title,p.body,p.category,p.delivery,p.scope,p.maturity,p.priority,p.stakeholders,p.tags,
-    p.comment,p.rev,p.wiki,p.source,p.decided_at,
+    ${threadOf("p", "t.entry")} AS comments,p.rev,p.wiki,p.source,p.decided_at,
     s.title AS source_title,s.url AS source_url,p.quote,t.exported_at,t.external_tool,t.external_ref,t.external_url,
     t.export_requested,t.export_error,
     CASE WHEN t.exported_at IS NOT NULL THEN 'exported' WHEN t.expires>? THEN 'claimed' ELSE 'ready' END AS status
@@ -1446,6 +1547,79 @@ const note = (value) => {
   requireThat(typeof comment === "string" && comment.length <= 12000, "Commentaire trop long.");
   return comment;
 };
+// Commentaires : fil d'une carte (proposal) ou d'une fiche (entry), écrit par
+// un humain ou par un agent. Ils ne changent pas la fiche : pas de révision.
+// Ceux d'une fiche sont publiés dans son fichier Markdown (cli/wiki-files.mjs).
+const commentText = (v) => {
+  const text = typeof v === "string" ? v.trim() : "";
+  requireThat(text, "Commentaire vide.");
+  requireThat(text.length <= 8000, "Commentaire trop long (8000 caractères au plus).");
+  return text;
+};
+const commentRows = (db, p) =>
+  rows(
+    db,
+    "SELECT id,entry,proposal,rev,author,agent,body,created FROM comments WHERE project=? ORDER BY created,rowid",
+    p,
+  );
+// Fil d'une carte en texte, pour le runner et les tickets : ses commentaires et
+// ceux de sa fiche (celle qu'elle révise ou qu'elle est devenue).
+const threadOf = (card, entry = `COALESCE(${card}.target,(SELECT e.id FROM entries e WHERE e.proposal=${card}.id))`) =>
+  `(SELECT group_concat(line, char(10)) FROM (SELECT
+  CASE WHEN c.author<>'' THEN c.author WHEN c.created='' THEN 'Note d''arbitrage' ELSE 'Sans nom' END || ' : ' || c.body AS line
+  FROM comments c WHERE c.proposal=${card}.id OR c.entry=${entry} ORDER BY c.created,c.rowid))`;
+// b : { entry } (fiche publiée, par id ou WIKI-<n>) ou { proposal } (carte à
+// trancher), et body. Un agent signe « Agent ».
+async function addComment(db, p, b, env, agent = false) {
+  await project(db, p);
+  const body = commentText(b.body),
+    time = now();
+  let entry = null,
+    proposal = null,
+    rev = null;
+  if (b.entry != null) {
+    const key = str(b.entry, "fiche", 250).trim();
+    const found = /^wiki-\d+$/i.test(key)
+      ? await first(db, "SELECT id,rev FROM entries WHERE project=? AND wiki=1 AND ref=?", p, Number(key.slice(5)))
+      : await first(db, "SELECT id,rev FROM entries WHERE project=? AND wiki=1 AND id=?", p, key);
+    requireThat(found, "Fiche introuvable : " + key + ".", 404);
+    [entry, rev] = [found.id, found.rev];
+  } else {
+    const found = await first(
+      db,
+      "SELECT id,status FROM proposals WHERE id=? AND project=?",
+      str(b.proposal, "carte", 250),
+      p,
+    );
+    requireThat(found, "Carte introuvable.", 404);
+    requireThat(found.status === "pending", "Carte déjà tranchée : commenter la fiche du wiki.", 409);
+    proposal = found.id;
+  }
+  const comment = {
+    id: id(),
+    entry,
+    proposal,
+    rev,
+    author: agent ? agentOrigin : await me(db, env),
+    agent: +agent,
+    body,
+    created: time,
+  };
+  await sql(
+    db,
+    "INSERT INTO comments(id,project,entry,proposal,rev,author,agent,body,created) VALUES(?,?,?,?,?,?,?,?,?)",
+    comment.id,
+    p,
+    entry,
+    proposal,
+    rev,
+    comment.author,
+    comment.agent,
+    body,
+    time,
+  ).run();
+  return comment;
+}
 // Ticket créé depuis une fiche du wiki : export demandé aussitôt.
 async function createTicket(db, p, b, env) {
   const entry = await first(
@@ -1552,7 +1726,7 @@ async function archiveFiche(db, p, b) {
       `INSERT INTO proposals(id,project,source,title,body,category,quote,delivery,scope,maturity,priority,stakeholders,tags,
       comment,status,wiki,ticket,target,base_rev,created,decided_at,origin,archived_at,archive_reason)
       SELECT ?,project,source,title,body,category,quote,delivery,scope,maturity,priority,stakeholders,tags,
-      comment,'approved',1,0,?,?,?,?,?,?,?
+      '','approved',1,0,?,?,?,?,?,?,?
       FROM proposals WHERE id=? AND EXISTS(SELECT 1 FROM entries WHERE id=? AND rev=? AND proposal=?)`,
       proposal,
       item.entry_id,
@@ -1577,12 +1751,23 @@ async function archiveFiche(db, p, b) {
     ),
     revision(db, p, proposal, origin, time),
   ];
+  // Les mises à jour en attente sont écartées, avec un commentaire qui le dit.
   if (b.archived)
     batch.push(
       sql(
         db,
-        `UPDATE proposals SET status='rejected',decided_at=?,rev=rev+1,
-        comment=CASE WHEN comment='' THEN 'Fiche archivée.' ELSE comment || char(10) || 'Fiche archivée.' END
+        `INSERT INTO comments(id,project,entry,proposal,rev,author,agent,body,created)
+        SELECT lower(hex(randomblob(16))),project,NULL,id,NULL,'arbitr',0,'Fiche archivée : mise à jour écartée.',?
+        FROM proposals WHERE project=? AND target=? AND status='pending' AND EXISTS(SELECT 1 FROM entries WHERE id=? AND proposal=?)`,
+        time,
+        p,
+        item.entry_id,
+        item.entry_id,
+        proposal,
+      ),
+      sql(
+        db,
+        `UPDATE proposals SET status='rejected',decided_at=?,rev=rev+1
         WHERE project=? AND target=? AND status='pending' AND EXISTS(SELECT 1 FROM entries WHERE id=? AND proposal=?)`,
         time,
         p,
@@ -1598,7 +1783,7 @@ async function archiveFiche(db, p, b) {
 // Fiche publiée modifiée directement (ticket retravaillé, carte déplacée dans
 // une vue) : nouvelle révision, décidée par l'humain qui la modifie. Une mise à
 // jour en attente sur cette fiche suit les propriétés changées et reste applicable.
-const revisable = ["title", "body", "category", "comment", "maturity", "priority", "stakeholders", "scope", "delivery", "tags"];
+const revisable = ["title", "body", "category", "maturity", "priority", "stakeholders", "scope", "delivery", "tags"];
 const followed = ["maturity", "priority", "stakeholders", "scope", "delivery", "tags"];
 async function reviseFiche(db, p, b, env) {
   const item = await first(
@@ -1619,7 +1804,6 @@ async function reviseFiche(db, p, b, env) {
       title: str(next.title, "titre", 250),
       body: str(next.body, "contenu"),
       category: option(legacyCategory(next.category), categories, "type"),
-      comment: note(next.comment),
       ...props,
     };
   const changed = revisable.filter((k) => String(fields[k] ?? "") !== String(item[k] ?? ""));
@@ -1631,7 +1815,7 @@ async function reviseFiche(db, p, b, env) {
       db,
       `INSERT INTO proposals(id,project,source,title,body,category,quote,delivery,scope,maturity,priority,stakeholders,tags,
       comment,status,wiki,ticket,target,base_rev,created,decided_at,origin)
-      SELECT ?,project,source,?,?,?,quote,?,?,?,?,?,?,?,'approved',1,0,?,?,?,?,'direct'
+      SELECT ?,project,source,?,?,?,quote,?,?,?,?,?,?,'','approved',1,0,?,?,?,?,'direct'
       FROM proposals WHERE id=? AND EXISTS(SELECT 1 FROM entries WHERE id=? AND rev=? AND proposal=?)`,
       proposal,
       fields.title,
@@ -1643,7 +1827,6 @@ async function reviseFiche(db, p, b, env) {
       fields.priority,
       fields.stakeholders,
       fields.tags,
-      fields.comment,
       item.entry_id,
       item.entry_rev,
       time,
@@ -1705,7 +1888,8 @@ async function createFiche(db, p, b, env) {
     body = str(b.body, "contenu"),
     category = option(legacyCategory(b.category), categories, "type"),
     props = properties({ ...b, category }, env),
-    comment = note(b.comment),
+    // Commentaire facultatif : premier du fil de la fiche.
+    comment = typeof b.comment === "string" && b.comment.trim() ? commentText(b.comment) : "",
     time = now(),
     batch = [];
   let source,
@@ -1761,7 +1945,7 @@ async function createFiche(db, p, b, env) {
     sql(
       db,
       `INSERT INTO proposals(id,project,source,title,body,category,quote,delivery,scope,maturity,priority,stakeholders,tags,
-      comment,status,wiki,ticket,created,decided_at,origin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'approved',1,0,?,?,'wiki')`,
+      status,wiki,ticket,created,decided_at,origin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'approved',1,0,?,?,'wiki')`,
       proposal,
       p,
       source,
@@ -1775,13 +1959,26 @@ async function createFiche(db, p, b, env) {
       props.priority,
       props.stakeholders,
       props.tags,
-      comment,
       time,
       time,
     ),
     sql(db, "INSERT INTO entries(id,project,proposal,rev,wiki) VALUES(?,?,?,1,1)", entry, p, proposal),
     revision(db, p, proposal, "wiki", time),
   );
+  if (comment)
+    batch.push(
+      sql(
+        db,
+        "INSERT INTO comments(id,project,entry,proposal,rev,author,agent,body,created) VALUES(?,?,?,?,1,?,0,?,?)",
+        id(),
+        p,
+        entry,
+        proposal,
+        await me(db, env),
+        comment,
+        time,
+      ),
+    );
   if (b.ticket) {
     await ticketAllowed(db, p, props.maturity, null, env);
     batch.push(newTicket(db, p, entry, proposal, time));
@@ -2157,7 +2354,8 @@ async function answerQuestion(db, p, b, env) {
     ),
     sql(
       db,
-      `UPDATE questions SET status='answered',answer=?,answered_at=?,answer_source=?,rev=rev+1
+      `UPDATE questions SET status='answered',answer=?,answered_at=?,answer_source=?,rev=rev+1,
+      proposed_answer='',proposed_quote='',proposed_source=NULL,proposed_at=NULL
       WHERE id=? AND project=? AND rev=? AND status='open' AND EXISTS(SELECT 1 FROM sources WHERE id=?)`,
       answer,
       time,
@@ -2182,6 +2380,28 @@ async function answerQuestion(db, p, b, env) {
   ]);
   requireThat(closed.meta.changes === 1, "La question a changé ou n'est plus ouverte. Recharge les données.", 409);
   return { id: q.id, source, job };
+}
+// Réponse trouvée dans une source : confirmée, elle clôt la question avec
+// cette source, déjà analysée (aucun nouveau travail) ; écartée, la question
+// reste ouverte. b.source : la source de la réponse affichée, pour ne pas
+// trancher une réponse remplacée entre-temps.
+async function settleProposedAnswer(db, p, b) {
+  const q = await openQuestionFor(db, p, b.id);
+  const source = str(b.source, "source", 250);
+  requireThat(q.status === "open" && q.proposed_source === source, "Réponse proposée remplacée ou déjà traitée. Recharge les données.", 409);
+  const confirm = b.confirm === true;
+  const r = await sql(
+    db,
+    `UPDATE questions SET ${confirm ? "status='answered',answer=proposed_answer,answered_at=?,answer_source=proposed_source,rev=rev+1," : ""}
+    proposed_answer='',proposed_quote='',proposed_source=NULL,proposed_at=NULL
+    WHERE id=? AND project=? AND status='open' AND proposed_source=?`,
+    ...(confirm ? [now()] : []),
+    q.id,
+    p,
+    source,
+  ).run();
+  requireThat(r.meta.changes === 1, "Réponse proposée remplacée ou déjà traitée. Recharge les données.", 409);
+  return { id: q.id, status: confirm ? "answered" : "open" };
 }
 // Question classée sans suite, ou rouverte.
 async function setQuestionStatus(db, p, b) {
@@ -2287,7 +2507,7 @@ async function pendingChecks(db, p) {
   await project(db, p);
   return rows(
     db,
-    `SELECT p.id,p.title,p.body,p.category,p.maturity,p.priority,p.stakeholders,p.tags,p.scope,p.delivery,p.comment AS review_note,
+    `SELECT p.id,p.title,p.body,p.category,p.maturity,p.priority,p.stakeholders,p.tags,p.scope,p.delivery,${threadOf("p")} AS review_note,
     p.quote,s.title AS source_title,s.url AS source_url FROM proposals p JOIN sources s ON s.id=p.source
     WHERE p.project=? AND p.status IN ('pending','approved') AND p.check_code=1
     AND NOT (p.status='approved' AND p.maturity='Réflexion')
@@ -2332,7 +2552,7 @@ async function claimNextCheck(db, a) {
   const time = now();
   const candidates = await rows(
     db,
-    `SELECT p.id,p.title,p.body,p.category,p.maturity,p.priority,p.stakeholders,p.tags,p.scope,p.delivery,p.comment AS review_note,
+    `SELECT p.id,p.title,p.body,p.category,p.maturity,p.priority,p.stakeholders,p.tags,p.scope,p.delivery,${threadOf("p")} AS review_note,
     p.quote,s.title AS source_title,s.url AS source_url FROM proposals p JOIN sources s ON s.id=p.source
     WHERE p.project=? AND p.status IN ('pending','approved') AND p.check_code=1
     AND NOT (p.status='approved' AND p.maturity='Réflexion')
@@ -2457,18 +2677,26 @@ async function repoState(db, p) {
   const entries = await rows(
     db,
     `SELECT e.id,e.rev AS revision,e.ref,e.wiki,e.synced_rev,e.external_ticket,p.title,p.body,p.category,p.maturity,p.priority,
-    p.stakeholders,p.tags,p.scope,p.delivery,p.comment,p.quote,p.archived_at,p.archive_reason,s.title AS source_title,s.url AS source_url
+    p.stakeholders,p.tags,p.scope,p.delivery,p.quote,p.archived_at,p.archive_reason,s.title AS source_title,s.url AS source_url
     FROM entries e JOIN proposals p ON p.id=e.proposal JOIN sources s ON s.id=p.source WHERE e.project=?`,
     p,
   );
   const edits = await rows(
     db,
-    `SELECT id,status,target,base_rev,title,body,category,maturity,priority,stakeholders,tags,scope,delivery,comment,quote,
+    `SELECT id,status,target,base_rev,title,body,category,maturity,priority,stakeholders,tags,scope,delivery,quote,
     archived_at,archive_reason
     FROM proposals WHERE project=? AND origin='repo' AND target IS NOT NULL AND status<>'approved'`,
     p,
   );
-  return { entries, edits };
+  // Fil de chaque fiche, écrit à la suite de son fichier.
+  const threads = new Map();
+  for (const c of await rows(
+    db,
+    "SELECT id,entry,rev,author,agent,body,created FROM comments WHERE project=? AND entry IS NOT NULL ORDER BY created,rowid",
+    p,
+  ))
+    threads.set(c.entry, [...(threads.get(c.entry) ?? []), { id: c.id, rev: c.rev, author: c.author, agent: !!c.agent, body: c.body, created: c.created }]);
+  return { entries: entries.map((e) => ({ ...e, comments: threads.get(e.id) ?? [] })), edits };
 }
 // Fiche lue dans le dépôt, qui fait foi : les valeurs paramétrables
 // (priorité, livraison, parties prenantes) ne sont pas recoupées avec les
@@ -2500,7 +2728,6 @@ function ficheFields(f, current = {}) {
     delivery: scope === "Inclus" ? label(f.delivery ?? current.delivery ?? undecided, "livraison") || undecided : undecided,
     // Absents du fichier : aucun tag (la ligne n'est écrite que s'il y en a).
     tags: JSON.stringify(tagList(f.tags ?? current.tags, false)),
-    comment: typeof f.comment === "string" ? f.comment : "",
     quote: typeof f.quote === "string" ? f.quote : "",
     // Archivage : seul le fichier en décide (absent : fiche en vigueur).
     archived_at: f.archived_at ? str(f.archived_at, "date d'archivage", 40) : null,
@@ -2508,7 +2735,7 @@ function ficheFields(f, current = {}) {
   };
 }
 const ficheColumns =
-  "title,body,category,maturity,priority,stakeholders,tags,scope,delivery,comment,quote,archived_at,archive_reason";
+  "title,body,category,maturity,priority,stakeholders,tags,scope,delivery,quote,archived_at,archive_reason";
 const fichePlaceholders = ficheColumns.replace(/[a-z_]+/g, "?");
 const ficheValues = (fields) => ficheColumns.split(",").map((k) => fields[k]);
 async function repoSource(db, p, f) {
@@ -2669,6 +2896,33 @@ const repoOps = {
       now(),
     ).run();
   },
+  // Commentaires lus dans le fichier d'une fiche (écrits sur un autre poste,
+  // reçus par git) : le fichier fait foi pour chacun.
+  async comments(db, p, o) {
+    const entry = str(o.id, "fiche", 250);
+    requireThat(await first(db, "SELECT 1 AS ok FROM entries WHERE id=? AND project=?", entry, p), "Fiche inconnue.", 404);
+    requireThat(Array.isArray(o.comments), "Commentaires attendus.");
+    for (const c of o.comments) {
+      requireThat(c && typeof c.id === "string" && /^[\w-]{1,100}$/.test(c.id), "Identifiant de commentaire incorrect.");
+      requireThat(c.rev == null || (Number.isInteger(c.rev) && c.rev > 0), "Révision de commentaire incorrecte.");
+      const author = typeof c.author === "string" ? c.author.trim().slice(0, 80) : "",
+        created = typeof c.created === "string" ? c.created.slice(0, 40) : "";
+      await sql(
+        db,
+        `INSERT INTO comments(id,project,entry,proposal,rev,author,agent,body,created) VALUES(?,?,?,NULL,?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET entry=excluded.entry,rev=excluded.rev,author=excluded.author,
+        agent=excluded.agent,body=excluded.body,created=excluded.created WHERE comments.project=excluded.project`,
+        c.id,
+        p,
+        entry,
+        c.rev ?? null,
+        author,
+        c.agent ? 1 : 0,
+        commentText(c.body),
+        created,
+      ).run();
+    }
+  },
   // Retouche refusée : le fichier a repris la version publiée. La carte reste
   // dans l'historique mais ne correspond plus au dépôt.
   async reverted(db, p, o) {
@@ -2780,7 +3034,7 @@ const toolDefs = [
 
   exportTool(
     "list_ready_tickets",
-    "Lister la destination des tickets et les tickets demandés depuis arbitr, pas encore créés, avec contenu, commentaire, propriétés et extrait source.",
+    "Lister la destination des tickets et les tickets demandés depuis arbitr, pas encore créés, avec contenu, commentaires de la fiche, propriétés et extrait source.",
     [],
   ),
   {
@@ -2882,6 +3136,20 @@ const toolDefs = [
         tag: { type: "string", description: "Seulement les fiches qui portent ce tag." },
       },
       required: [],
+    },
+  },
+  {
+    name: "add_comment",
+    description:
+      "Commenter une fiche du wiki (ou une carte encore à trancher) : le commentaire s'ajoute à son fil, signé « Agent », sans changer la fiche ni passer par l'arbitrage. Les commentaires d'une fiche sont publiés dans son fichier et rendus par read_wiki (comments).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        fiche: { type: "string", description: "La fiche : son identifiant WIKI-<n> ou son id (read_wiki)." },
+        card: { type: "string", description: "À la place de fiche : l'id d'une carte encore à trancher." },
+        text: { type: "string", minLength: 1, maxLength: 8000, description: "Le commentaire, en français, autonome." },
+      },
+      required: ["text"],
     },
   },
   {
@@ -3053,6 +3321,7 @@ const toolDefs = [
         operation_id: { type: "string" },
         points: { type: "array" },
         questions: { type: "array" },
+        answers: { type: "array" },
       },
       required: ["id", "operation_id", "points"],
     },
@@ -3109,6 +3378,14 @@ async function wiki(db, p, query = "", tag = "") {
   const open = new Map();
   for (const q of await rows(db, "SELECT ref,title,asked_to,entry FROM questions WHERE project=? AND status='open' AND entry IS NOT NULL ORDER BY ref", p))
     open.set(q.entry, [...(open.get(q.entry) ?? []), { ref: questionRef(q.ref), question: q.title, asked_to: q.asked_to || undefined }]);
+  // Fil de commentaires de chaque fiche.
+  const threads = new Map();
+  for (const c of await commentRows(db, p))
+    if (c.entry)
+      threads.set(c.entry, [
+        ...(threads.get(c.entry) ?? []),
+        { author: c.author || (c.created ? "Sans nom" : "Note d'arbitrage"), at: c.created || undefined, revision: c.rev ?? undefined, text: c.body },
+      ]);
   const q = String(query ?? "").toLocaleLowerCase("fr");
   const only = tag ? tagList([String(tag)], false)[0] : "";
   return data
@@ -3140,7 +3417,7 @@ async function wiki(db, p, query = "", tag = "") {
       tags: JSON.parse(r.tags),
       scope: r.scope,
       delivery: r.scope === "Inclus" ? r.delivery : undefined,
-      comment: r.comment,
+      comments: threads.get(r.entry_id) ?? [],
       ...(r.check_code
         ? {
             code_check: {
@@ -3188,6 +3465,11 @@ ${cardRules}
 - L'id et la révision d'une fiche se lisent avec read_wiki, ou dans arbitr: et revision: du fichier. En cas de conflit, relis la fiche puis propose à nouveau.
 - Envoie avec submit_proposals. Un humain tranche chaque carte dans l'interface : ne présente jamais une carte comme validée.
 
+Commentaires
+- Chaque fiche a un fil de commentaires (comments dans read_wiki, section « Commentaires » de son fichier) : précisions, échanges, motifs d'arbitrage. Lis-les avec la fiche : ils éclairent la décision sans la changer.
+- add_comment ajoute un commentaire signé « Agent » à une fiche (WIKI-<n> ou id), ou à une carte encore à trancher, sans arbitrage : un écart constaté dans le code, un lien avec un commit ou un ticket, un élément qui aide à décider. Un commentaire autonome et factuel, avec les références (chemin:ligne, WIKI-<n>, Q-<n>). Pas de commentaire sans apport.
+- Un commentaire ne change pas la fiche : pour la changer, propose une révision ; pour un point à trancher, ouvre une question. N'écris jamais dans la section « Commentaires » d'un fichier : passe par add_comment.
+
 Questions ouvertes
 - list_questions donne les questions ouvertes et les réponses déjà données : consulte-les avant d'ouvrir une question, et sers-toi des réponses.
 - open_questions ouvre des questions pour éclaircir un point (après une analyse, ou quand une règle manque pour implémenter) : elles arrivent directement dans arbitr, sans arbitrage, avec l'origine « Agent ». Une question par point, autonome, avec son contexte et la partie prenante à qui la poser.
@@ -3201,7 +3483,7 @@ Vérifier le code
 Exporter les tickets vers un outil de suivi
 - Un ticket se demande depuis une fiche « Décidé » dans l'interface, et le runner d'arbitr le crée. list_ready_tickets donne la destination du projet (outil, cible, consignes) et les tickets demandés qui ne sont pas encore créés. Crée les tickets uniquement à cette destination, en respectant ses consignes, avec le connecteur de l'outil ; sans connecteur, fournis les tickets à copier.
 - Si aucune destination n'est configurée, demande à l'utilisateur où envoyer les tickets, vérifie ton accès, puis enregistre la destination avec set_ticket_destination. Ne change une destination existante qu'à la demande explicite de l'utilisateur. Pour un outil autre que GitHub Issues ou GitLab Issues, renseigne aussi agent_tools avec les outils qui te servent à lire et créer les tickets (par exemple mcp__linear) : l'export en un clic depuis arbitr les utilisera.
-- Pour chaque ticket : génère un operation_id unique et garde-le ; claim_ticket_export (réservation de 15 minutes, renouvelable avec le même operation_id) ; cherche le marqueur retourné (Arbitr:ID) dans la destination et réutilise le ticket existant ; sinon crée-le avec titre, contenu, commentaire, priorité, parties prenantes, périmètre, livraison, tags (en étiquettes si l'outil en a et que les consignes ne disent pas autre chose), source et marqueur ; une fois la création vérifiée, confirm_ticket_export avec tool, reference et url. En cas de résultat incertain, réconcilie avec le marqueur avant toute nouvelle création.
+- Pour chaque ticket : génère un operation_id unique et garde-le ; claim_ticket_export (réservation de 15 minutes, renouvelable avec le même operation_id) ; cherche le marqueur retourné (Arbitr:ID) dans la destination et réutilise le ticket existant ; sinon crée-le avec titre, contenu, commentaires, priorité, parties prenantes, périmètre, livraison, tags (en étiquettes si l'outil en a et que les consignes ne disent pas autre chose), source et marqueur ; une fois la création vérifiée, confirm_ticket_export avec tool, reference et url. En cas de résultat incertain, réconcilie avec le marqueur avant toute nouvelle création.
 - Termine par les références confirmées et les tickets à reprendre.
 
 Retours sur arbitr
@@ -3246,11 +3528,18 @@ async function mcp(db, b, env = {}) {
             priority: q.priority,
             status: q.status === "open" ? "ouverte" : "répondue",
             answer: q.answer || undefined,
+            // Réponse trouvée dans une source, en attente de confirmation humaine.
+            proposed_answer: (q.status === "open" && q.proposed_answer) || undefined,
             source: q.source_title || undefined,
             fiche: q.entry ? wikiRef(q.entry_ref) || q.entry : undefined,
           }));
       } else if (name === "read_wiki")
         result = await wiki(db, a.project, a.query, a.tag);
+      else if (name === "add_comment") {
+        requireThat(!a.card !== !a.fiche, "Indiquer fiche ou card.");
+        const c = await addComment(db, a.project, a.card ? { proposal: a.card, body: a.text } : { entry: a.fiche, body: a.text }, env, true);
+        result = { id: c.id, fiche: a.fiche || undefined, card: a.card || undefined, revision: c.rev ?? undefined };
+      }
       else if (name === "list_pending_code_checks")
         result = await pendingChecks(db, a.project);
       else if (name === "report_code_check") result = await reportCheck(db, a);
@@ -3421,11 +3710,13 @@ export default {
       if (path === "/api/checks/request")
         return json(await requestCheck(db, p, str(b.id, "carte", 250)));
       if (path === "/api/review") return json(await review(db, p, b, env));
+      if (path === "/api/comments") return json(await addComment(db, p, b, env));
       if (path === "/api/tickets/create") return json(await createTicket(db, p, b, env));
       if (path === "/api/tickets/link") return json(await linkTicket(db, p, b));
       if (path === "/api/questions/open") return json(await openQuestion(db, p, b, env));
       if (path === "/api/questions/update") return json(await updateQuestion(db, p, b, env));
       if (path === "/api/questions/answer") return json(await answerQuestion(db, p, b, env));
+      if (path === "/api/questions/proposed") return json(await settleProposedAnswer(db, p, b));
       if (path === "/api/questions/status") return json(await setQuestionStatus(db, p, b));
       if (path === "/api/questions/hypothesis") return json(await requestQuestionHypothesis(db, p, b));
       if (path === "/api/feedback") return json(await feedback(db, p, b, env, "ui"));

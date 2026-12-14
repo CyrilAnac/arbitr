@@ -50,6 +50,7 @@ const paths = {
   megaphone: "M3 10v4 M3 10l12-5v14L3 14 M7 15v4h3v-3 M18 9.5a3 3 0 0 1 0 5",
   arrow: "M5 12h14 M13 6l6 6-6 6",
   tag: "M3 3h8l10 10-8 8L3 11z M7.5 7.5v.1",
+  comment: "M4 5h16v11H10l-6 4z",
 };
 const icon = (name, cls = "") =>
   '<svg class="ico ' +
@@ -409,6 +410,15 @@ function markSeen(id) {
   localStorage.setItem("arbitr-seen:" + project, JSON.stringify([...seen]));
 }
 const isNew = (id) => !seenSources().has(id);
+// Commentaires des autres (agents compris) écrits depuis la dernière visite de
+// l'onglet Commentaires du journal. Au premier passage, tout est considéré comme vu.
+const commentsSeenKey = () => "arbitr-comments-seen:" + project;
+const lastComment = () => data.comments.reduce((m, c) => (c.created > m ? c.created : m), "");
+function freshComments() {
+  let seen = localStorage.getItem(commentsSeenKey());
+  if (seen === null) localStorage.setItem(commentsSeenKey(), (seen = lastComment()));
+  return data.comments.filter((c) => c.created > seen && (c.agent || c.author !== data.me));
+}
 const newBadge = '<span class="new-badge">New</span>';
 function openDeck(id, card) {
   markSeen(id);
@@ -431,7 +441,9 @@ function nav(k) {
         ? data.questions.filter((q) => q.status === "open").length
         : k === "reflection"
           ? data.entries.filter((x) => x.published && !x.archived_at && isReflection(x)).length
-          : 0;
+          : k === "journal"
+            ? freshComments().length
+            : 0;
   return (
     '<button class="nav ' +
     (view === k ? "active" : "") +
@@ -804,6 +816,56 @@ function comparison(x) {
     "</div>"
   );
 }
+// Commentaires : fil d'une carte ou d'une fiche, par un humain ou un agent.
+// Auteur vide : note d'arbitrage d'une version antérieure (sans date).
+const commentAuthor = (c) => c.author || (c.created ? "Sans nom" : "Note d’arbitrage");
+const commentTime = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const entryComments = (id) => data.comments.filter((c) => c.entry === id);
+// Commentaire en cours d'écriture sur une fiche : il survit aux rechargements.
+const commentDrafts = new Map();
+function commentItems(list, fresh = new Set()) {
+  return list
+    .map(
+      (c) =>
+        '<li class="comment' +
+        (c.agent ? " by-agent" : "") +
+        (fresh.has(c.id) ? " fresh" : "") +
+        '"><div class="comment-head"><b>' +
+        (c.agent ? icon("spark", "mini") : "") +
+        h(commentAuthor(c)) +
+        "</b>" +
+        (c.created ? '<span class="meta">' + h(commentTime.format(new Date(c.created))) + "</span>" : "") +
+        (c.rev ? '<span class="meta">Révision ' + c.rev + "</span>" : "") +
+        "</div><p>" +
+        h(c.body) +
+        "</p></li>",
+    )
+    .join("");
+}
+// target : { entry } ou { proposal } ; sans target, fil en lecture seule.
+// name : champ du brouillon d'une carte (envoyé aussi avec la décision).
+function commentThread(list, target, { title = "Commentaires", draft = "", name = "" } = {}) {
+  return (
+    '<section class="comments"><div class="label">' +
+    icon("comment") +
+    h(title) +
+    (list.length ? ' <span class="count">' + list.length + "</span>" : "") +
+    "</div>" +
+    (list.length ? '<ol class="comment-list">' + commentItems(list) + "</ol>" : "") +
+    (target
+      ? '<form class="comment-form" data-comment-' +
+        (target.entry ? 'entry="' + h(target.entry) : 'proposal="' + h(target.proposal)) +
+        '"><textarea rows="2" maxlength="8000" aria-label="Nouveau commentaire"' +
+        (name ? ' name="' + name + '"' : "") +
+        ' placeholder="Commentaire…">' +
+        h(draft) +
+        '</textarea><button class="outline" type="submit">' +
+        icon("comment") +
+        "Commenter</button></form>"
+      : "") +
+    "</section>"
+  );
+}
 function detail(original, n, total) {
   const x = current(original),
     pending = x.status === "pending";
@@ -835,15 +897,15 @@ function detail(original, n, total) {
     comparison(x) +
     excerpt(x) +
     (x.status !== "rejected" ? codeCheckInfo(x) + aiReviewInfo(x) : "") +
-    (pending
-      ? propsEditor(x) +
-        '<label class="field"><span>Note d’arbitrage</span><textarea name="comment" rows="2" placeholder="Ajouter une précision…">' +
-        h(x.comment) +
-        "</textarea></label>"
-      : chips(x) +
-        (x.comment
-          ? '<p class="section-title">Note d’arbitrage</p><p>' + h(x.comment) + "</p>"
-          : "")) +
+    (pending ? propsEditor(x) : chips(x)) +
+    (x.target && pending && entryComments(x.target).length
+      ? commentThread(entryComments(x.target), null, { title: "Commentaires sur " + (ficheRef(x) || "la fiche") })
+      : "") +
+    commentThread(
+      data.comments.filter((c) => c.proposal === x.id),
+      pending ? { proposal: x.id } : null,
+      { draft: x.reply || "", name: "reply" },
+    ) +
     "</div>" +
     (pending ? reviewFoot(x) : "")
   );
@@ -1203,7 +1265,7 @@ function newFicheModal(maturity = decided) {
       "</option>" +
       data.sources.map((x) => '<option value="' + h(x.id) + '">' + h(x.title) + "</option>").join("") +
       '</select></label><label class="field" id="fiche-quote" hidden><span>Extrait de la source (facultatif)</span><textarea rows="2"></textarea></label>' +
-      '<label class="field"><span>Note d’arbitrage</span><textarea id="fiche-comment" rows="2"></textarea></label>' +
+      '<label class="field"><span>Commentaire</span><textarea id="fiche-comment" rows="2"></textarea></label>' +
       '<div class="actions"><button class="primary" data-act="create-fiche">' +
       icon("book") +
       "Créer la fiche</button></div>",
@@ -1508,6 +1570,45 @@ function hypothesisInfo(q) {
       "</div>",
   );
 }
+// Réponse trouvée dans une source déposée, à confirmer ou écarter.
+function proposedAnswerInfo(q) {
+  if (q.status !== "open" || !q.proposed_source) return "";
+  const id = h(q.id),
+    source = h(q.proposed_source);
+  return (
+    '<div class="excerpt proposed-answer"><div class="excerpt-title">' +
+    icon("source") +
+    "Réponse trouvée dans une source</div>" +
+    '<blockquote class="hypothesis-answer">' +
+    h(q.proposed_answer) +
+    "</blockquote><blockquote>« " +
+    h(q.proposed_quote) +
+    ' »</blockquote><button class="source-link" data-source="' +
+    source +
+    '">' +
+    icon("source", "mini") +
+    h(sourceName(q.proposed_source)) +
+    '</button><div class="code-check-foot"><span class="meta">' +
+    h(new Date(q.proposed_at).toLocaleString("fr-FR")) +
+    '</span><button class="outline" data-proposed-discard="' +
+    id +
+    '" data-proposed-source="' +
+    source +
+    '">' +
+    icon("close") +
+    'Écarter</button><button class="outline" data-use-proposed="' +
+    id +
+    '">' +
+    icon("edit") +
+    'Reprendre dans la réponse</button><button class="primary" data-proposed-confirm="' +
+    id +
+    '" data-proposed-source="' +
+    source +
+    '">' +
+    icon("check") +
+    "Confirmer</button></div></div>"
+  );
+}
 const slugClass = (t) =>
   String(t)
     .normalize("NFD")
@@ -1641,7 +1742,9 @@ function ticketText(x) {
     ]
       .filter(Boolean)
       .join(" · "),
-    x.comment ? "Commentaire : " + x.comment : "",
+    entryComments(x.entry_id).length
+      ? "Commentaires :\n" + entryComments(x.entry_id).map((c) => commentAuthor(c) + " : " + c.body).join("\n")
+      : "",
     "Source : " + x.source_title + (x.source_url ? " — " + x.source_url : ""),
     x.quote ? "« " + x.quote + " »" : "",
     ficheRef(x) ? "Fiche arbitr : " + ficheRef(x) : "",
@@ -1712,6 +1815,9 @@ function whoSelect(id, label, values, current) {
 const ficheQuestions = (x) =>
   data.questions.filter((q) => q.status === "open" && q.entry === x.entry_id).sort((a, b) => (a.ref || 0) - (b.ref || 0));
 const questionFiche = (q) => q.entry && data.entries.find((e) => e.entry_id === q.entry);
+// Où en est la fiche d'une question : en réflexion, ou décidée depuis.
+const ficheMaturity = (e) =>
+  isReflection(e) ? " · en réflexion" : { Décidé: " · décidée", Implémenté: " · implémentée" }[e.maturity] || "";
 function questionChips(q) {
   const fiche = questionFiche(q);
   return (
@@ -1728,6 +1834,9 @@ function questionChips(q) {
       ? '<span class="chip priority' + (priorityRank(q.priority) === 0 ? " top" : "") + '">' + icon("flag", "mini") + h(q.priority) + "</span>"
       : "") +
     (fiche ? '<span class="chip">' + icon("book", "mini") + h(ficheRef(fiche) || fiche.title) + "</span>" : "") +
+    (q.status === "open" && q.proposed_source
+      ? '<span class="chip proposed">' + icon("source", "mini") + "Réponse trouvée</span>"
+      : "") +
     "</span>"
   );
 }
@@ -1831,6 +1940,18 @@ function answerState(q) {
   const job = data.source_jobs.find((j) => j.source === q.answer_source);
   const cards = data.proposals.filter((p) => p.source === q.answer_source);
   const date = new Date(q.answered_at).toLocaleDateString("fr-FR");
+  // Réponse confirmée depuis une source déposée : la source, pas ses cartes.
+  if (job && !job.title.startsWith("Réponse à " + questionRef(q) + " –"))
+    return (
+      "Répondue le " +
+      date +
+      ' · <button class="source-link" data-source="' +
+      h(q.answer_source) +
+      '">' +
+      icon("source", "mini") +
+      h(sourceName(q.answer_source)) +
+      "</button>"
+    );
   if (job && jobInFlight(job)) return "Répondue le " + date + " · " + h(jobState(job) === "running" ? "Analyse en cours" : waitLabel());
   if (job && jobState(job) === "failed") return "Répondue le " + date + " · Analyse en échec";
   return (
@@ -1919,10 +2040,11 @@ function questionDetail(q, n, total) {
         '">' +
         icon("book", "mini") +
         h([ficheRef(questionFiche(q)), questionFiche(q).title].filter(Boolean).join(" · ")) +
-        (isReflection(questionFiche(q)) ? " · en réflexion" : "") +
+        ficheMaturity(questionFiche(q)) +
         "</button></div>"
       : "") +
     (q.source ? excerpt(q) : "") +
+    proposedAnswerInfo(q) +
     hypothesisInfo(q) +
     '<label class="field answer-field"><span>Réponse</span><textarea id="answer" data-answer="' +
     h(q.id) +
@@ -2330,11 +2452,40 @@ function journalEvents() {
         live: true,
       });
   }
+  for (const c of data.comments) {
+    if (!c.created) continue;
+    const entry = c.entry && data.entries.find((e) => e.entry_id === c.entry),
+      card = !entry && data.proposals.find((p) => p.id === c.proposal);
+    if (!entry && !card) continue;
+    events.push({
+      id: c.id,
+      at: c.created,
+      kind: "comment",
+      symbol: "comment",
+      label: "Commentaire de " + commentAuthor(c),
+      title: (entry || card).title,
+      ref: entry ? ficheRef(entry) : "",
+      details: [c.body],
+      open: entry ? 'data-entry="' + h(entry.entry_id) + '"' : 'data-jump="' + h(card.id) + '"',
+      live: entry ? !!entry.published : true,
+    });
+  }
   return events.sort((a, b) => b.at.localeCompare(a.at));
 }
+const commentHighlights = new Set();
 function journalView() {
   const all = journalEvents();
-  const filters = { "": "Tout", wiki: "Wiki", ticket: "Tickets", question: "Questions", rejected: "Écartées" };
+  const filters = { "": "Tout", wiki: "Wiki", comment: "Commentaires", ticket: "Tickets", question: "Questions", rejected: "Écartées" };
+  // Nouveaux commentaires : vus une fois l'onglet ouvert, ils restent marqués
+  // tant qu'on y reste.
+  const fresh = new Set(freshComments().map((c) => c.id));
+  if (journalFilter !== "comment") commentHighlights.clear();
+  else if (fresh.size) {
+    for (const k of fresh) commentHighlights.add(k);
+    localStorage.setItem(commentsSeenKey(), lastComment());
+    $('#side [data-view="journal"] .n')?.remove();
+  }
+  for (const k of commentHighlights) fresh.add(k);
   const shown = all.filter(
     (e) =>
       (!journalFilter || e.kind === journalFilter) &&
@@ -2362,7 +2513,9 @@ function journalView() {
           v +
           ' <span class="count">' +
           all.filter((e) => !k || e.kind === k).length +
-          "</span></button>",
+          "</span>" +
+          (k === "comment" && fresh.size ? '<span class="new-badge">' + fresh.size + (fresh.size > 1 ? " nouveaux" : " nouveau") + "</span>" : "") +
+          "</button>",
       )
       .join("") +
     "</div>" +
@@ -2379,6 +2532,7 @@ function journalView() {
               (e) =>
                 '<li><button class="journal-item ' +
                 e.kind +
+                (fresh.has(e.id) ? " fresh" : "") +
                 '" ' +
                 (e.live && e.open ? e.open : "disabled") +
                 '><span class="journal-mark">' +
@@ -2968,9 +3122,6 @@ function showSheet() {
         tagEditor(tagsOf(x)) +
         "</div></form>") +
     excerpt(x) +
-    (x.comment
-      ? '<div class="label">Note d’arbitrage</div><p>' + h(x.comment) + "</p>"
-      : "") +
     (asked.length || (reflecting && !archived)
       ? '<div class="fiche-questions"><div class="label">' +
         icon("question") +
@@ -2996,6 +3147,7 @@ function showSheet() {
         "</div>"
       : "") +
     (archived || reflecting ? "" : codeCheckInfo(x)) +
+    commentThread(entryComments(id), { entry: id }, { draft: commentDrafts.get(id) || "" }) +
     historyZone(id) +
     ((archived || reflecting) && !x.external_ticket ? "" : ficheTicket(x)) +
     '<div class="actions">' +
@@ -3054,6 +3206,8 @@ async function reviewCard(kind) {
     stakeholders: parties(x),
     tags: tagsOf(x),
     status: { wiki: "approved", ticket: "approved" }[kind] || kind,
+    // Commentaire en cours d'écriture : il part avec la décision.
+    add_comment: x.reply || "",
     wiki: kind === "pending" ? !!x.wiki : kind === "wiki" || kind === "ticket",
     ticket: kind === "pending" ? !!x.ticket : kind === "ticket",
   });
@@ -3112,6 +3266,46 @@ document.addEventListener("input", (e) => {
 });
 // Les formulaires de propriétés ne s'envoient jamais (Entrée dans un champ).
 document.addEventListener("submit", (e) => e.preventDefault());
+// Commentaire d'une carte ou d'une fiche ; ⌘/Ctrl + Entrée l'envoie aussi.
+async function sendComment(form) {
+  const area = form.querySelector("textarea"),
+    button = form.querySelector("button"),
+    body = area.value.trim();
+  if (!body || button.disabled) return;
+  const target = form.dataset.commentEntry
+    ? { entry: form.dataset.commentEntry }
+    : { proposal: form.dataset.commentProposal };
+  button.disabled = true;
+  try {
+    await api("/api/comments", { ...target, body });
+    if (target.proposal) {
+      const draft = drafts.get(target.proposal);
+      if (draft) delete draft.reply;
+    } else commentDrafts.delete(target.entry);
+    area.value = "";
+    await load();
+    toast("Commentaire ajouté.");
+  } catch (err) {
+    warn(err);
+  } finally {
+    button.disabled = false;
+  }
+}
+document.addEventListener("submit", (e) => {
+  const form = e.target.closest?.(".comment-form");
+  if (form) sendComment(form);
+});
+document.addEventListener("input", (e) => {
+  const form = e.target.closest?.(".comment-form[data-comment-entry]");
+  if (form) commentDrafts.set(form.dataset.commentEntry, e.target.value);
+});
+document.addEventListener("keydown", (e) => {
+  const form = e.key === "Enter" && (e.metaKey || e.ctrlKey) && e.target.closest?.(".comment-form");
+  if (!form) return;
+  e.preventDefault();
+  e.stopPropagation();
+  sendComment(form);
+});
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Enter" || !e.target.matches?.("[data-tag-input]")) return;
   e.preventDefault();
@@ -3253,6 +3447,26 @@ document.addEventListener("click", async (e) => {
       await api("/api/questions/hypothesis", { id: d.requestHypothesis });
       await load();
       poll(1500);
+      return;
+    }
+    if (d.proposedConfirm || d.proposedDiscard) {
+      busy = true;
+      const confirm = !!d.proposedConfirm;
+      const qid = d.proposedConfirm || d.proposedDiscard;
+      const play = confirm && questionDeck ? leaveCard() : () => {};
+      await api("/api/questions/proposed", { id: qid, source: d.proposedSource, confirm });
+      if (confirm) answerDrafts.delete(qid);
+      await load();
+      play();
+      toast(confirm ? "Réponse confirmée." : "Réponse proposée écartée.");
+      return;
+    }
+    if (d.useProposed) {
+      const q = data.questions.find((x) => x.id === d.useProposed);
+      const field = $("#answer");
+      field.value = q.proposed_answer;
+      answerDrafts.set(q.id, field.value);
+      field.focus();
       return;
     }
     if (d.useHypothesis) {

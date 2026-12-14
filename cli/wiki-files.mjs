@@ -39,9 +39,78 @@ const newer = (a, b) => !!a && (!b || a.at > b.at);
 // Identifiant court d'une fiche (entries.ref), absent pour le glossaire.
 const wikiRef = (n) => (n ? "WIKI-" + n : "");
 
+// Commentaires : section « ## Commentaires » en fin de fichier. Chaque
+// commentaire commence par une ligne lisible (auteur, date, révision) qui porte
+// un marqueur invisible : identifiant, date exacte, révision, agent. Ils
+// s'ajoutent sans se modifier : deux postes qui commentent la même fiche
+// gardent les deux (fusion par identifiant ; pour un même identifiant, le
+// fichier fait foi).
+const commentsTitle = "## Commentaires";
+const commentMark = /^\*\*(.*?)\*\*.*<!-- arbitr-commentaire (.*?) -->\s*$/;
+// Auteur vide : note d'arbitrage d'une version antérieure (sans date), sinon sans nom.
+const legacyNote = "Note d'arbitrage",
+  noName = "Sans nom";
+const authorLabel = (c) => c.author || (c.created ? noName : legacyNote);
+const byDate = (a, b) => (a.created || "").localeCompare(b.created || "") || a.id.localeCompare(b.id);
+function renderComments(list) {
+  if (!list?.length) return [];
+  const lines = [commentsTitle, ""];
+  for (const c of [...list].sort(byDate))
+    lines.push(
+      "**" + authorLabel(c).replace(/\*/g, "") + "**" +
+        (c.created ? " · " + frenchDay(c.created) : "") +
+        (c.rev ? " · révision " + c.rev : "") +
+        " <!-- arbitr-commentaire id=" + c.id +
+        (c.created ? " date=" + c.created : "") +
+        (c.rev ? " rev=" + c.rev : "") +
+        (c.agent ? " agent" : "") +
+        " -->",
+      "",
+      c.body.trim(),
+      "",
+    );
+  return lines;
+}
+// Début de la section des commentaires dans les lignes d'un fichier (-1 sinon) :
+// le titre, suivi d'un commentaire marqué.
+function commentsStart(lines) {
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].trim() !== commentsTitle) continue;
+    const next = lines.slice(i + 1).find((l) => l.trim());
+    if (next && commentMark.test(next)) return i;
+  }
+  return -1;
+}
+function parseComments(lines) {
+  const list = [];
+  for (const line of lines) {
+    const m = line.match(commentMark);
+    if (m) {
+      const attrs = Object.fromEntries(
+        m[2].split(/\s+/).filter(Boolean).map((a) => {
+          const i = a.indexOf("=");
+          return i < 0 ? [a, true] : [a.slice(0, i), a.slice(i + 1)];
+        }),
+      );
+      if (!attrs.id) continue;
+      const created = typeof attrs.date === "string" ? attrs.date : "";
+      const author = m[1].trim();
+      list.push({
+        id: attrs.id,
+        author: author === (created ? noName : legacyNote) ? "" : author,
+        agent: attrs.agent === true,
+        created,
+        rev: /^\d+$/.test(attrs.rev || "") ? Number(attrs.rev) : null,
+        body: [],
+      });
+    } else if (list.length) list.at(-1).body.push(line);
+  }
+  return list.map((c) => ({ ...c, body: c.body.join("\n").trim() })).filter((c) => c.body);
+}
+
 // e : { id, ref, revision, title, body, category, maturity, priority, stakeholders,
-//       tags, scope, delivery, comment, archived_at, archive_reason, external_ticket,
-//       source: { title, url, quote } }
+//       tags, scope, delivery, archived_at, archive_reason, external_ticket,
+//       source: { title, url, quote }, comments: [{ id, author, agent, body, created, rev }] }
 export function render(e) {
   const lines = [
     "---",
@@ -84,7 +153,7 @@ export function render(e) {
       "",
     );
   else lines.push(sourceLabel + e.source.title, "");
-  if (e.comment) lines.push(noteLabel + e.comment, "");
+  lines.push(...renderComments(e.comments));
   return lines.join("\n");
 }
 
@@ -120,7 +189,12 @@ export function parse(text) {
     meta[line.slice(0, i).trim()] = v;
   }
   if (!meta.arbitr) return null;
-  const lines = m[2].split(/\r?\n/);
+  // Commentaires : tout ce qui suit leur titre ; head : le fichier sans eux.
+  const all = text.split("\n"),
+    start = commentsStart(all.map((l) => l.replace(/\r$/, ""))),
+    head = start < 0 ? text : all.slice(0, start).join("\n"),
+    comments = start < 0 ? [] : parseComments(all.slice(start + 1).map((l) => l.replace(/\r$/, "")));
+  const lines = head.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n?([\s\S]*)$/)[1].split(/\r?\n/);
   const t = lines.findIndex((l) => l.startsWith("# "));
   const rest = lines.slice(t + 1).filter((l) => !l.startsWith(archiveLabel) && !l.startsWith(reflectionLabel));
   const q = rest.findIndex((l) => l.startsWith(">"));
@@ -131,6 +205,10 @@ export function parse(text) {
   for (let i = q; q >= 0 && i < rest.length && rest[i].startsWith(">"); i++)
     quoteLines.push(rest[i].replace(/^> ?/, ""));
   if (quoteLines.length > 1 && quoteLines.at(-1).startsWith("— ")) quoteLines.pop();
+  // Note d'arbitrage d'une version antérieure : dernier élément du fichier.
+  const legacy = n >= 0 ? [rest[n].slice(noteLabel.length), ...rest.slice(n + 1)].join("\n").trim() : "";
+  if (legacy && !comments.some((c) => c.id === "note-" + meta.arbitr))
+    comments.unshift({ id: "note-" + meta.arbitr, author: "", agent: false, created: "", rev: null, body: legacy });
   const fiche = {
     id: meta.arbitr,
     ref: /^WIKI-\d+$/i.test(meta.ref || "") ? Number(meta.ref.slice(5)) : undefined,
@@ -151,7 +229,10 @@ export function parse(text) {
     source: meta.source,
     url: meta.lien || "",
     quote: quoteLines.join("\n"),
-    comment: n >= 0 ? rest[n].slice(noteLabel.length).trim() : "",
+    // Pour l'historique des versions antérieures (elle est aussi dans comments).
+    comment: legacy,
+    comments,
+    head,
     // Absent : fiche en vigueur.
     archived_at: meta.archivee || "",
     archive_reason: meta.archivee ? meta.motif_archivage || "" : "",
@@ -167,7 +248,7 @@ export function parse(text) {
 
 // b : fiche lue dans le dépôt ; une propriété qu'elle ne porte pas ne compte pas.
 const sameFields = (a, b) =>
-  ["title", "body", "category", "maturity", "priority", "scope", "comment", "quote"].every(
+  ["title", "body", "category", "maturity", "priority", "scope", "quote"].every(
     (k) => b[k] === undefined || (a[k] || "") === (b[k] || ""),
   ) &&
   (b.scope !== "Inclus" || b.delivery === undefined || a.delivery === b.delivery) &&
@@ -176,6 +257,12 @@ const sameFields = (a, b) =>
   JSON.stringify(tagsOf(a.tags)) === JSON.stringify(tagsOf(b.tags)) &&
   !!a.archived_at === !!b.archived_at &&
   (!a.archived_at || (a.archive_reason || "") === (b.archive_reason || ""));
+const sameComment = (a, b) =>
+  (a.author || "") === (b.author || "") &&
+  !!a.agent === !!b.agent &&
+  a.body === b.body &&
+  (a.created || "") === (b.created || "") &&
+  (a.rev ?? null) === (b.rev ?? null);
 const asEntry = (r) => ({
   ...r,
   source: { title: r.source_title, url: r.source_url, quote: r.quote },
@@ -219,14 +306,30 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
   const { entries, edits } = await json(await call("/api/repo/state"));
   const ops = [],
     writes = [],
-    removes = [];
+    removes = [],
+    // Après les fiches adoptées : un commentaire suppose sa fiche en base.
+    commentOps = [];
   const known = new Set();
+  // Fiche adoptée alors que la base a des commentaires absents du fichier : un
+  // second passage réécrit le fichier.
+  let again = false;
   // Numéro de chaque fiche, celui du fichier s'il en porte un (il fait foi).
   const refOf = (x) => fiches.get(x.id)?.ref ?? x.ref;
   for (const row of entries) {
     const e = asEntry(row),
       f = fiches.get(e.id);
     known.add(e.id);
+    // Commentaires : ceux du fichier (nouveaux ou changés) entrent en base ;
+    // ceux de la base manquent au fichier → il est réécrit.
+    let missing = false;
+    if (f) {
+      const mine = new Map((e.comments ?? []).map((c) => [c.id, c]));
+      const incoming = f.comments.filter((c) => !mine.has(c.id) || !sameComment(mine.get(c.id), c));
+      if (incoming.length) commentOps.push({ op: "comments", id: e.id, comments: incoming });
+      for (const c of f.comments) mine.set(c.id, c);
+      missing = [...mine.keys()].some((k) => !f.comments.some((c) => c.id === k));
+      e.comments = [...mine.values()];
+    }
     // Numéro changé dans le dépôt : la base l'adopte, sauf s'il est déjà pris
     // par une fiche au plus petit id (elle le garde ; le fichier est réécrit).
     if (
@@ -248,6 +351,7 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
       if (e.revision > e.synced_rev)
         log("« " + e.title + " » : la révision du dépôt remplace la validation locale.");
       ops.push({ op: "adopt", fiche: f });
+      again ||= missing;
       continue;
     }
     if (e.synced_rev == null || e.revision > e.synced_rev) {
@@ -263,13 +367,17 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
     }
     if (f.revision !== e.revision || !e.wiki) {
       ops.push({ op: "adopt", fiche: f });
+      again ||= missing;
       continue;
     }
     const open = edits.filter((x) => x.target === e.id && x.status === "pending");
-    if (render(e) === f.text) {
+    // Fiche identique, aux commentaires près (ils ne font pas de révision).
+    if (render({ ...e, comments: [] }) === f.head) {
       for (const x of open) ops.push({ op: "cancel", proposal: x.id });
-      // Fichier rangé dans le mauvais dossier (déplacé à la main) : on le range.
-      if (!f.file.startsWith(ficheFolder(e)) || (!ficheFolder(e) && f.file.includes("/"))) writes.push(e);
+      // Commentaires à écrire, ou fichier rangé dans le mauvais dossier (déplacé
+      // à la main) : on le réécrit.
+      if (render(e) !== f.text || !f.file.startsWith(ficheFolder(e)) || (!ficheFolder(e) && f.file.includes("/")))
+        writes.push(e);
       continue;
     }
     // Même contenu dans un autre format (fiche écrite par une version
@@ -288,7 +396,11 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
     else if (!same) ops.push({ op: "propose", fiche: f });
   }
   for (const f of fiches.values())
-    if (!known.has(f.id)) ops.push({ op: "adopt", fiche: f });
+    if (!known.has(f.id)) {
+      ops.push({ op: "adopt", fiche: f });
+      if (f.comments.length) commentOps.push({ op: "comments", id: f.id, comments: f.comments });
+    }
+  ops.push(...commentOps);
 
   let renumbered = 0;
   if (ops.length) {
@@ -352,7 +464,7 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
   }
   const done = ops.length + writes.length + removes.length + indexes;
   // Fiches (re)numérotées par le serveur : un second passage réécrit leurs fichiers.
-  return renumbered && depth < 2 ? done + (await run({ root, config, call }, log, depth + 1)) : done;
+  return (renumbered || again) && depth < 2 ? done + (await run({ root, config, call }, log, depth + 1)) : done;
 }
 
 // Index d'un dossier de fiches : par type, puis les archivées. Rend 1 s'il a changé.

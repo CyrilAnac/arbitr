@@ -86,3 +86,57 @@ test("agents : open_questions et list_questions", async (t) => {
   const listed = await tool("list_questions");
   assert.deepEqual(listed.map((x) => [x.question, x.status, x.asked_to]), [["Délai de relance ?", "ouverte", "Client"]]);
 });
+
+test("source déposée : réponses aux questions ouvertes, à confirmer", async (t) => {
+  const { call, state, tool } = testEnv(t);
+  const a = await call("/api/questions/open", { title: "Qui valide les remboursements ?", asked_to: "Client" });
+  const b = await call("/api/questions/open", { title: "Quel délai de relance ?", asked_to: "Client" });
+  const c = await call("/api/questions/open", { title: "Faut-il un export PDF ?", asked_to: "Client" });
+  const text = "Compte rendu\nLe responsable financier valide les remboursements.\nLa relance part après 7 jours.";
+  const up = await call("/api/sources/upload", { title: "Réunion du 3", text, propose: true });
+  const claim = await tool("claim_next_source_job", { operation_id: "op", runner: "mac" });
+  assert.deepEqual(claim.answer_schema.required, ["question", "answer", "quote"]);
+  const report = (answers) => tool("report_source_analysis", { id: claim.job.id, operation_id: "op", points: [], answers });
+  const ok = (question, answer, quote) => ({ question, answer, quote });
+  // Identifiant inconnu, extrait absent, doublon : refusés ensemble, rien n'est enregistré.
+  const refused = await report([
+    ok("Q-9", "x", "La relance part après 7 jours."),
+    ok("Q-1", "Le responsable financier.", "Le directeur valide."),
+    ok("Q-2", "7 jours.", "La relance part après 7 jours."),
+    ok("q-2", "7 jours.", "La relance part après 7 jours."),
+  ]);
+  assert.match(refused.refused, /Réponse 1 : question « Q-9 » inconnue[\s\S]*Réponse 2 : extrait absent[\s\S]*Réponse 4 : question Q-2 déjà donnée/);
+  assert.ok((await state()).questions.every((q) => !q.proposed_source));
+  // Une question close entre-temps est ignorée.
+  await call("/api/questions/status", { id: c.id, rev: 1, status: "dropped" });
+  const done = await report([
+    ok("Q-1", "Le responsable financier.", "Le responsable financier valide les remboursements."),
+    ok("Q-2", "Après 7 jours.", "La relance part après 7 jours."),
+    ok("Q-3", "Non.", "Compte rendu"),
+  ]);
+  assert.equal(done.answers, 2);
+  let s = await state();
+  const [qa, qb, qc] = [a, b, c].map((x) => s.questions.find((q) => q.id === x.id));
+  assert.deepEqual(
+    [qa.status, qa.proposed_answer, qa.proposed_quote, qa.proposed_source],
+    ["open", "Le responsable financier.", "Le responsable financier valide les remboursements.", up.source],
+  );
+  assert.equal(qc.proposed_source, null);
+  const listed = await tool("list_questions");
+  assert.equal(listed.find((x) => x.ref === "Q-2").proposed_answer, "Après 7 jours.");
+
+  // Confirmée : question close avec la source déposée, sans nouvelle analyse.
+  await call("/api/questions/proposed", { id: a.id, source: "autre", confirm: true }, 409);
+  await call("/api/questions/proposed", { id: a.id, source: up.source, confirm: true });
+  await call("/api/questions/proposed", { id: a.id, source: up.source, confirm: true }, 409);
+  // Écartée : la question reste ouverte, sans réponse proposée.
+  await call("/api/questions/proposed", { id: b.id, source: up.source, confirm: false });
+  s = await state();
+  const [ca, cb] = [a, b].map((x) => s.questions.find((q) => q.id === x.id));
+  assert.deepEqual(
+    [ca.status, ca.answer, ca.answer_source, ca.proposed_source, ca.rev],
+    ["answered", "Le responsable financier.", up.source, null, qa.rev + 1],
+  );
+  assert.deepEqual([cb.status, cb.proposed_answer, cb.proposed_source, cb.rev], ["open", "", null, qb.rev]);
+  assert.equal(s.source_jobs.length, 1);
+});

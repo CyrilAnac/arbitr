@@ -44,7 +44,7 @@ test("import, validation, wiki, export de tickets et mise à jour concurrente", 
   };
   const ready = async () => (await mcp("list_ready_tickets", {})).tickets;
   let [x] = (await state()).proposals;
-  await review(x, "pending", { comment: "À vérifier" });
+  await review(x, "pending", { add_comment: "À vérifier" });
   await review(x, "approved", {}, 409);
   [x] = (await state()).proposals;
   // Wiki + ticket : une destination, et une fiche « Décidé ».
@@ -56,12 +56,15 @@ test("import, validation, wiki, export de tickets et mise à jour concurrente", 
   await review(x, "approved", { ticket: true, maturity: "Décidé" });
   await review(x, "approved", {}, 409);
   let [entry] = await wiki();
-  assert.equal(entry.comment, "À vérifier");
+  assert.deepEqual(
+    entry.comments.map((c) => [c.author, c.text, c.revision]),
+    [["Cyril", "À vérifier", 1]],
+  );
   assert.equal(entry.source.quote, point.quote);
   assert.deepEqual((await mcp("list_ready_tickets", {})).destination, { tool: "Outil test", target: "PM" });
   const [ticket] = await ready();
   assert.equal(ticket.entry_id, entry.id);
-  assert.equal(ticket.comment, "À vérifier");
+  assert.equal(ticket.comments, "Cyril : À vérifier");
   assert.equal(ticket.quote, point.quote);
   const claim = { id: ticket.id, operation_id: "op-a" };
   const reserved = await mcp("claim_ticket_export", claim);

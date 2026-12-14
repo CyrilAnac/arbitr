@@ -273,7 +273,11 @@ test("archivage : la fiche reste lisible, marquée, partagée par git, puis rest
   e = s.entries.find((x) => x.entry_id === e.entry_id);
   assert.deepEqual([e.entry_rev, e.ref, !!e.archived_at, e.archive_reason], [2, 1, true, "Remplacé par l'export CSV."]);
   const update = s.proposals.find((x) => x.title === "Export PDF mensuel");
-  assert.deepEqual([update.status, update.comment], ["rejected", "Fiche archivée."]);
+  assert.equal(update.status, "rejected");
+  assert.deepEqual(
+    s.comments.filter((c) => c.proposal === update.id).map((c) => [c.author, c.body]),
+    [["arbitr", "Fiche archivée : mise à jour écartée."]],
+  );
 
   // Plus de mise à jour ni de révision directe ; une carte qui la cible est refusée.
   assert.equal((await post("/api/wiki/update", { entry: e.entry_id, base_rev: 2, changes: { title: "Autre" } })).status, 409);

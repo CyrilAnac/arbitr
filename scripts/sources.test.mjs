@@ -56,7 +56,7 @@ test("sources déposées : texte, analyse par le runner, contrôles des cartes",
     operation_id: "op1",
     points: [{ ...point, quote: "L'export CSV des factures est inclus." }],
   });
-  assert.deepEqual(done, { source: up.source, count: 1, questions: 0 });
+  assert.deepEqual(done, { source: up.source, count: 1, questions: 0, answers: 0 });
   s = await state();
   assert.deepEqual(
     s.proposals.map((x) => [x.title, x.source, x.status, x.scope]),
