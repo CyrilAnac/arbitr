@@ -70,7 +70,8 @@ export async function serve(p, log) {
     // Les fiches changent aussi par git ou à la main : on suit le dossier.
     const wikiDir = join(p.root, p.config.wiki);
     mkdirSync(wikiDir, { recursive: true });
-    watch(wikiDir, { persistent: false }, sync);
+    // Récursif : les fiches en réflexion sont dans un sous-dossier.
+    watch(wikiDir, { persistent: false, recursive: true }, sync);
     startRunner({
       tool: p.tool,
       repo: p.root,

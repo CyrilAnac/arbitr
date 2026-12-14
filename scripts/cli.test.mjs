@@ -30,12 +30,14 @@ async function setup(t, root = repo()) {
   const dir = join(root, "docs/arbitr");
   const read = (file) => readFileSync(join(dir, file), "utf8");
   const files = () => readdirSync(dir).sort();
+  // Fiche décidée par défaut : elle entre dans le wiki en vigueur.
   async function approve(card, extra = {}) {
     const res = await p.call("/api/review", {
       ...card,
       status: "approved",
       wiki: true,
       ticket: false,
+      maturity: "Décidé",
       ...extra,
     });
     assert.equal(res.status, 200, JSON.stringify(await res.json()));
@@ -368,7 +370,7 @@ test("export en un clic : fiche « Décidé », file, réservation, échec, rela
   await r.p.tool("set_ticket_destination", { tool: "GitHub Issues", target: "acme/portail-client" });
   await r.approve(a, { ticket: true, maturity: "Décidé" });
   const b = await r.submit("Relance par mail", "Une relance part après 7 jours.");
-  await r.approve(b);
+  await r.approve(b, { maturity: "Réflexion" });
   // Une fiche en réflexion n'a pas de ticket ; décidée, elle en demande un.
   const fiche = (await r.state()).entries.find((e) => e.title === b.title);
   assert.equal((await post("/api/tickets/create", { entry: fiche.entry_id })).status, 409);

@@ -7,7 +7,11 @@
 // - sinon le fichier fait foi : révision différente → la base l'adopte ;
 //   même révision mais texte différent → retouche à la main, soumise à
 //   l'arbitrage ; fichier disparu → la fiche n'est plus publiée.
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+//
+// Le dossier du wiki ne contient que les fiches en vigueur (décidées ou
+// implémentées) ; les fiches en réflexion, où rien n'est décidé, sont rangées
+// dans son sous-dossier reflexion/, avec leur propre index.
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { slug } from "./project.mjs";
 
@@ -15,6 +19,12 @@ const yaml = (v) => JSON.stringify(String(v ?? ""));
 const noteLabel = "**Note d'arbitrage :** ";
 // Ligne lisible sous le titre d'une fiche archivée (l'en-tête fait foi).
 const archiveLabel = "**Fiche archivée";
+// Ligne sous le titre d'une fiche en réflexion.
+const reflectionLabel = "**En réflexion**";
+export const reflectionDir = "reflexion";
+const inReflection = (e) => e.maturity === "Réflexion";
+// Chemin d'une fiche, relatif au dossier du wiki.
+export const ficheFolder = (e) => (inReflection(e) ? reflectionDir + "/" : "");
 const day = (iso) => String(iso).slice(0, 10);
 const frenchDay = (iso) => day(iso).split("-").reverse().join("/");
 
@@ -61,6 +71,8 @@ export function render(e) {
         (e.archive_reason ? " Motif : " + e.archive_reason.replace(/\s*\n\s*/g, " ") : ""),
       "",
     );
+  if (inReflection(e) && !e.archived_at)
+    lines.push(reflectionLabel + " : rien n'est décidé, ne pas implémenter.", "");
   lines.push(e.body, "");
   if (e.source.quote)
     lines.push(
@@ -97,7 +109,7 @@ export function parse(text) {
   if (!meta.arbitr) return null;
   const lines = m[2].split(/\r?\n/);
   const t = lines.findIndex((l) => l.startsWith("# "));
-  const rest = lines.slice(t + 1).filter((l) => !l.startsWith(archiveLabel));
+  const rest = lines.slice(t + 1).filter((l) => !l.startsWith(archiveLabel) && !l.startsWith(reflectionLabel));
   const q = rest.findIndex((l) => l.startsWith(">"));
   const n = rest.findIndex((l) => l.startsWith(noteLabel));
   const sl = rest.findIndex((l) => l.startsWith(sourceLabel));
@@ -153,11 +165,22 @@ const asEntry = (r) => ({
   source: { title: r.source_title, url: r.source_url, quote: r.quote },
 });
 
+// Fiches du wiki et de son sous-dossier reflexion/ ; file : chemin relatif.
+export function ficheFiles(dir) {
+  const files = [];
+  for (const folder of ["", reflectionDir + "/"]) {
+    let list = [];
+    try {
+      list = readdirSync(join(dir, folder));
+    } catch {}
+    for (const name of list) if (name.endsWith(".md") && name !== "README.md") files.push(folder + name);
+  }
+  return files;
+}
 function readFiches(dir) {
   const fiches = new Map(),
     names = new Map();
-  for (const file of readdirSync(dir)) {
-    if (!file.endsWith(".md")) continue;
+  for (const file of ficheFiles(dir)) {
     const text = readFileSync(join(dir, file), "utf8");
     const fiche = parse(text);
     if (!fiche || fiche.id === "index") continue;
@@ -229,6 +252,8 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
     const open = edits.filter((x) => x.target === e.id && x.status === "pending");
     if (render(e) === f.text) {
       for (const x of open) ops.push({ op: "cancel", proposal: x.id });
+      // Fichier rangé dans le mauvais dossier (déplacé à la main) : on le range.
+      if (!f.file.startsWith(ficheFolder(e)) || (!ficheFolder(e) && f.file.includes("/"))) writes.push(e);
       continue;
     }
     // Même contenu dans un autre format (fiche écrite par une version
@@ -262,11 +287,14 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
   for (const e of writes) {
     const old = fiches.get(e.id)?.file;
     if (old) names.delete(old);
-    let name = slug(e.title) + ".md",
+    // Le dossier suit la maturité : une fiche décidée quitte reflexion/.
+    const folder = ficheFolder(e);
+    let name = folder + slug(e.title) + ".md",
       n = 2;
-    while ((names.has(name) && names.get(name) !== e.id) || name === "README.md")
-      name = slug(e.title) + "-" + n++ + ".md";
+    while ((names.has(name) && names.get(name) !== e.id) || name === folder + "README.md")
+      name = folder + slug(e.title) + "-" + n++ + ".md";
     if (old && old !== name) rmSync(join(dir, old), { force: true });
+    if (folder) mkdirSync(join(dir, folder), { recursive: true });
     writeFileSync(join(dir, name), render(e));
     names.set(name, e.id);
   }
@@ -275,15 +303,49 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
   const published = new Map(
     (await json(await call("/api/wiki"))).map((e) => [e.id, e]),
   );
-  const categories = ["Fonctionnalité", "Règle métier", "Décision projet", "Glossaire"];
   const all = [...names]
     .filter(([, id]) => published.has(id))
     .map(([file, id]) => ({ file, e: published.get(id) }))
     .sort((a, b) => a.e.title.localeCompare(b.e.title, "fr"));
+  const wikiFiles = all.filter((x) => !x.file.includes("/")),
+    reflectionFiles = all
+      .filter((x) => x.file.startsWith(reflectionDir + "/"))
+      .map((x) => ({ ...x, file: x.file.slice(reflectionDir.length + 1) }));
+  const pending = reflectionFiles.filter((x) => !x.e.archived_at).length;
+  let indexes = writeIndex(
+    dir,
+    "Wiki du projet",
+    wikiFiles,
+    "Aucune fiche validée.",
+    reflectionFiles.length
+      ? [
+          `Les fiches en réflexion (${pending}), où rien n'est encore décidé, sont rangées à part : [${reflectionDir}/README.md](${reflectionDir}/README.md).`,
+          "",
+        ]
+      : [],
+  );
+  const reflectionIndex = join(dir, reflectionDir, "README.md");
+  if (reflectionFiles.length)
+    indexes += writeIndex(join(dir, reflectionDir), "Fiches en réflexion", reflectionFiles, "", [
+      "Rien n'est décidé pour ces fiches : ne pas les implémenter. Une fiche décidée rejoint le [wiki](../README.md), sous le même identifiant.",
+      "",
+    ]);
+  else if (existsSync(reflectionIndex)) {
+    rmSync(reflectionIndex);
+    indexes++;
+  }
+  const done = ops.length + writes.length + removes.length + indexes;
+  // Fiches (re)numérotées par le serveur : un second passage réécrit leurs fichiers.
+  return renumbered && depth < 2 ? done + (await run({ root, config, call }, log, depth + 1)) : done;
+}
+
+// Index d'un dossier de fiches : par type, puis les archivées. Rend 1 s'il a changé.
+const categories = ["Fonctionnalité", "Règle métier", "Décision projet", "Glossaire"];
+function writeIndex(dir, title, all, none, intro) {
   const listed = all.filter((x) => !x.e.archived_at),
     archived = all.filter((x) => x.e.archived_at);
-  const index = ["---", "arbitr: index", "---", "", "# Wiki du projet", ""];
-  if (!all.length) index.push("Aucune fiche validée.", "");
+  const index = ["---", "arbitr: index", "---", "", "# " + title, "", ...intro];
+  if (!all.length && none) index.push(none, "");
   for (const cat of categories) {
     const items = listed.filter((x) => x.e.category === cat);
     if (!items.length) continue;
@@ -303,12 +365,10 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
   try {
     current = readFileSync(join(dir, "README.md"), "utf8");
   } catch {}
-  if (current !== text) writeFileSync(join(dir, "README.md"), text);
-  const done = ops.length + writes.length + removes.length + (current !== text ? 1 : 0);
-  // Fiches (re)numérotées par le serveur : un second passage réécrit leurs fichiers.
-  return renumbered && depth < 2 ? done + (await run({ root, config, call }, log, depth + 1)) : done;
+  if (current === text) return 0;
+  writeFileSync(join(dir, "README.md"), text);
+  return 1;
 }
-
 // Une synchronisation à la fois par projet.
 export function syncWiki(p, log) {
   const next = (p.syncing ?? Promise.resolve()).catch(() => {}).then(() => run(p, log));

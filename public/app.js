@@ -44,6 +44,7 @@ const paths = {
   steps: "M3 20h6v-5h6v-5h6V5",
   target: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
   box: "m3 7 9-4 9 4v10l-9 4-9-4z M3 7l9 4 9-4 M12 11v10",
+  idea: "M9 18h6 M10 21h4 M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3",
   users: "M12 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M3 20c0-3 3-5 6-5s6 2 6 5 M16 5a3 3 0 0 1 0 6 M18 15c2 .6 3 2.2 3 5",
   flag: "M5 21V4 M5 4h12l-2.5 4L17 12H5",
   megaphone: "M3 10v4 M3 10l12-5v14L3 14 M7 15v4h3v-3 M18 9.5a3 3 0 0 1 0 5",
@@ -70,6 +71,10 @@ const typeProps = {
   Glossaire: [],
 };
 const takes = (x, k) => (typeProps[x.category] ?? allProps).includes(k);
+// Fiche ou carte en réflexion : rien n'est décidé. Ces fiches sont rangées à
+// part (page En réflexion, dossier reflexion/) ; le wiki ne garde que le décidé.
+const reflectionMaturity = "Réflexion";
+const isReflection = (x) => takes(x, "maturity") && (x.maturity || reflectionMaturity) === reflectionMaturity;
 // Propriétés d'une carte. Les listes paramétrables viennent de data.settings.
 // Un ticket se crée depuis une fiche « Décidé ».
 const maturities = ["Réflexion", "Décidé", "Implémenté"],
@@ -79,6 +84,7 @@ const maturities = ["Réflexion", "Décidé", "Implémenté"],
 const views = {
   review: ["Arbitrage", "inbox"],
   questions: ["Questions", "question"],
+  reflection: ["En réflexion", "idea"],
   wiki: ["Wiki", "book"],
   sources: ["Sources", "source"],
   journal: ["Journal", "history"],
@@ -252,12 +258,13 @@ let data,
   deckId = "",
   // Wiki : type affiché (#wiki/rule…), fiche ouverte dans le panneau latéral.
   wikiType = "",
+  sheetViews = ["wiki", "reflection"],
   sheetEntry = "";
 function readRoute() {
   const [name, sourceId] = location.hash.slice(1).split("/");
   view = Object.hasOwn(views, name) ? name : "review";
   deckId = view === "review" ? sourceId || "" : "";
-  wikiType = view === "wiki" ? decodeURIComponent(sourceId || "") : "";
+  wikiType = sheetViews.includes(view) ? decodeURIComponent(sourceId || "") : "";
 }
 readRoute();
 let status = "pending",
@@ -324,11 +331,12 @@ function toast(msg, action = "") {
 }
 function go(v, sourceId = "") {
   document.body.classList.remove("side-open");
-  // Le panneau d'une fiche reste ouvert d'un type du wiki à l'autre.
-  if (v !== "wiki" || view !== "wiki") closeSheet();
+  // Le panneau d'une fiche reste ouvert d'un type du wiki à l'autre, et entre
+  // le wiki et les fiches en réflexion.
+  if (!sheetViews.includes(v) || !sheetViews.includes(view)) closeSheet();
   view = v;
   deckId = v === "review" ? sourceId : "";
-  wikiType = v === "wiki" ? sourceId : "";
+  wikiType = sheetViews.includes(v) ? sourceId : "";
   questionDeck = null;
   search = "";
   category = "";
@@ -384,7 +392,9 @@ function nav(k) {
       ? data.proposals.filter((x) => x.status === "pending").length
       : k === "questions"
         ? data.questions.filter((q) => q.status === "open").length
-        : 0;
+        : k === "reflection"
+          ? data.entries.filter((x) => x.published && !x.archived_at && isReflection(x)).length
+          : 0;
   return (
     '<button class="nav ' +
     (view === k ? "active" : "") +
@@ -427,7 +437,7 @@ function render() {
     "</b>" +
     currentDelivery() +
     '</div></div><div class="navlabel">Espace projet</div>' +
-    ["review", "questions", "wiki", "sources", "journal"].map(nav).join("") +
+    ["review", "questions", "reflection", "wiki", "sources", "journal"].map(nav).join("") +
     '<div class="navlabel">Vues</div>' +
     boards.map(nav).join("") +
     nav("party") +
@@ -505,7 +515,7 @@ function matches(r) {
 }
 function main() {
   if (view === "review") reviewView();
-  if (view === "wiki") wikiView();
+  if (view === "wiki" || view === "reflection") wikiView();
   if (view === "questions") questionsView();
   if (view === "sources") sourcesView();
   if (view === "journal") journalView();
@@ -795,19 +805,40 @@ function detail(original, n, total) {
           ? '<p class="section-title">Note d’arbitrage</p><p>' + h(x.comment) + "</p>"
           : "")) +
     "</div>" +
-    (pending
-      ? '<div class="detail-foot"><button class="button" data-review="rejected" aria-keyshortcuts="X">' +
-        icon("close") +
-        'Écarter</button><button class="outline" data-review="pending" title="Enregistrer le brouillon" aria-keyshortcuts="S">' +
-        icon("save") +
-        "Enregistrer</button>" +
-        '<button class="outline push" data-review="ticket" aria-keyshortcuts="T">' +
+    (pending ? reviewFoot(x) : "")
+  );
+}
+// Sorties d'une carte : la carte en réflexion rejoint les fiches en réflexion,
+// la carte décidée ou implémentée le wiki. Une mise à jour qui change d'espace
+// le dit.
+function reviewFoot(x) {
+  const reflecting = isReflection(x),
+    target = x.target && data.entries.find((e) => e.entry_id === x.target && e.published);
+  const move =
+    target && isReflection(target) !== reflecting
+      ? '<p class="exit-note">' +
+        icon(reflecting ? "idea" : "book", "mini") +
+        h(ficheRef(target) || target.title) +
+        (reflecting ? " quitte le wiki : retour en réflexion." : " est décidée : elle entre dans le wiki.") +
+        "</p>"
+      : "";
+  return (
+    '<div class="detail-foot">' +
+    move +
+    '<button class="button" data-review="rejected" aria-keyshortcuts="X">' +
+    icon("close") +
+    'Écarter</button><button class="outline" data-review="pending" title="Enregistrer le brouillon" aria-keyshortcuts="S">' +
+    icon("save") +
+    "Enregistrer</button>" +
+    (reflecting
+      ? '<button class="primary push" data-review="wiki" aria-keyshortcuts="W">' + icon("idea") + "En réflexion</button>"
+      : '<button class="outline push" data-review="ticket" aria-keyshortcuts="T">' +
         icon("link") +
         "Wiki + ticket</button>" +
         '<button class="primary" data-review="wiki" aria-keyshortcuts="W">' +
         icon("book") +
-        "Wiki</button></div>"
-      : "")
+        "Wiki</button>") +
+    "</div>"
   );
 }
 // Wiki : un accueil par type, puis un tableau (des centaines de fiches), la
@@ -860,14 +891,15 @@ const wikiSorters = {
   archived_at: (a, b) => b.archived_at.localeCompare(a.archived_at),
 };
 // Colonnes selon le type affiché (propriétés du type).
-function wikiColumns(type) {
+function wikiColumns(type, space) {
   const name = wikiTypes[type],
     props = name ? typeProps[name] : allProps;
   return [
     name !== "Glossaire" && ["ref", "Id"],
     !name && ["category", "Type"],
     ["title", name === "Glossaire" ? "Terme" : "Titre"],
-    props.includes("maturity") && ["maturity", "Maturité"],
+    space === "wiki" && props.includes("maturity") && ["maturity", "Maturité"],
+    space === "reflection" && ["questions", "Questions"],
     props.includes("priority") && ["priority", "Priorité"],
     props.includes("scope") && ["scope", "Périmètre"],
     props.includes("delivery") && ["delivery", "Livraison"],
@@ -905,17 +937,38 @@ function wikiCell(x, key) {
   }
   if (key === "stakeholders") return parties(x).map(h).join(", ") || dash;
   if (key === "archived_at") return h(new Date(x.archived_at).toLocaleDateString("fr-FR"));
+  if (key === "questions") {
+    const list = ficheQuestions(x);
+    return list.length ? '<span class="mono">' + list.map((q) => h(questionRef(q))).join(", ") + "</span>" : dash;
+  }
   return "";
 }
+// Deux espaces, même présentation : le wiki (fiches décidées ou implémentées,
+// glossaire) et les fiches en réflexion, rangées à part, sans page d'accueil.
 function wikiView() {
-  if (wikiType && !wikiTypes[wikiType] && wikiType !== "all" && wikiType !== "archived") wikiType = "";
-  const published = data.entries.filter((x) => x.published);
+  const space = view === "reflection" ? "reflection" : "wiki";
+  const spaceCats = Object.entries(cats).filter(([n]) => space === "wiki" || typeProps[n].includes("maturity"));
+  if (wikiType && !spaceCats.some(([, k]) => k === wikiType) && wikiType !== "all" && wikiType !== "archived") wikiType = "";
+  const published = data.entries.filter((x) => x.published && isReflection(x) === (space === "reflection"));
   const live = published.filter((x) => !x.archived_at),
     archived = published.filter((x) => x.archived_at);
   if (wikiType === "archived" && !archived.length) wikiType = "";
+  if (space === "reflection" && !wikiType) wikiType = "all";
   const head = (sub) =>
     hero(
-      wikiType ? wikiTypes[wikiType] ? wikiPlural[wikiTypes[wikiType]] : wikiType === "archived" ? "Fiches archivées" : "Toutes les fiches" : "Wiki du projet",
+      space === "reflection"
+        ? wikiType === "archived"
+          ? "Pistes archivées"
+          : wikiTypes[wikiType]
+            ? wikiPlural[wikiTypes[wikiType]] + " en réflexion"
+            : "En réflexion"
+        : wikiType
+          ? wikiTypes[wikiType]
+            ? wikiPlural[wikiTypes[wikiType]]
+            : wikiType === "archived"
+              ? "Fiches archivées"
+              : "Toutes les fiches"
+          : "Wiki du projet",
       sub,
       '<div class="hero-action"><button class="primary" data-act="new-fiche">' + icon("plus") + "Nouvelle fiche</button></div>",
     );
@@ -978,10 +1031,11 @@ function wikiView() {
     name = wikiTypes[type],
     props = name ? typeProps[name] : allProps,
     base = type === "archived" ? archived : live.filter((x) => !name || x.category === name);
+  const unit = space === "reflection" ? ["fiche en réflexion", "fiches en réflexion"] : ["fiche", "fiches"];
   const cur = data.settings.currentDelivery;
   const q = search.toLocaleLowerCase("fr");
   const quick = [
-    props.includes("maturity") && ["decided", decided, (x) => x.maturity === decided],
+    space === "wiki" && props.includes("maturity") && ["decided", decided, (x) => x.maturity === decided],
     props.includes("delivery") && cur && ["current", "Version en cours · " + cur, (x) => x.scope === "Inclus" && x.delivery === cur],
     props.includes("scope") && ["included", "Inclus", (x) => x.scope === "Inclus"],
   ].filter(Boolean);
@@ -1006,7 +1060,7 @@ function wikiView() {
           : relevance,
     );
   wikiShown = rows.map((x) => x.entry_id);
-  const columns = wikiColumns(type);
+  const columns = wikiColumns(type, space);
   const typeTab = (key, label, n) =>
     '<button class="tab ' + (type === key ? "on" : "") + '" data-wiki-type="' + key + '">' + label + ' <span class="count">' + n + "</span></button>";
   const select = (key, label, values) =>
@@ -1023,9 +1077,9 @@ function wikiView() {
   const filtered =
     quick.some(([k]) => wikiQuick[k]) || Object.values(wikiFilter).some(Boolean) || search;
   $("#main").innerHTML =
-    head(rows.length === base.length ? count(base.length, "fiche", "fiches") : rows.length + " sur " + count(base.length, "fiche", "fiches")) +
+    head(rows.length === base.length ? count(base.length, ...unit) : rows.length + " sur " + count(base.length, ...unit)) +
     '<div class="toolbar"><div class="tabs">' +
-    Object.entries(cats)
+    spaceCats
       .map(([n, key]) => typeTab(key, wikiPlural[n], live.filter((x) => x.category === n).length))
       .join("") +
     typeTab("all", "Toutes", live.length) +
@@ -1038,7 +1092,7 @@ function wikiView() {
           '<button class="quick-filter" aria-pressed="' + !!wikiQuick[k] + '" data-wiki-quick="' + k + '">' + h(label) + "</button>",
       )
       .join("") +
-    (props.includes("maturity") ? select("maturity", "Maturité", maturities) : "") +
+    (space === "wiki" && props.includes("maturity") ? select("maturity", "Maturité", maturities.filter((m) => m !== reflectionMaturity)) : "") +
     (props.includes("priority") ? select("priority", "Priorité", values("priority", data.settings.priorities)) : "") +
     (props.includes("delivery") ? select("delivery", "Livraison", values("delivery", data.settings.deliveries)) : "") +
     (props.includes("stakeholders")
@@ -1078,16 +1132,18 @@ function wikiView() {
           )
           .join("") +
         "</tbody></table></div>"
-      : '<p class="empty">Aucune fiche pour cette sélection.</p>');
+      : '<p class="empty">' +
+        (space === "reflection" && !published.length ? "Aucune fiche en réflexion." : "Aucune fiche pour cette sélection.") +
+        "</p>");
 }
 // Fiche créée directement : source existante (extrait facultatif) ou arbitrage du jour.
-function newFicheModal() {
+function newFicheModal(maturity = decided) {
   const day = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric" }).format(new Date());
   const fresh = "Arbitrage" + (data.me ? " " + data.me : "") + " – " + day;
   modal(
     "Nouvelle fiche",
     editForm({ title: "", body: "", category: "Fonctionnalité" }) +
-      propsEditor({ category: "Fonctionnalité", maturity: decided, scope: scopes[0], delivery: undecided, priority: "", stakeholders: [] }) +
+      propsEditor({ category: "Fonctionnalité", maturity, scope: scopes[0], delivery: undecided, priority: "", stakeholders: [] }) +
       '<label class="field"><span>Source</span><select id="fiche-source"><option value="">Nouvelle source : ' +
       h(fresh) +
       "</option>" +
@@ -1096,7 +1152,7 @@ function newFicheModal() {
       '<label class="field"><span>Note d’arbitrage</span><textarea id="fiche-comment" rows="2"></textarea></label>' +
       '<div class="actions"><button class="primary" data-act="create-fiche">' +
       icon("book") +
-      "Publier dans le wiki</button></div>",
+      "Créer la fiche</button></div>",
   );
 }
 const runnerOnline = () => {
@@ -1598,7 +1654,12 @@ function whoSelect(id, label, values, current) {
     "</select>"
   );
 }
+// Questions ouvertes qui portent sur une fiche.
+const ficheQuestions = (x) =>
+  data.questions.filter((q) => q.status === "open" && q.entry === x.entry_id).sort((a, b) => (a.ref || 0) - (b.ref || 0));
+const questionFiche = (q) => q.entry && data.entries.find((e) => e.entry_id === q.entry);
 function questionChips(q) {
+  const fiche = questionFiche(q);
   return (
     '<span class="chips"><span class="chip party">' +
     icon("users", "mini") +
@@ -1612,6 +1673,7 @@ function questionChips(q) {
     (q.priority
       ? '<span class="chip priority' + (priorityRank(q.priority) === 0 ? " top" : "") + '">' + icon("flag", "mini") + h(q.priority) + "</span>"
       : "") +
+    (fiche ? '<span class="chip">' + icon("book", "mini") + h(ficheRef(fiche) || fiche.title) + "</span>" : "") +
     "</span>"
   );
 }
@@ -1797,6 +1859,15 @@ function questionDetail(q, n, total) {
     h(q.title).replace(/ ([?!:;»€%])/g, "&nbsp;$1") +
     "</h2>" +
     (q.body ? '<p class="summary">' + h(q.body) + "</p>" : "") +
+    (questionFiche(q)
+      ? '<div class="excerpt"><button class="source-link" data-entry="' +
+        h(q.entry) +
+        '">' +
+        icon("book", "mini") +
+        h([ficheRef(questionFiche(q)), questionFiche(q).title].filter(Boolean).join(" · ")) +
+        (isReflection(questionFiche(q)) ? " · en réflexion" : "") +
+        "</button></div>"
+      : "") +
     (q.source ? excerpt(q) : "") +
     hypothesisInfo(q) +
     '<label class="field answer-field"><span>Réponse</span><textarea id="answer" data-answer="' +
@@ -1815,8 +1886,14 @@ function questionDetail(q, n, total) {
   );
 }
 // Nouvelle question, ou question modifiée (id).
-function questionModal(id) {
-  const q = id ? data.questions.find((x) => x.id === id) : { title: "", body: "", asked_by: "", asked_to: questionDeck?.to ?? "", priority: "" };
+function questionModal(id, entry = "") {
+  const q = id
+    ? data.questions.find((x) => x.id === id)
+    : { title: "", body: "", asked_by: "", asked_to: questionDeck?.to ?? "", priority: "", entry };
+  // Fiche concernée : les fiches en réflexion d'abord, celles qu'une réponse permettra de décider.
+  const fiches = data.entries
+    .filter((e) => e.published && (!e.archived_at || e.entry_id === q.entry))
+    .sort((a, b) => isReflection(b) - isReflection(a) || (a.ref || 1e9) - (b.ref || 1e9));
   const choice = (name, label, values, v) =>
     '<label class="field"><span>' +
     label +
@@ -1839,7 +1916,20 @@ function questionModal(id) {
         ">À définir<",
         ">Aucune<",
       ) +
-      '</div><div class="actions"><button class="primary" data-question-save="' +
+      '</div><label class="field"><span>Fiche concernée</span><select id="q-entry"><option value="">Aucune</option>' +
+      fiches
+        .map(
+          (e) =>
+            '<option value="' +
+            h(e.entry_id) +
+            '"' +
+            (e.entry_id === q.entry ? " selected" : "") +
+            ">" +
+            h([ficheRef(e), e.title].filter(Boolean).join(" · ") + (isReflection(e) ? " (en réflexion)" : "")) +
+            "</option>",
+        )
+        .join("") +
+      '</select></label><div class="actions"><button class="primary" data-question-save="' +
       h(id || "") +
       '">' +
       icon("save") +
@@ -2116,12 +2206,18 @@ function journalEvents() {
       symbol: r.rev === 1 ? "book" : "history",
       label:
         r.rev === 1
-          ? { wiki: "Fiche créée dans le wiki", repo: "Fiche reprise du dépôt", arbitrage: "Fiche publiée" }[r.origin]
+          ? isReflection(p)
+            ? "Fiche en réflexion"
+            : { wiki: "Fiche créée dans le wiki", repo: "Fiche reprise du dépôt", arbitrage: "Fiche publiée" }[r.origin]
           : r.origin === "archive"
             ? "Fiche archivée"
             : r.origin === "restore"
               ? "Fiche restaurée"
-              : "Révision " + r.rev + (r.origin === "repo" ? " (dépôt)" : r.origin === "direct" ? " (directe)" : ""),
+              : before && isReflection(before) && !isReflection(p)
+                ? "Fiche décidée"
+                : before && !isReflection(before) && isReflection(p)
+                  ? "Fiche remise en réflexion"
+                  : "Révision " + r.rev + (r.origin === "repo" ? " (dépôt)" : r.origin === "direct" ? " (directe)" : ""),
       title: p.title,
       ref: ficheRef({ target: r.entry }),
       details: r.origin === "archive" ? [p.archive_reason].filter(Boolean) : before ? changes(before, p) : [],
@@ -2787,7 +2883,9 @@ function showSheet() {
   const id = sheetEntry,
     x = data.entries.find((r) => r.entry_id === id);
   if (!x) return closeSheet();
-  const archived = !!x.archived_at;
+  const archived = !!x.archived_at,
+    reflecting = isReflection(x),
+    asked = ficheQuestions(x);
   const el = $("#sheet");
   el.innerHTML =
     '<div class="sheet-head"><h2>' +
@@ -2798,6 +2896,9 @@ function showSheet() {
     '</button></div><div class="sheet-body modal-body">' +
     badge(x.category) +
     (archived ? archivedNote(x) : "") +
+    (reflecting && !archived
+      ? '<p class="reflection-note">' + icon("idea", "mini") + "En réflexion : rien n'est décidé.</p>"
+      : "") +
     '<p class="section-title">' +
     h(x.body) +
     "</p>" +
@@ -2806,10 +2907,37 @@ function showSheet() {
     (x.comment
       ? '<div class="label">Note d’arbitrage</div><p>' + h(x.comment) + "</p>"
       : "") +
-    (archived ? "" : codeCheckInfo(x)) +
+    (asked.length || (reflecting && !archived)
+      ? '<div class="fiche-questions"><div class="label">' +
+        icon("question") +
+        "Questions ouvertes</div>" +
+        asked
+          .map(
+            (q) =>
+              '<button class="text-link" data-question-deck="' +
+              h(q.asked_to) +
+              '" data-question="' +
+              h(q.id) +
+              '">' +
+              refTag(questionRef(q)) +
+              h(q.title) +
+              "</button><span class=\"meta\">Pour : " +
+              h(who(q.asked_to)) +
+              "</span>",
+          )
+          .join("") +
+        (archived
+          ? ""
+          : '<button class="outline" data-question-for="' + h(id) + '">' + icon("plus") + "Nouvelle question</button>") +
+        "</div>"
+      : "") +
+    (archived || reflecting ? "" : codeCheckInfo(x)) +
     historyZone(id) +
-    (archived && !x.external_ticket ? "" : ficheTicket(x)) +
+    ((archived || reflecting) && !x.external_ticket ? "" : ficheTicket(x)) +
     '<div class="actions">' +
+    (reflecting && !archived
+      ? '<button class="primary" data-decide="' + h(id) + '">' + icon("check") + "Décider</button>"
+      : "") +
     (archived
       ? '<button class="outline" data-restore="' + h(id) + '">' + icon("history") + "Restaurer</button>"
       : '<button class="outline" data-revise="' +
@@ -2877,7 +3005,7 @@ async function reviewCard(kind) {
   play();
   toast(
     {
-      wiki: "Carte publiée dans le wiki.",
+      wiki: isReflection(x) ? "Carte rangée en réflexion." : "Carte publiée dans le wiki.",
       ticket: "Carte publiée dans le wiki ; création du ticket demandée.",
       pending: "Brouillon enregistré.",
       rejected: "Carte écartée.",
@@ -2903,11 +3031,16 @@ document.addEventListener("input", (e) => {
     if (field) field.hidden = t.value !== "Inclus";
   }
   if (t.dataset.answer) answerDrafts.set(t.dataset.answer, t.value);
-  if (t.closest("#detail") && t.name)
+  if (t.closest("#detail") && t.name) {
     changeDraft(
       t.name,
       t.name === "stakeholders" ? readProps(t.form).stakeholders : t.type === "checkbox" ? t.checked : t.value,
     );
+    // La sortie suit la maturité choisie.
+    const foot = $("#detail .detail-foot"),
+      card = data.proposals.find((p) => p.id === selected);
+    if (t.name === "maturity" && foot && card) foot.outerHTML = reviewFoot(current(card));
+  }
 });
 // Les formulaires de propriétés ne s'envoient jamais (Entrée dans un champ).
 document.addEventListener("submit", (e) => e.preventDefault());
@@ -3171,7 +3304,7 @@ document.addEventListener("click", async (e) => {
       return;
     }
     if (d.wikiType !== undefined) {
-      go("wiki", d.wikiType);
+      go(view === "reflection" ? "reflection" : "wiki", d.wikiType);
       return;
     }
     if (d.wikiQuick) {
@@ -3228,6 +3361,19 @@ document.addEventListener("click", async (e) => {
       questionModal(d.questionEdit);
       return;
     }
+    if (d.questionFor) {
+      questionModal("", d.questionFor);
+      return;
+    }
+    if (d.decide) {
+      busy = true;
+      const x = data.entries.find((e) => e.entry_id === d.decide);
+      await api("/api/wiki/update", { entry: x.entry_id, base_rev: x.entry_rev, changes: { maturity: decided } });
+      await load();
+      entryModal(x.entry_id);
+      toast((ficheRef(x) || "La fiche") + " est décidée : elle entre dans le wiki.");
+      return;
+    }
     if (d.questionSave !== undefined) {
       busy = true;
       const q = data.questions.find((x) => x.id === d.questionSave);
@@ -3237,6 +3383,7 @@ document.addEventListener("click", async (e) => {
         asked_by: $("#q-by").value,
         asked_to: $("#q-to").value,
         priority: $("#q-priority").value,
+        entry: $("#q-entry").value,
       };
       if (q) await api("/api/questions/update", { id: q.id, rev: q.rev, ...fields });
       else {
@@ -3245,6 +3392,7 @@ document.addEventListener("click", async (e) => {
       }
       await load();
       closeModal();
+      if (sheetEntry) showSheet();
       toast(q ? "Question modifiée." : "Question ouverte.");
       return;
     }
@@ -3428,7 +3576,7 @@ document.addEventListener("click", async (e) => {
         );
         break;
       case "new-fiche":
-        newFicheModal();
+        newFicheModal(view === "reflection" ? reflectionMaturity : decided);
         break;
       case "new-question":
         questionModal();
@@ -3449,7 +3597,8 @@ document.addEventListener("click", async (e) => {
         await load();
         closeModal();
         entryModal(r.entry);
-        toast("Fiche publiée dans le wiki.");
+        const made = data.entries.find((e) => e.entry_id === r.entry);
+        toast(made && isReflection(made) ? "Fiche créée en réflexion." : "Fiche publiée dans le wiki.");
         break;
       }
       case "save-me":

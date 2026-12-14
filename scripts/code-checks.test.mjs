@@ -13,6 +13,7 @@ test("vérification indépendante du wiki et des tickets, résultats MCP isolés
     wiki: false,
     ticket: false,
     check_code: true,
+    maturity: "Décidé",
   };
   await call("/api/review", review);
   // Une carte encore à trancher peut être vérifiée avant la décision.

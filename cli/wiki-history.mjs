@@ -2,10 +2,10 @@
 // git. Chaque version porte son numéro de révision (en-tête « revision »),
 // l'auteur et la date du commit qui l'a introduite.
 import { execFile } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { promisify } from "node:util";
-import { parse } from "./wiki-files.mjs";
+import { ficheFiles, parse } from "./wiki-files.mjs";
 
 const run = promisify(execFile);
 const git = async (root, args) => (await run("git", args, { cwd: root, maxBuffer: 32 * 1024 * 1024 })).stdout;
@@ -16,8 +16,8 @@ export async function gitHistory(root, wikiDir, id) {
   const dir = join(root, wikiDir);
   let file = null;
   try {
-    for (const name of readdirSync(dir)) {
-      if (!name.endsWith(".md") || name === "README.md") continue;
+    // Fiche en vigueur ou en réflexion (sous-dossier) : git suit le déplacement.
+    for (const name of ficheFiles(dir)) {
       if (parse(readFileSync(join(dir, name), "utf8"))?.id === id) {
         file = relative(root, join(dir, name));
         break;

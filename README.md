@@ -83,9 +83,20 @@ Les questions ouvertes sont groupées par destinataire et filtrées par origine,
 
 **Arbitrage** montre le backlog : une pile par source qui a encore des cartes à trancher. Dans une pile, les cartes s’empilent ; les flèches du clavier passent d’une carte à l’autre. Pour chaque carte : vérifier l’extrait, modifier si besoin le contenu et le type, régler les propriétés, puis choisir la sortie. « Enregistrer » garde un brouillon. Une pile disparaît du backlog quand toutes ses cartes sont traitées ; elle reste consultable depuis Sources.
 
-- **Wiki** : la carte devient une fiche, ou une nouvelle révision d’une fiche existante.
+- **Wiki** : la carte devient une fiche, ou une nouvelle révision d’une fiche existante (carte « Décidé » ou « Implémenté »).
 - **Wiki + ticket** : la même chose, et la création du ticket est demandée aussitôt (carte « Décidé » seulement).
+- **En réflexion** : à la place des deux précédentes pour une carte « Réflexion » ; la fiche rejoint les fiches en réflexion.
 - **Écarter**.
+
+La sortie suit la maturité choisie sur la carte. Une mise à jour qui fait changer d’espace une fiche existante l’indique au-dessus des boutons (« WIKI-12 quitte le wiki : retour en réflexion », « WIKI-12 est décidée : elle entre dans le wiki »).
+
+## Wiki et fiches en réflexion
+
+Le **wiki** ne contient que ce qui est décidé : les fiches « Décidé » ou « Implémenté », et le glossaire. C’est la source de vérité des développeurs. Les fiches « Réflexion », où rien n’est encore décidé, ont leur propre page, **En réflexion**, et leur propre dossier dans le dépôt (`docs/arbitr/reflexion/`). Elles gardent une trace des pistes : un développeur, ou son agent, sait qu’un point n’est pas encore défini, au lieu de le découvrir ou de l’implémenter.
+
+La page En réflexion présente ses fiches comme le wiki (tableau, filtres, panneau latéral), avec les questions ouvertes de chacune. Dans le panneau, une fiche en réflexion porte un bandeau « En réflexion : rien n’est décidé », ses questions ouvertes, « Nouvelle question » (rattachée à la fiche) et **« Décider »** : la fiche passe à « Décidé » et entre dans le wiki, sous le même identifiant WIKI-n ; son fichier rejoint `docs/arbitr/`, et le journal note « Fiche décidée ». Changer la maturité dans une vue ou par une mise à jour a le même effet, dans un sens ou dans l’autre. Une fiche en réflexion n’a ni ticket ni vérification du code. Une piste abandonnée s’archive.
+
+Une question peut porter sur une fiche (« Fiche concernée », ou `fiche` dans `open_questions`) : elle s’affiche sur la fiche, et sa réponse cite la fiche, pour que les cartes proposées la décident ou la révisent. `read_wiki` donne à chaque fiche son statut : « en vigueur », « en réflexion » (avec `open_questions`) ou « archivée » ; les consignes demandent aux agents de ne jamais implémenter une fiche en réflexion et de signaler qu’elle n’est pas définie, avec ses questions et leurs destinataires.
 
 Un ticket part toujours d’une fiche du wiki « Décidé », et une fiche a au plus un ticket. Dans la fiche, le bloc « Ticket » montre la destination des tickets du projet, « Créer le ticket » (création par le runner, voir plus bas) et « Lier un ticket » (ticket créé à la main : copier le contenu, puis saisir l’outil, la référence et le lien). Une fois le ticket créé, la fiche garde son lien. En cas d’échec, la raison s’affiche, avec « Relancer », « Lier un ticket » ou « Annuler ».
 
@@ -114,7 +125,7 @@ L’issue porte un contexte technique : versions d’arbitr et de Node, système
 
 ## Le wiki dans le dépôt
 
-Le travail d’arbitrage (sources, cartes, brouillons, vérifications) reste dans `.arbitr/`, qui n’est pas versionné. Les fiches validées vivent dans `docs/arbitr/`, une par fichier Markdown, avec leur identifiant (`ref`) et leurs propriétés en en-tête (`maturite`, `priorite`, `parties`, `perimetre`, `livraison`), leur citation et un index `README.md`. Une fiche écrite par une version antérieure (`version`, « Hors devis ») reste lisible et est réécrite au nouveau format, sans retouche à arbitrer.
+Le travail d’arbitrage (sources, cartes, brouillons, vérifications) reste dans `.arbitr/`, qui n’est pas versionné. Les fiches validées vivent dans `docs/arbitr/`, une par fichier Markdown, avec leur identifiant (`ref`) et leurs propriétés en en-tête (`maturite`, `priorite`, `parties`, `perimetre`, `livraison`), leur citation et un index `README.md`. Les fiches en réflexion sont dans `docs/arbitr/reflexion/`, avec la ligne « **En réflexion** : rien n’est décidé, ne pas implémenter. » sous le titre et leur propre index ; l’index du wiki y renvoie. Le dossier suit la maturité : une fiche décidée change de dossier, et git suit le déplacement (l’historique est conservé). Un fichier rangé à la main dans le mauvais dossier est remis à sa place. Une fiche écrite par une version antérieure (`version`, « Hors devis ») reste lisible et est réécrite au nouveau format, sans retouche à arbitrer.
 
 Ce qui est partagé passe par ces fichiers :
 

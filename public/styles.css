@@ -2263,3 +2263,34 @@ kbd {
   flex: 1;
   overflow-y: auto;
 }
+
+/* Fiches en réflexion : bandeau, questions qui les débloquent, sortie d'une carte. */
+.reflection-note,
+.exit-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #fff6dd;
+  border: 1px solid #ead9a6;
+  padding: 6px 10px;
+  margin: 10px 0;
+  font-size: 13px;
+}
+.exit-note {
+  flex-basis: 100%;
+  margin: 0 0 4px;
+}
+.detail-foot:has(.exit-note) {
+  flex-wrap: wrap;
+}
+.fiche-questions {
+  display: grid;
+  gap: 6px;
+  margin: 14px 0;
+  justify-items: start;
+}
+.fiche-questions .meta {
+  margin: -4px 0 4px;
+  font-size: 13px;
+  color: var(--muted);
+}

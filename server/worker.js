@@ -1919,10 +1919,25 @@ const agentOrigin = "Agent";
 const questionRows = (db, p) =>
   rows(
     db,
-    `SELECT q.*,s.title AS source_title FROM questions q LEFT JOIN sources s ON s.id=q.source
+    `SELECT q.*,s.title AS source_title,e.ref AS entry_ref FROM questions q LEFT JOIN sources s ON s.id=q.source
+    LEFT JOIN entries e ON e.id=q.entry
     WHERE q.project=? ORDER BY q.created,q.rowid`,
     p,
   );
+// Fiche concernée par une question : son id ou son identifiant WIKI-<n> ; vide : aucune.
+async function questionEntry(db, p, v) {
+  if (v === undefined || v === null || v === "") return null;
+  const key = str(v, "fiche", 250);
+  const m = key.match(/^WIKI-(\d+)$/i);
+  const e = await first(
+    db,
+    m ? "SELECT id FROM entries WHERE project=? AND wiki=1 AND ref=?" : "SELECT id FROM entries WHERE project=? AND wiki=1 AND id=?",
+    p,
+    m ? Number(m[1]) : key,
+  );
+  requireThat(e, "fiche « " + key + " » inconnue du wiki");
+  return e.id;
+}
 function questionFields(x, env, current = {}) {
   const set = settings(env);
   const keep = (list, value) => (value && !list.includes(value) ? [...list, value] : list);
@@ -1968,12 +1983,19 @@ async function openQuestions(db, p, list, env, { origin, source = null, transcri
       );
       const quote = source && x.quote ? str(x.quote, "extrait") : "";
       requireThat(!quote || transcript.includes(quote), "extrait absent de la source");
-      items.push({ ...fields, quote });
+      items.push({ ...fields, quote, fiche: x.fiche ?? x.entry });
     } catch (e) {
       if (!(e instanceof Problem)) throw e;
       errors.push("Question " + (i + 1) + " : " + e.message);
     }
   });
+  for (const [i, q] of items.entries())
+    try {
+      q.entry = await questionEntry(db, p, q.fiche);
+    } catch (e) {
+      if (!(e instanceof Problem)) throw e;
+      errors.push("Question " + (i + 1) + " : " + e.message);
+    }
   requireThat(!errors.length, "Aucune question enregistrée :\n- " + errors.join("\n- "));
   const open = new Set(
     (await rows(db, "SELECT title FROM questions WHERE project=? AND status='open'", p)).map((q) =>
@@ -1996,8 +2018,8 @@ async function openQuestions(db, p, list, env, { origin, source = null, transcri
     batch.push(
       sql(
         db,
-        `INSERT INTO questions(id,project,title,body,asked_by,asked_to,priority,source,quote,created,ref)
-        VALUES(?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(ref),0)+1 FROM questions WHERE project=?))`,
+        `INSERT INTO questions(id,project,title,body,asked_by,asked_to,priority,source,quote,created,entry,ref)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(ref),0)+1 FROM questions WHERE project=?))`,
         qid,
         p,
         q.title,
@@ -2008,6 +2030,7 @@ async function openQuestions(db, p, list, env, { origin, source = null, transcri
         source,
         q.quote,
         time,
+        q.entry,
         p,
       ),
     );
@@ -2029,9 +2052,10 @@ async function openQuestionFor(db, p, qid) {
 async function updateQuestion(db, p, b, env) {
   const q = await openQuestionFor(db, p, b.id);
   const f = questionFields(b, env, q);
+  const entry = b.entry === undefined ? q.entry : await questionEntry(db, p, b.entry);
   const r = await sql(
     db,
-    `UPDATE questions SET title=?,body=?,asked_by=?,asked_to=?,priority=?,rev=rev+1${
+    `UPDATE questions SET title=?,body=?,asked_by=?,asked_to=?,priority=?,entry=?,rev=rev+1${
       f.title !== q.title || f.body !== q.body
         ? ",ai_requested=NULL,ai_hypothesis=NULL,ai_at=NULL,ai_claim=NULL,ai_claim_until=NULL,ai_error=NULL"
         : ""
@@ -2042,6 +2066,7 @@ async function updateQuestion(db, p, b, env) {
     f.asked_by,
     f.asked_to,
     f.priority,
+    entry,
     q.id,
     p,
     b.rev,
@@ -2058,15 +2083,21 @@ async function answerQuestion(db, p, b, env) {
   const time = now(),
     source = id(),
     job = id();
-  const transcript = [
-    "Question " + questionRef(q.ref) + " : " + q.title,
-    q.body ? "Contexte : " + q.body : "",
-    "Posée par : " + (q.asked_by || "—") + " · Pour : " + (q.asked_to || "—"),
-    "",
-    "Réponse : " + answer,
-  ]
-    .filter((l, i) => l || i === 3)
-    .join("\n");
+  // Fiche concernée : la réponse peut permettre de la décider ou de la réviser.
+  const fiche =
+    q.entry &&
+    (await first(db, "SELECT e.id,e.ref,p.title FROM entries e JOIN proposals p ON p.id=e.proposal WHERE e.id=?", q.entry));
+  const transcript =
+    [
+      "Question " + questionRef(q.ref) + " : " + q.title,
+      q.body ? "Contexte : " + q.body : "",
+      fiche ? "Fiche concernée : " + (wikiRef(fiche.ref) || fiche.id) + " – " + fiche.title : "",
+      "Posée par : " + (q.asked_by || "—") + " · Pour : " + (q.asked_to || "—"),
+    ]
+      .filter(Boolean)
+      .join("\n") +
+    "\n\nRéponse : " +
+    answer;
   const title = ("Réponse à " + questionRef(q.ref) + " – " + q.title).slice(0, 250);
   // La source d'abord (la question y renvoie), seulement si la question est
   // toujours ouverte à cette révision.
@@ -2220,6 +2251,7 @@ async function pendingChecks(db, p) {
     `SELECT p.id,p.title,p.body,p.category,p.maturity,p.priority,p.stakeholders,p.scope,p.delivery,p.comment AS review_note,
     p.quote,s.title AS source_title,s.url AS source_url FROM proposals p JOIN sources s ON s.id=p.source
     WHERE p.project=? AND p.status IN ('pending','approved') AND p.check_code=1
+    AND NOT (p.status='approved' AND p.maturity='Réflexion')
     AND p.code_status IS NULL AND p.code_error IS NULL ORDER BY p.rowid`,
     p,
   );
@@ -2264,6 +2296,7 @@ async function claimNextCheck(db, a) {
     `SELECT p.id,p.title,p.body,p.category,p.maturity,p.priority,p.stakeholders,p.scope,p.delivery,p.comment AS review_note,
     p.quote,s.title AS source_title,s.url AS source_url FROM proposals p JOIN sources s ON s.id=p.source
     WHERE p.project=? AND p.status IN ('pending','approved') AND p.check_code=1
+    AND NOT (p.status='approved' AND p.maturity='Réflexion')
     AND p.code_status IS NULL AND p.code_error IS NULL
     AND (p.code_claim IS NULL OR p.code_claim_until<=?) ORDER BY p.rowid LIMIT 5`,
     p,
@@ -2329,11 +2362,12 @@ async function requestCheck(db, p, proposalId) {
     db,
     `UPDATE proposals SET check_code=1,code_status=NULL,code_comment=NULL,checked_at=NULL,
     code_claim=NULL,code_claim_until=NULL,code_error=NULL
-    WHERE project=? AND id=? AND status IN ('pending','approved') AND archived_at IS NULL`,
+    WHERE project=? AND id=? AND status IN ('pending','approved') AND archived_at IS NULL
+    AND NOT (status='approved' AND maturity='Réflexion')`,
     p,
     proposalId,
   ).run();
-  requireThat(result.meta.changes === 1, "Carte introuvable, écartée ou archivée.", 404);
+  requireThat(result.meta.changes === 1, "Carte introuvable, écartée, archivée ou fiche en réflexion.", 404);
   return { id: proposalId };
 }
 async function reportCheck(db, a) {
@@ -2777,6 +2811,11 @@ const toolDefs = [
               context: { type: "string", description: "Pourquoi elle se pose : ce qui manque ou se contredit, avec les fiches ou sources concernées." },
               asked_to: { type: "string", description: "À qui la poser : une partie prenante du projet ; vide si on ne sait pas." },
               priority: { type: "string", description: "Priorité, seulement si elle est évidente." },
+              fiche: {
+                type: "string",
+                description:
+                  "Fiche du wiki que la question permettra de décider ou de préciser : son identifiant WIKI-<n> ou son id (read_wiki) ; vide si aucune.",
+              },
             },
             required: ["question", "context"],
           },
@@ -2793,7 +2832,8 @@ const toolDefs = [
   },
   {
     name: "read_wiki",
-    description: "Consulter les fiches validées et leurs sources. Les fiches archivées (status « archivée ») ne sont plus en vigueur mais restent consultables.",
+    description:
+      "Consulter les fiches validées et leurs sources. status : « en vigueur » (décidée ou implémentée, fait foi), « en réflexion » (rien n'est décidé : ne pas implémenter ; open_questions donne les questions qui la débloquent) ou « archivée » (plus en vigueur, consultable).",
     inputSchema: {
       type: "object",
       properties: { query: { type: "string" } },
@@ -3004,9 +3044,18 @@ function toolList(env) {
     return { ...t, inputSchema: schema };
   });
 }
+// Une fiche publiée est en vigueur (décidée ou implémentée), en réflexion
+// (rien de décidé : rangée à part, à ne pas implémenter) ou archivée.
+const reflection = "Réflexion";
+const ficheStatus = (r) => (r.archived_at ? "archivée" : r.maturity === reflection ? "en réflexion" : "en vigueur");
+const ficheRank = (r) => ["en vigueur", "en réflexion", "archivée"].indexOf(ficheStatus(r));
 async function wiki(db, p, query = "") {
   await project(db, p);
   const data = await rows(db, bookQuery + " AND e.wiki=1", p);
+  // Questions ouvertes qui portent sur chaque fiche.
+  const open = new Map();
+  for (const q of await rows(db, "SELECT ref,title,asked_to,entry FROM questions WHERE project=? AND status='open' AND entry IS NOT NULL ORDER BY ref", p))
+    open.set(q.entry, [...(open.get(q.entry) ?? []), { ref: questionRef(q.ref), question: q.title, asked_to: q.asked_to || undefined }]);
   const q = String(query).toLocaleLowerCase("fr");
   return data
     .filter((r) =>
@@ -3015,12 +3064,14 @@ async function wiki(db, p, query = "") {
         ? wikiRef(r.ref).toLowerCase() === q.trim()
         : (wikiRef(r.ref) + " " + r.title + " " + r.body + " " + r.category).toLocaleLowerCase("fr").includes(q),
     )
-    // Fiches en vigueur d'abord ; les archivées restent lisibles, marquées.
-    .sort((a, b) => !!a.archived_at - !!b.archived_at)
+    // Fiches en vigueur d'abord, puis en réflexion (rien de décidé) ; les
+    // archivées restent lisibles, marquées.
+    .sort((a, b) => ficheRank(a) - ficheRank(b))
     .map((r) => ({
       id: r.entry_id,
       ref: wikiRef(r.ref) || undefined,
-      status: r.archived_at ? "archivée" : "en vigueur",
+      status: ficheStatus(r),
+      ...(open.has(r.entry_id) ? { open_questions: open.get(r.entry_id) } : {}),
       ...(r.archived_at ? { archived_at: r.archived_at, archive_reason: r.archive_reason || undefined } : {}),
       revision: r.entry_rev,
       title: r.title,
@@ -3067,6 +3118,7 @@ const agentInstructions = `arbitr tient le registre des décisions du projet, is
 Consulter les décisions
 - Les fiches validées sont publiées en Markdown dans le dossier du wiki (docs/arbitr par défaut) ; read_wiki les interroge aussi, avec query pour filtrer. Consulte-les avant d'implémenter une règle métier.
 - Ne modifie pas ces fichiers : pour corriger une fiche, propose une révision (target et base_rev). Une modification directe est soumise à l'arbitrage.
+- Le wiki en vigueur ne contient que des fiches « Décidé » ou « Implémenté ». Une fiche en réflexion (status « en réflexion », rangée dans le sous-dossier reflexion/ du wiki) est une piste : rien n'est décidé. Ne l'implémente jamais. Si le développeur en parle ou si le code y touche, dis-lui que le point n'est pas encore défini, avec l'identifiant de la fiche, ses questions ouvertes (open_questions) et à qui elles sont posées ; s'il manque une question, ouvre-la avec open_questions en indiquant la fiche.
 - Une fiche archivée (status « archivée », archivee: dans le fichier) n'est plus en vigueur : ne l'applique pas et ne la révise pas. Si le sujet revient (demande, code, question), signale qu'il a déjà été traité puis archivé, avec l'identifiant, la date et le motif.
 - Chaque fiche a un identifiant court WIKI-<n> (ref dans read_wiki, ref: dans le fichier ; aucun pour le glossaire), chaque question un Q-<n>. Cite-les dans tes réponses, commentaires, commits et tickets.
 - Réponds à partir des fiches : cite l'identifiant, le titre, la source et si utile un extrait littéral. Distingue fonctionnalité, règle, décision et définition, et la maturité (réflexion, décidé, implémenté). Une livraison ou un périmètre indéterminé le reste. Signale les lacunes et les contradictions.
@@ -3136,6 +3188,7 @@ async function mcp(db, b, env = {}) {
             status: q.status === "open" ? "ouverte" : "répondue",
             answer: q.answer || undefined,
             source: q.source_title || undefined,
+            fiche: q.entry ? wikiRef(q.entry_ref) || q.entry : undefined,
           }));
       } else if (name === "read_wiki")
         result = await wiki(db, a.project, a.query);
