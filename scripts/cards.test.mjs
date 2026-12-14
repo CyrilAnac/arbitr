@@ -73,30 +73,37 @@ test("propriétés d'une carte : valeurs des paramètres, livraison seulement si
   assert.deepEqual(submit.properties.points.items.properties.delivery.enum, ["À définir", "V1", "V2", "V3"]);
 });
 
-test("sortie d'une carte : wiki, wiki + ticket ou écartée ; le ticket suit sa fiche", async (t) => {
+test("sortie d'une carte : wiki, wiki + ticket ou écartée ; un ticket part d'une fiche « Décidé »", async (t) => {
   const { call, state, seed } = testEnv(t);
   await seed(["pending", "pending", "pending"]);
   const cards = (await state()).proposals;
   const card = (i) => cards.find((c) => c.title === "Carte " + i);
   await call("/api/review", { ...card(0), status: "approved", wiki: true, ticket: false });
-  // Un ticket part toujours d'une fiche du wiki.
+  // Un ticket part toujours d'une fiche du wiki, décidée, vers une destination.
   const refused = await call("/api/review", { ...card(1), status: "approved", wiki: false, ticket: true }, 400);
   assert.match(refused.error, /fiche du wiki/);
-  await call("/api/review", { ...card(1), status: "approved", wiki: true, ticket: true });
+  const wikiTicket = (more, expected) =>
+    call("/api/review", { ...card(1), status: "approved", wiki: true, ticket: true, ...more }, expected);
+  assert.match((await wikiTicket({ maturity: "Décidé" }, 409)).error, /Destination des tickets/);
+  await call("/api/tickets/destination", { tool: "GitHub Issues", target: "acme/app" });
+  assert.match((await wikiTicket({}, 409)).error, /« Décidé »/);
+  await wikiTicket({ maturity: "Décidé" });
   await call("/api/review", { ...card(2), status: "rejected", wiki: false, ticket: false });
   let s = await state();
   assert.ok(s.proposals.every((p) => p.decided_at));
   assert.equal(s.entries.length, 2);
   const fiche = s.entries.find((e) => e.title === "Carte 1");
   assert.deepEqual(
-    s.tickets.map((x) => [x.title, x.entry_id, x.entry_rev]),
-    [["Carte 1", fiche.entry_id, 1]],
+    s.tickets.map((x) => [x.title, x.entry_id, x.entry_rev, !!x.export_requested]),
+    [["Carte 1", fiche.entry_id, 1, true]],
   );
   assert.equal(s.revisions.length, 2);
 
-  // Une seule fiche, un seul ticket ouvert ; créé depuis le wiki, ou retiré.
+  // Depuis une fiche : une demande à la fois, seulement « Décidé ».
   await call("/api/tickets/create", { entry: fiche.entry_id }, 409);
   const other = s.entries.find((e) => e.title === "Carte 0");
+  assert.match((await call("/api/tickets/create", { entry: other.entry_id }, 409)).error, /« Décidé »/);
+  await call("/api/wiki/update", { entry: other.entry_id, base_rev: 1, changes: { maturity: "Décidé" } });
   await call("/api/tickets/create", { entry: other.entry_id });
   s = await state();
   assert.equal(s.tickets.length, 2);
@@ -105,24 +112,33 @@ test("sortie d'une carte : wiki, wiki + ticket ou écartée ; le ticket suit sa 
   assert.equal(s.tickets.length, 1);
   assert.equal(s.entries.length, 2);
 
-  // Retravailler le ticket, c'est réviser sa fiche : le ticket garde son identifiant.
+  // Tant qu'il n'est pas créé, le ticket suit sa fiche.
   const ticket = s.tickets[0];
-  await call("/api/wiki/update", {
-    entry: ticket.entry_id,
-    base_rev: 1,
-    changes: { title: "Carte 1 précisée", maturity: "Prêt à implémenter" },
-  });
-  await call("/api/wiki/update", { entry: ticket.entry_id, base_rev: 1, changes: { title: "Autre" } }, 409);
+  await call("/api/wiki/update", { entry: fiche.entry_id, base_rev: 1, changes: { title: "Carte 1 précisée" } });
+  await call("/api/wiki/update", { entry: fiche.entry_id, base_rev: 1, changes: { title: "Autre" } }, 409);
   s = await state();
-  assert.deepEqual(
-    [s.tickets[0].id, s.tickets[0].title, s.tickets[0].maturity, s.tickets[0].entry_rev],
-    [ticket.id, "Carte 1 précisée", "Prêt à implémenter", 2],
-  );
+  assert.deepEqual([s.tickets[0].id, s.tickets[0].title, s.tickets[0].entry_rev], [ticket.id, "Carte 1 précisée", 2]);
   // Sans changement, pas de nouvelle révision.
-  assert.deepEqual(await call("/api/wiki/update", { entry: ticket.entry_id, base_rev: 2, changes: { title: "Carte 1 précisée" } }), {
-    entry: ticket.entry_id,
+  assert.deepEqual(await call("/api/wiki/update", { entry: fiche.entry_id, base_rev: 2, changes: { title: "Carte 1 précisée" } }), {
+    entry: fiche.entry_id,
     rev: 2,
   });
+
+  // Ticket créé à la main : la fiche garde son lien, et n'en demande plus d'autre.
+  const link = (entry, more, expected) =>
+    call("/api/tickets/link", { entry, tool: "Linear", reference: "ENG-7", ...more }, expected);
+  await link(other.entry_id, { url: "javascript:alert(1)" }, 400);
+  await link(other.entry_id, { url: "https://linear.app/acme/issue/ENG-7" });
+  await link(other.entry_id, {}, 409);
+  await call("/api/tickets/create", { entry: other.entry_id }, 409);
+  // Le lien remplace une demande pas encore traitée.
+  await link(fiche.entry_id, { reference: "ENG-8" });
+  s = await state();
+  assert.deepEqual(
+    s.entries.map((e) => [e.title, JSON.parse(e.external_ticket).ref]).sort(),
+    [["Carte 0", "ENG-7"], ["Carte 1 précisée", "ENG-8"]],
+  );
+  assert.deepEqual(s.tickets.map((x) => x.status), ["exported", "exported"]);
 });
 
 test("fiche déplacée dans une vue : nouvelle révision, la mise à jour en attente suit", async (t) => {
@@ -147,11 +163,11 @@ test("fiche déplacée dans une vue : nouvelle révision, la mise à jour en att
   const move = (base_rev, changes, expected) => call("/api/wiki/update", { entry: entry.entry_id, base_rev, changes }, expected);
   await move(entry.entry_rev, { maturity: "Peut-être" }, 400);
   await move(entry.entry_rev, { source: "x" }, 400);
-  await move(entry.entry_rev, { maturity: "Prêt à implémenter" });
+  await move(entry.entry_rev, { maturity: "Implémenté" });
   await move(entry.entry_rev, { maturity: "Réflexion" }, 409);
   let s = await state();
   entry = s.entries[0];
-  assert.deepEqual([entry.entry_rev, entry.maturity, entry.title, entry.delivery], [2, "Prêt à implémenter", "Carte 0", "V2"]);
+  assert.deepEqual([entry.entry_rev, entry.maturity, entry.title, entry.delivery], [2, "Implémenté", "Carte 0", "V2"]);
   assert.deepEqual(s.revisions.map((r) => [r.rev, r.origin]).sort(), [[1, "arbitrage"], [2, "direct"]]);
 
   // Hors périmètre : la livraison retombe à « À définir », sur la fiche et la mise à jour.
@@ -159,7 +175,7 @@ test("fiche déplacée dans une vue : nouvelle révision, la mise à jour en att
   s = await state();
   assert.deepEqual([s.entries[0].scope, s.entries[0].delivery], ["Non inclus", "À définir"]);
   const open = s.proposals.find((x) => x.status === "pending");
-  assert.deepEqual([open.base_rev, open.maturity, open.scope], [3, "Prêt à implémenter", "Non inclus"]);
+  assert.deepEqual([open.base_rev, open.maturity, open.scope], [3, "Implémenté", "Non inclus"]);
   await call("/api/review", { ...open, status: "approved", wiki: true, ticket: false });
   s = await state();
   assert.deepEqual([s.entries[0].entry_rev, s.entries[0].title], [4, "Carte 0 revue"]);
@@ -219,7 +235,7 @@ test("paramètres et catégorie de source", async (t) => {
   await call("/api/sources/kind", { source: src.id, kind: "Inconnue" }, 400);
 });
 
-test("migrations : livraison, « Non inclus », et un ticket part d'une fiche du wiki", () => {
+test("migrations : livraison, « Non inclus », un ticket part d'une fiche, « Prêt à implémenter » devient « Décidé »", () => {
   const file = join(mkdtempSync(join(tmpdir(), "arbitr-")), "a.sqlite");
   const old = new DatabaseSync(file);
   old.exec("CREATE TABLE migrations(name TEXT PRIMARY KEY)");
@@ -235,7 +251,8 @@ test("migrations : livraison, « Non inclus », et un ticket part d'une fiche du
     ('b','p','s','B','B','Règle métier','x','V2','Inclus','approved',0,1,'2026-01-03'),
     ('c','p','s','C','C','Question','x','À définir','À préciser','pending',1,0,'2026-01-04');
     INSERT INTO entries(id,project,proposal,rev,wiki) VALUES('e','p','a',2,1);
-    INSERT INTO ticket_exports(id,project,exported_at,external_ref) VALUES('b','p',NULL,NULL);`);
+    INSERT INTO ticket_exports(id,project,exported_at,external_ref,export_requested) VALUES('b','p',NULL,NULL,'2026-01-03'),
+    ('a','p',NULL,NULL,NULL);`);
   old.close();
   const db = database(file);
   const rows = db.prepare("SELECT id,delivery,scope,maturity,decided_at FROM proposals ORDER BY id").all().results;
@@ -243,11 +260,12 @@ test("migrations : livraison, « Non inclus », et un ticket part d'une fiche du
     rows.map((r) => [r.id, r.delivery, r.scope, r.maturity, r.decided_at]),
     [
       ["a", "V1", "Non inclus", "Décidé", "2026-01-02"],
-      ["b", "V2", "Inclus", "Prêt à implémenter", "2026-01-03"],
+      ["b", "V2", "Inclus", "Décidé", "2026-01-03"],
       ["c", "À définir", "À préciser", "Réflexion", null],
     ],
   );
   // La carte mise dans Tickets sans être publiée devient une fiche ; son ticket la suit.
+  // Un ticket ouvert sans création demandée disparaît.
   const entries = db.prepare("SELECT id,proposal,rev,wiki FROM entries ORDER BY proposal").all().results;
   assert.deepEqual(entries.map((e) => [e.proposal, e.rev, e.wiki]), [["a", 2, 1], ["b", 1, 1]]);
   assert.deepEqual(
@@ -272,7 +290,7 @@ test("fiche Markdown : nouvelles propriétés, fiche d'une version antérieure l
     title: "Export",
     body: "Export CSV.",
     category: "Règle métier",
-    maturity: "Prêt à implémenter",
+    maturity: "Implémenté",
     priority: "P1",
     stakeholders: '["Client","DSI"]',
     scope: "Inclus",
@@ -287,8 +305,9 @@ test("fiche Markdown : nouvelles propriétés, fiche d'une version antérieure l
   const back = parse(text);
   assert.deepEqual(
     [back.maturity, back.priority, back.stakeholders, back.scope, back.delivery, back.body, back.quote],
-    ["Prêt à implémenter", "P1", ["Client", "DSI"], "Inclus", "V2", "Export CSV.", ""],
+    ["Implémenté", "P1", ["Client", "DSI"], "Inclus", "V2", "Export CSV.", ""],
   );
+  assert.equal(parse(render({ ...e, maturity: "Prêt à implémenter" })).maturity, "Décidé");
   assert.doesNotMatch(render({ ...e, scope: "Non inclus" }), /livraison/);
   const legacy = parse(
     '---\narbitr: y\nrevision: 1\ncategorie: "Règle métier"\nversion: "V1"\nperimetre: "Hors devis"\nsource: "S"\n---\n\n# T\n\nCorps.\n\n> cite\n> — S\n',

@@ -583,23 +583,6 @@ textarea {
   min-height: 60px;
   line-height: 1.5;
 }
-.destinations {
-  display: flex;
-  gap: 14px;
-  flex-wrap: wrap;
-  margin: 7px 0 14px;
-}
-.destinations label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 14px;
-}
-.destinations input {
-  accent-color: var(--ink);
-  width: 15px;
-  height: 15px;
-}
 .detail-foot {
   border-top: 1px solid var(--line);
   padding: 13px 20px;
@@ -1249,48 +1232,6 @@ pre {
   background: #fff1d2;
   border-color: #e5cd95;
   color: var(--ink);
-}
-.destination-note {
-  margin: 0 0 24px;
-  padding: 10px 14px;
-  border-left: 3px solid #899ab0;
-  background: #f7f5eb;
-  font-size: 14px;
-  white-space: pre-line;
-}
-.ticket-actions,
-.ticket-export {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-.ticket-export {
-  flex-direction: column;
-  align-items: stretch;
-}
-.ticket-export .check-state {
-  align-self: flex-start;
-}
-.ticket-export .check-progress {
-  width: 100%;
-}
-.section-action {
-  margin-left: auto;
-  font-size: 13px;
-  padding: 4px 10px;
-}
-.section-title:has(.section-action) {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.ticket-export {
-  margin-top: 10px;
-}
-.ticket-export .code-check-foot {
-  justify-content: flex-start;
-  gap: 8px;
 }
 .ai-review .excerpt-title {
   display: flex;
@@ -1970,4 +1911,20 @@ kbd {
   display: flex;
   gap: 8px;
   margin-top: 12px;
+}
+
+/* Ticket d'une fiche : destination, puis actions. */
+.ticket-zone .code-check-foot {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ticket-destination {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: auto;
+}
+.ticket-destination .button {
+  padding: 2px 4px;
 }

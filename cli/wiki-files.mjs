@@ -85,7 +85,8 @@ export function parse(text) {
     body: rest.slice(0, bodyEnd).join("\n").trim(),
     category: meta.categorie,
     // Propriété absente (fiche d'une version antérieure) : celle de la base.
-    maturity: meta.maturite,
+    // « Prêt à implémenter » (version antérieure) se lit « Décidé ».
+    maturity: meta.maturite === "Prêt à implémenter" ? "Décidé" : meta.maturite,
     priority: meta.priorite,
     stakeholders: meta.parties === undefined ? undefined : parties(meta.parties),
     scope: meta.perimetre === "Hors devis" ? "Non inclus" : meta.perimetre,

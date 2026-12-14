@@ -61,13 +61,13 @@ const cats = {
   Question: "question",
 };
 // Propriétés d'une carte. Les listes paramétrables viennent de data.settings.
-const maturities = ["Réflexion", "Décidé", "Prêt à implémenter"],
+// Un ticket se crée depuis une fiche « Décidé ».
+const maturities = ["Réflexion", "Décidé", "Implémenté"],
   scopes = ["À préciser", "Inclus", "Non inclus"],
   undecided = "À définir",
-  ready = "Prêt à implémenter";
+  decided = "Décidé";
 const views = {
   review: ["Arbitrage", "inbox"],
-  tickets: ["Tickets", "link"],
   wiki: ["Wiki", "book"],
   sources: ["Sources", "source"],
   journal: ["Journal", "history"],
@@ -87,8 +87,11 @@ const statuses = {
   wiki: "Wiki",
   rejected: "Écartées",
 };
-// Ticket ouvert (pas encore exporté) d'une fiche.
+// Ticket demandé pour une fiche, pas encore créé dans l'outil (en attente,
+// en cours ou en échec).
 const openTicket = (entryId) => data.tickets.find((t) => t.entry_id === entryId && t.status !== "exported");
+// Fiche qui a un ticket, créé ou en cours de création.
+const hasTicket = (e) => !!e.external_ticket || !!openTicket(e.entry_id);
 const ticketChip = () => '<span class="chip ticket-chip">' + icon("link", "mini") + "Ticket</span>";
 const badge = (cat) =>
   '<span class="badge ' +
@@ -339,12 +342,7 @@ function sourceName(id) {
 }
 const projectName = () => data.project.name;
 function nav(k) {
-  const n =
-    k === "review"
-      ? data.proposals.filter((x) => x.status === "pending").length
-      : k === "tickets"
-        ? data.tickets.filter((t) => t.status !== "exported").length
-        : 0;
+  const n = k === "review" ? data.proposals.filter((x) => x.status === "pending").length : 0;
   return (
     '<button class="nav ' +
     (view === k ? "active" : "") +
@@ -366,7 +364,7 @@ function render() {
     "</span><b>" +
     h(projectName()) +
     '</b></div><div class="navlabel">Espace projet</div>' +
-    ["review", "tickets", "wiki", "sources", "journal", "checks"].map(nav).join("") +
+    ["review", "wiki", "sources", "journal", "checks"].map(nav).join("") +
     '<div class="navlabel">Vues</div>' +
     boards.map(nav).join("") +
     '<div class="nav-foot">' +
@@ -443,7 +441,6 @@ function matches(r) {
 function main() {
   if (view === "review") reviewView();
   if (view === "wiki") wikiView();
-  if (view === "tickets") ticketsView();
   if (view === "checks") checksView();
   if (view === "sources") sourcesView();
   if (view === "journal") journalView();
@@ -775,7 +772,7 @@ function wikiView() {
           h(x.body) +
           "</p>" +
           chips(x) +
-          (openTicket(x.entry_id) ? '<span class="chips">' + ticketChip() + "</span>" : "") +
+          (hasTicket(x) ? '<span class="chips">' + ticketChip() + "</span>" : "") +
           "</button>",
       )
       .join("") || '<p class="empty">Aucune fiche pour cette sélection.</p>') +
@@ -795,9 +792,7 @@ function newFicheModal() {
       data.sources.map((x) => '<option value="' + h(x.id) + '">' + h(x.title) + "</option>").join("") +
       '</select></label><label class="field" id="fiche-quote" hidden><span>Extrait de la source (facultatif)</span><textarea rows="2"></textarea></label>' +
       '<label class="field"><span>Note d’arbitrage</span><textarea id="fiche-comment" rows="2"></textarea></label>' +
-      '<div class="actions"><button class="outline" data-act="create-fiche" data-ticket="1">' +
-      icon("link") +
-      'Wiki + ticket</button><button class="primary" data-act="create-fiche">' +
+      '<div class="actions"><button class="primary" data-act="create-fiche">' +
       icon("book") +
       "Publier dans le wiki</button></div>",
   );
@@ -1094,233 +1089,154 @@ function checksView() {
       )
       .join("");
 }
-// Tickets : fiches du wiki à implémenter. « Prêt à implémenter » : prêts à
-// exporter ; sinon à retravailler (dans la fiche) avant l'export.
-function ticketsView() {
-  const dest = data.ticketDestination;
-  const open = data.tickets.filter((t) => t.status !== "exported");
-  const claimed = open.filter((t) => ticketSection(t) === "claimed");
-  const rest = open.filter((t) => !claimed.includes(t) && matches(t));
-  const sections = [
-    ["ready", "Prêts à exporter", rest.filter((t) => t.maturity === ready)],
-    ["rework", "À retravailler", rest.filter((t) => t.maturity !== ready)],
-    ["claimed", "Exports réservés", claimed],
-    ["exported", "Exportés", data.tickets.filter((t) => t.status === "exported" && matches(t))],
-  ];
-  const byPriority = (a, b) => priorityRank(a.priority) - priorityRank(b.priority);
-  $("#main").innerHTML =
-    hero(
-      "Tickets",
-      dest ? h(dest.tool) + " · " + h(dest.target) : "Destination non configurée",
-    ) +
-    (dest?.instructions
-      ? '<p class="destination-note">' + h(dest.instructions) + "</p>"
-      : "") +
-    '<div class="toolbar"><div class="actions">' +
-    findBox("Rechercher un ticket") +
-    "</div></div>" +
-    sections
-      .map(([state, title, list]) => {
-        if (!list.length && !["ready", "rework"].includes(state)) return "";
-        const batch = list.filter((t) => ["ready", "failed"].includes(ticketState(t)));
-        return (
-          '<h2 class="section-title">' +
-          title +
-          ' <span class="count">' +
-          list.length +
-          "</span>" +
-          (state === "ready" && dest && batch.length > 1
-            ? '<button class="outline section-action" data-export-all' +
-              agentButton() +
-              ">" +
-              icon("link") +
-              "Tout exporter</button>"
-            : "") +
-          '</h2><div class="cards">' +
-          (list
-            .sort(byPriority)
-            .map(
-              (t) =>
-                '<article class="tile">' +
-                badge(t.category) +
-                "<h3>" +
-                h(t.title) +
-                "</h3><p>" +
-                h(t.body) +
-                "</p>" +
-                chips(t) +
-                (state === "rework"
-                  ? '<div class="meta ticket-actions"><button class="outline" data-ticket-edit="' +
-                    h(t.id) +
-                    '">' +
-                    icon("edit") +
-                    "Retravailler</button></div>"
-                  : ticketAction(
-                      t,
-                      state === "ready" && editable(t)
-                        ? '<button class="button" data-ticket-edit="' + h(t.id) + '">' + icon("edit") + "Modifier</button>"
-                        : "",
-                    )) +
-                "</article>",
-            )
-            .join("") ||
-            '<p class="empty">' +
-              (state === "ready" ? "Aucun ticket prêt." : "Aucun ticket à retravailler.") +
-              "</p>") +
-          "</div>"
-        );
-      })
-      .join("");
-}
-// Un ticket se retravaille tant qu'il n'est ni exporté, ni en cours d'export.
-const editable = (t) =>
-  t.status === "ready" && !t.export_requested;
-// État d'un ticket ouvert, pour la fiche du wiki.
-const ticketLabel = (t) =>
-  exportInFlight(t)
-    ? "Export en cours"
-    : ticketState(t) === "failed"
-      ? "Export en échec"
-      : t.maturity === ready
-        ? "Prêt à exporter"
-        : "À retravailler";
-// Le ticket se retravaille dans sa fiche : enregistrer crée une révision.
-function ticketModal(id) {
-  const t = data.tickets.find((x) => x.id === id);
-  modal(
-    "Ticket",
-    editForm(t) +
-      propsEditor(t) +
-      '<label class="field"><span>Note d’arbitrage</span><textarea id="ticket-comment" rows="2">' +
-      h(t.comment) +
-      "</textarea></label>" +
-      excerpt(t) +
-      (t.entry_id ? historyZone(t.entry_id) : "") +
-      '<div class="actions"><button class="button" data-ticket-remove="' +
-      h(id) +
-      '">' +
-      icon("close") +
-      'Retirer le ticket</button><button class="primary" data-ticket-save="' +
-      h(id) +
-      '">' +
-      icon("save") +
-      "Enregistrer</button></div>",
-  );
-  loadHistory();
-}
-// Export lancé depuis l'interface : en attente, en cours ou en échec.
+// Ticket d'une fiche : créé (lien), en cours de création, en échec, ou à
+// créer si la fiche est « Décidé ».
 function ticketState(t) {
-  if (t.status === "exported") return t.status;
   if (t.export_error) return "failed";
-  if (t.export_requested) return t.status === "claimed" ? "running" : "queued";
-  return t.status;
+  return t.status === "claimed" ? "running" : "queued";
 }
-const ticketSection = (t) =>
-  ["queued", "running", "failed"].includes(ticketState(t)) ? "ready" : t.status;
-const exportInFlight = (t) => ["queued", "running"].includes(ticketState(t));
-function ticketAction(t, extra = "") {
-  const state = ticketState(t);
-  const manual =
-    '<button class="outline" data-ticket="' +
-    h(t.id) +
-    '">' +
+function ficheTicket(x) {
+  const linked = x.external_ticket && JSON.parse(x.external_ticket),
+    t = openTicket(x.entry_id),
+    dest = data.ticketDestination;
+  if (!linked && !t && x.maturity !== decided) return "";
+  const state = linked ? "done" : t ? ticketState(t) : "none";
+  const head =
+    '<div class="excerpt-title">' +
     icon("link") +
-    (t.status === "claimed" ? "Reprendre" : "Exporter manuellement") +
-    "</button>";
-  const exportButton = (label) =>
-    '<button class="primary" data-export="' +
-    h(t.id) +
-    '"' +
-    (data.ticketDestination ? agentButton() : " disabled") +
-    ">" +
-    icon(label === "Relancer" ? "history" : "link") +
-    label +
-    "</button>";
-  if (state === "queued" || state === "running")
-    return (
-      '<div class="ticket-export"><span class="check-state ' +
-      state +
-      '">' +
-      (state === "running"
-        ? "Export en cours"
-        : waitLabel()) +
-      '</span><div class="check-progress' +
-      (state === "running" ? " on" : "") +
-      '"></div></div>'
-    );
-  if (state === "failed")
-    return (
-      '<div class="ticket-export"><span class="check-state failed">Export en échec</span><p class="agent-comment">' +
+    "Ticket" +
+    (state !== "none"
+      ? '<span class="check-state ' +
+        state +
+        '">' +
+        { done: "Créé", queued: waitLabel(), running: "Création en cours", failed: "Échec" }[state] +
+        "</span>"
+      : "") +
+    "</div>";
+  const link =
+    '<button class="outline" data-ticket-link="' + h(x.entry_id) + '">' + icon("edit") + "Lier un ticket</button>";
+  const where = dest
+    ? '<span class="meta ticket-destination">' +
+      h(dest.tool) +
+      " · " +
+      h(dest.target) +
+      '<button class="button" data-destination="' +
+      h(x.entry_id) +
+      '" aria-label="Modifier la destination des tickets">' +
+      icon("edit", "mini") +
+      "</button></span>"
+    : '<span class="meta">Destination non configurée</span>';
+  let body;
+  if (linked) {
+    const label = linked.tool + " " + linked.ref;
+    body =
+      '<p class="meta">' +
+      (/^https?:\/\//.test(linked.url || "")
+        ? '<a href="' + h(linked.url) + '" target="_blank" rel="noopener noreferrer">' + h(label) + "</a>"
+        : h(label)) +
+      " · " +
+      h(new Date(linked.at).toLocaleDateString("fr-FR")) +
+      "</p>";
+  } else if (state === "failed")
+    body =
+      '<p class="agent-comment">' +
       h(t.export_error) +
       '</p><div class="code-check-foot">' +
-      exportButton("Relancer") +
-      manual +
-      extra +
-      "</div></div>"
-    );
-  if (t.status === "exported") {
-    const label = h(t.external_tool) + " · " + h(t.external_ref);
-    return (
-      '<div class="meta">' +
-      (t.external_url
-        ? '<a target="_blank" rel="noopener noreferrer" href="' +
-          h(t.external_url) +
-          '">' +
-          label +
-          "</a>"
-        : label) +
-      "</div>"
-    );
-  }
-  if (t.status === "claimed" && !sessionStorage.getItem("ticket:" + t.id))
-    return '<div class="meta">Réservé pour un export en cours</div>';
-  return (
-    '<div class="meta ticket-actions">' +
-    (t.status === "ready" ? exportButton("Exporter") : "") +
-    manual +
-    extra +
-    "</div>"
+      where +
+      '<button class="outline" data-export="' +
+      h(t.id) +
+      '"' +
+      agentButton() +
+      ">" +
+      icon("history") +
+      "Relancer</button>" +
+      link +
+      '<button class="button" data-ticket-remove="' +
+      h(t.id) +
+      '">' +
+      icon("close") +
+      "Annuler</button></div>";
+  else if (t)
+    body =
+      '<div class="check-progress' +
+      (state === "running" ? " on" : "") +
+      '"></div><div class="code-check-foot">' +
+      where +
+      "</div>" +
+      (state === "running" ? "" : agentNote());
+  else
+    body =
+      '<div class="code-check-foot">' +
+      where +
+      '<button class="primary" data-ticket-create="' +
+      h(x.entry_id) +
+      '"' +
+      agentButton() +
+      ">" +
+      icon("link") +
+      "Créer le ticket</button>" +
+      link +
+      "</div>" +
+      agentNote();
+  return '<div class="excerpt code-check ticket-zone" data-ticket-entry="' + h(x.entry_id) + '">' + head + body + "</div>";
+}
+// Destination des tickets du projet (arbitr.config.json, partagée par l'équipe).
+// then : action reprise une fois la destination enregistrée.
+let afterDestination = null;
+function destinationModal(then = null, creating = !!then) {
+  afterDestination = then;
+  const dest = data.ticketDestination || data.ticketSuggestion || {};
+  modal(
+    "Destination des tickets",
+    '<div class="form-grid"><label class="field"><span>Outil</span><input id="dest-tool" class="full" value="' +
+      h(dest.tool) +
+      '" placeholder="GitHub Issues, Linear, Jira…"></label><label class="field"><span>Cible</span><input id="dest-target" class="full" value="' +
+      h(dest.target) +
+      '" placeholder="Dépôt, équipe ou projet"></label></div><label class="field"><span>Consignes</span><textarea id="dest-instructions" rows="2">' +
+      h(dest.instructions) +
+      '</textarea></label><label class="field"><span>Outils de l’agent (facultatif)</span><input id="dest-agent-tools" class="full" value="' +
+      h((dest.agentTools || []).join(", ")) +
+      '" placeholder="mcp__linear"></label><div class="actions"><button class="primary" data-act="save-destination">' +
+      icon("save") +
+      (creating ? "Enregistrer et créer le ticket" : "Enregistrer") +
+      "</button></div>",
   );
 }
-function ticketText(t) {
+function ticketText(x) {
   return [
-    t.title,
+    x.title,
     "",
-    t.body,
+    x.body,
     "",
     [
-      t.category,
-      t.maturity,
-      t.priority,
-      parties(t).join(", "),
-      t.scope + (t.scope === "Inclus" ? " · " + t.delivery : ""),
+      x.category,
+      x.maturity,
+      x.priority,
+      parties(x).join(", "),
+      x.scope + (x.scope === "Inclus" ? " · " + x.delivery : ""),
     ]
       .filter(Boolean)
       .join(" · "),
-    t.comment ? "Commentaire : " + t.comment : "",
-    "Source : " + t.source_title + (t.source_url ? " — " + t.source_url : ""),
-    t.quote ? "« " + t.quote + " »" : "",
-    "Arbitr:" + t.id,
+    x.comment ? "Commentaire : " + x.comment : "",
+    "Source : " + x.source_title + (x.source_url ? " — " + x.source_url : ""),
+    x.quote ? "« " + x.quote + " »" : "",
   ]
-    .filter((x) => x !== "")
+    .filter((v) => v !== "")
     .join("\n\n");
 }
-async function manualExport(id) {
-  const t = data.tickets.find((x) => x.id === id);
-  const key = sessionStorage.getItem("ticket:" + id) || crypto.randomUUID();
-  await api("/api/tickets/claim", {
-    id,
-    operation_id: key,
-  });
-  sessionStorage.setItem("ticket:" + id, key);
-  await load();
+// Ticket créé à la main dans l'outil : la fiche garde son lien.
+function linkModal(entryId) {
+  const x = data.entries.find((e) => e.entry_id === entryId),
+    dest = data.ticketDestination || {};
   modal(
-    "Exporter le ticket",
-    '<p>Copie le contenu dans ton outil, puis renseigne la référence du ticket créé. Si le ticket existe déjà, utilise sa référence.</p><label class="field"><span>Contenu à copier</span><textarea rows="7" readonly id="ticket-text">' +
-      h(ticketText(t)) +
-      '</textarea></label><button class="outline" data-act="copy-ticket">Copier le contenu</button><div class="form-grid"><label class="field"><span>Outil</span><input id="ticket-tool" class="full" placeholder="Ex. Linear"></label><label class="field"><span>Référence</span><input id="ticket-ref" class="full" placeholder="Ex. PROD-42"></label></div><label class="field"><span>Lien du ticket (facultatif)</span><input class="full" id="ticket-url" type="url"></label><div class="actions"><button class="primary" data-confirm="' +
-      h(id) +
-      '">Confirmer l’export</button></div>',
+    "Lier un ticket",
+    '<label class="field"><span>Contenu du ticket</span><textarea rows="7" readonly id="ticket-text">' +
+      h(ticketText(x)) +
+      '</textarea></label><button class="outline" data-act="copy-ticket">Copier le contenu</button><div class="form-grid"><label class="field"><span>Outil</span><input id="ticket-tool" class="full" value="' +
+      h(dest.tool) +
+      '" placeholder="Ex. Linear"></label><label class="field"><span>Référence</span><input id="ticket-ref" class="full" placeholder="Ex. PROD-42"></label></div><label class="field"><span>Lien du ticket (facultatif)</span><input class="full" id="ticket-url" type="url"></label><div class="actions"><button class="primary" data-link-save="' +
+      h(entryId) +
+      '">Enregistrer le lien</button></div>',
   );
 }
 // Sources : documents clés en tête, puis une section par catégorie.
@@ -1552,8 +1468,8 @@ function wordText(xml) {
   }
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
-// Journal : révisions des fiches, cartes mises en tickets ou écartées,
-// tickets exportés ; du plus récent au plus ancien.
+// Journal : révisions des fiches, cartes écartées, tickets créés ; du plus
+// récent au plus ancien.
 const fieldNames = {
   title: "Titre",
   body: "Contenu",
@@ -1613,29 +1529,18 @@ function journalEvents() {
         open: 'data-jump="' + h(p.id) + '"',
         live: true,
       });
-  for (const t of data.tickets) {
-    events.push({
-      at: t.created,
-      kind: "ticket",
-      symbol: "link",
-      label: "Ticket créé",
-      title: t.title,
-      details: [],
-      open: t.entry_id ? 'data-entry="' + h(t.entry_id) + '"' : "",
-      live: true,
-    });
+  for (const t of data.tickets)
     if (t.exported_at)
       events.push({
         at: t.exported_at,
         kind: "ticket",
-        symbol: "arrow",
-        label: "Ticket exporté",
+        symbol: "link",
+        label: "Ticket créé",
         title: t.title,
         details: [t.external_tool + " · " + t.external_ref],
-        open: "",
+        open: t.entry_id ? 'data-entry="' + h(t.entry_id) + '"' : "",
         live: true,
       });
-  }
   return events.sort((a, b) => b.at.localeCompare(a.at));
 }
 function journalView() {
@@ -1706,22 +1611,16 @@ function journalView() {
       )
       .join("") || '<p class="empty">Aucune modification pour cette sélection.</p>');
 }
-// Vues regroupées : cartes du wiki, de Tickets et à trancher, en colonnes
+// Vues regroupées : fiches du wiki (avec ou sans ticket) et cartes à trancher, en colonnes
 // selon la maturité, le périmètre ou la livraison.
 let boardSets = ["wiki", "ticket"],
   boardParty = "";
 function boardCards() {
   const cards = [];
   for (const e of data.entries.filter((x) => x.published)) {
-    const t = openTicket(e.entry_id);
-    if (boardSets.includes(t ? "ticket" : "wiki"))
-      cards.push({
-        ...e,
-        kind: t ? "ticket" : "wiki",
-        move: "wiki",
-        key: e.entry_id,
-        open: t && editable(t) ? 'data-ticket-edit="' + h(t.id) + '"' : 'data-entry="' + h(e.entry_id) + '"',
-      });
+    const kind = hasTicket(e) ? "ticket" : "wiki";
+    if (boardSets.includes(kind))
+      cards.push({ ...e, kind, move: "wiki", key: e.entry_id, open: 'data-entry="' + h(e.entry_id) + '"' });
   }
   if (boardSets.includes("pending"))
     for (const p of data.proposals.filter((x) => x.status === "pending"))
@@ -1811,8 +1710,8 @@ function boardView(criterion) {
       .join("") +
     "</div>";
 }
-// Paramètres : listes partagées par l'équipe (arbitr.config.json), nom de
-// l'arbitre sur cette machine, destination des tickets.
+// Paramètres : listes partagées par l'équipe (arbitr.config.json) et nom de
+// l'arbitre sur cette machine. La destination des tickets se règle depuis une fiche.
 const settingLists = [
   ["stakeholders", "Parties prenantes", "users", "Nouvelle partie prenante"],
   ["priorities", "Priorités", "flag", "Nouvelle priorité"],
@@ -1820,7 +1719,6 @@ const settingLists = [
   ["sourceKinds", "Catégories de sources", "source", "Nouvelle catégorie"],
 ];
 function settingsView() {
-  const dest = data.ticketDestination || {};
   const list = ([key, title, symbol, placeholder]) =>
     '<section class="setting"><h2 class="section-title">' +
     icon(symbol) +
@@ -1871,17 +1769,7 @@ function settingsView() {
     h(data.me || "…") +
     " – date » · propre à cette machine</p></section>" +
     settingLists.map(list).join("") +
-    '<section class="setting wide"><h2 class="section-title">' +
-    icon("link") +
-    'Destination des tickets</h2><div class="form-grid"><label class="field"><span>Outil</span><input id="dest-tool" class="full" value="' +
-    h(dest.tool) +
-    '" placeholder="GitHub Issues, Linear, Jira…"></label><label class="field"><span>Cible</span><input id="dest-target" class="full" value="' +
-    h(dest.target) +
-    '" placeholder="Dépôt, équipe ou projet"></label></div><label class="field"><span>Consignes</span><textarea id="dest-instructions" rows="2">' +
-    h(dest.instructions) +
-    '</textarea></label><div class="actions"><button class="outline" data-act="save-destination">' +
-    icon("save") +
-    "Enregistrer</button></div></section></div>";
+    "</div>";
 }
 function modal(title, body) {
   const el = $("#dialog");
@@ -2130,26 +2018,8 @@ async function loadHistory() {
       .join("") +
     "</ol>";
 }
-// Dernier ticket exporté de la fiche (ici ou par un collègue, reçu par git).
-function exportedTicket(x) {
-  const t = x.external_ticket && JSON.parse(x.external_ticket);
-  if (!t) return "";
-  const label = t.tool + " " + t.ref;
-  return (
-    '<p class="chips">' +
-    ticketChip() +
-    '<span class="meta">Exporté : ' +
-    (/^https?:\/\//.test(t.url || "")
-      ? '<a href="' + h(t.url) + '" target="_blank" rel="noopener noreferrer">' + h(label) + "</a>"
-      : h(label)) +
-    " · " +
-    h(new Date(t.at).toLocaleDateString("fr-FR")) +
-    "</span></p>"
-  );
-}
 function entryModal(id) {
-  const x = data.entries.find((r) => r.entry_id === id),
-    t = openTicket(id);
+  const x = data.entries.find((r) => r.entry_id === id);
   modal(
     h(x.title),
     badge(x.category) +
@@ -2163,21 +2033,52 @@ function entryModal(id) {
         : "") +
       codeCheckInfo(x) +
       historyZone(id) +
-      exportedTicket(x) +
-      (t ? '<p class="chips">' + ticketChip() + '<span class="meta">' + h(ticketLabel(t)) + "</span></p>" : "") +
-      '<div class="actions">' +
-      (t
-        ? editable(t)
-          ? '<button class="outline" data-ticket-edit="' + h(t.id) + '">' + icon("link") + "Modifier le ticket</button>"
-          : ""
-        : '<button class="outline" data-ticket-create="' + h(id) + '">' + icon("link") + "Créer un ticket</button>") +
-      '<button class="outline" data-revise="' +
+      ficheTicket(x) +
+      '<div class="actions"><button class="outline" data-revise="' +
       h(id) +
       '">' +
       icon("edit") +
       "Proposer une mise à jour</button></div>",
   );
   loadHistory();
+}
+async function createTicket(entry) {
+  await api("/api/tickets/create", { entry });
+  await load();
+  entryModal(entry);
+  toast("Création du ticket demandée.");
+  poll(1500);
+}
+// Sortie de la pile : wiki, wiki + ticket ou écartée ; « pending » garde le brouillon.
+async function reviewCard(kind) {
+  const x = current(data.proposals.find((p) => p.id === selected));
+  await api("/api/review", {
+    ...x,
+    stakeholders: parties(x),
+    status: { wiki: "approved", ticket: "approved" }[kind] || kind,
+    wiki: kind === "pending" ? !!x.wiki : kind === "wiki" || kind === "ticket",
+    ticket: kind === "pending" ? !!x.ticket : kind === "ticket",
+  });
+  if ($("#dialog").open) closeModal();
+  let play = () => {};
+  if (kind !== "pending") {
+    const remaining = data.proposals.filter((p) => p.source === x.source && p.status === "pending" && matches(p));
+    const i = remaining.findIndex((p) => p.id === x.id);
+    selected = remaining[i + 1]?.id || remaining[i - 1]?.id || "";
+    play = leaveCard();
+  }
+  drafts.delete(x.id);
+  await load();
+  play();
+  toast(
+    {
+      wiki: "Carte publiée dans le wiki.",
+      ticket: "Carte publiée dans le wiki ; création du ticket demandée.",
+      pending: "Brouillon enregistré.",
+      rejected: "Carte écartée.",
+    }[kind],
+  );
+  if (kind === "ticket") poll(1500);
 }
 function changeDraft(key, value) {
   drafts.set(selected, { ...drafts.get(selected), [key]: value });
@@ -2244,24 +2145,21 @@ document.addEventListener("click", async (e) => {
   }
   if (busy) return;
   try {
-    if (d.ticket) {
-      busy = true;
-      await manualExport(d.ticket);
+    if (d.ticketLink) {
+      linkModal(d.ticketLink);
       return;
     }
-    if (d.confirm) {
+    if (d.linkSave) {
       busy = true;
-      await api("/api/tickets/confirm", {
-        id: d.confirm,
-        operation_id: sessionStorage.getItem("ticket:" + d.confirm),
+      await api("/api/tickets/link", {
+        entry: d.linkSave,
         tool: $("#ticket-tool").value,
         reference: $("#ticket-ref").value,
         url: $("#ticket-url").value,
       });
-      sessionStorage.removeItem("ticket:" + d.confirm);
       await load();
-      closeModal();
-      toast("Référence du ticket enregistrée.");
+      entryModal(d.linkSave);
+      toast("Lien du ticket enregistré.");
       return;
     }
     if (d.act === "copy-ticket") {
@@ -2280,17 +2178,13 @@ document.addEventListener("click", async (e) => {
       toast("Texte sélectionné. Copie-le avec ⌘C ou Ctrl+C.");
       return;
     }
-    if (d.export !== undefined || d.exportAll !== undefined) {
+    if (d.export) {
       busy = true;
-      const ids =
-        d.export !== undefined
-          ? [d.export]
-          : data.tickets
-              .filter((x) => ["ready", "failed"].includes(ticketState(x)))
-              .map((x) => x.id);
-      const r = await api("/api/tickets/export", { ids });
+      const entry = data.tickets.find((x) => x.id === d.export)?.entry_id;
+      await api("/api/tickets/export", { ids: [d.export] });
       await load();
-      toast(r.queued > 1 ? r.queued + " exports demandés." : "Export demandé.");
+      if (entry) entryModal(entry);
+      toast("Création du ticket relancée.");
       poll(1500);
       return;
     }
@@ -2405,41 +2299,28 @@ document.addEventListener("click", async (e) => {
       toast("Mise à jour soumise à l’arbitrage.");
       return;
     }
-    if (d.ticketEdit) {
-      ticketModal(d.ticketEdit);
-      return;
-    }
-    if (d.ticketSave) {
-      busy = true;
-      const x = data.tickets.find((r) => r.id === d.ticketSave);
-      const r = await api("/api/wiki/update", {
-        entry: x.entry_id,
-        base_rev: x.entry_rev,
-        changes: {
-          ...revised(),
-          ...readProps($("#dialog form.props")),
-          comment: $("#ticket-comment").value,
-        },
-      });
-      await load();
-      closeModal();
-      toast(r.rev > x.entry_rev ? "Ticket enregistré : révision " + r.rev + " de la fiche." : "Aucune modification.");
-      return;
-    }
     if (d.ticketRemove) {
       busy = true;
+      const entry = data.tickets.find((x) => x.id === d.ticketRemove)?.entry_id;
       await api("/api/tickets/remove", { id: d.ticketRemove });
       await load();
-      closeModal();
-      toast("Ticket retiré. La fiche reste dans le wiki.");
+      if (entry) entryModal(entry);
+      toast("Création du ticket annulée.");
+      return;
+    }
+    if (d.destination) {
+      const entry = d.destination;
+      destinationModal(() => entryModal(entry), false);
       return;
     }
     if (d.ticketCreate) {
+      const entry = d.ticketCreate;
+      if (!data.ticketDestination) {
+        destinationModal(() => createTicket(entry));
+        return;
+      }
       busy = true;
-      await api("/api/tickets/create", { entry: d.ticketCreate });
-      await load();
-      entryModal(d.ticketCreate);
-      toast("Ticket créé.");
+      await createTicket(entry);
       return;
     }
     if (d.journal !== undefined) {
@@ -2468,37 +2349,14 @@ document.addEventListener("click", async (e) => {
       return;
     }
     if (d.review) {
+      // Ticket sans destination : la destination d'abord, puis la carte sort.
+      if (d.review === "ticket" && !data.ticketDestination) {
+        destinationModal(() => reviewCard("ticket"));
+        return;
+      }
       busy = true;
       t.disabled = true;
-      const x = current(data.proposals.find((p) => p.id === selected));
-      // Sortie de la pile : wiki, tickets ou écartée ; « pending » garde le brouillon.
-      await api("/api/review", {
-        ...x,
-        stakeholders: parties(x),
-        status: { wiki: "approved", ticket: "approved" }[d.review] || d.review,
-        wiki: d.review === "pending" ? !!x.wiki : d.review === "wiki" || d.review === "ticket",
-        ticket: d.review === "pending" ? !!x.ticket : d.review === "ticket",
-      });
-      let play = () => {};
-      if (d.review !== "pending") {
-        const remaining = data.proposals.filter(
-          (p) => p.source === x.source && p.status === "pending" && matches(p),
-        );
-        const i = remaining.findIndex((p) => p.id === x.id);
-        selected = remaining[i + 1]?.id || remaining[i - 1]?.id || "";
-        play = leaveCard();
-      }
-      drafts.delete(x.id);
-      await load();
-      play();
-      toast(
-        {
-          wiki: "Carte publiée dans le wiki.",
-          ticket: "Carte publiée dans le wiki, avec un ticket.",
-          pending: "Brouillon enregistré.",
-          rejected: "Carte écartée.",
-        }[d.review],
-      );
+      await reviewCard(d.review);
       return;
     }
     switch (d.act) {
@@ -2622,12 +2480,11 @@ document.addEventListener("click", async (e) => {
           comment: $("#fiche-comment").value,
           source: source ? { id: source } : undefined,
           quote: source ? $("#fiche-quote textarea").value.trim() : "",
-          ticket: !!d.ticket,
         });
         await load();
         closeModal();
-        entryModal(data.entries.find((x) => x.entry_id === r.entry).entry_id);
-        toast(d.ticket ? "Fiche publiée dans le wiki, avec un ticket." : "Fiche publiée dans le wiki.");
+        entryModal(r.entry);
+        toast("Fiche publiée dans le wiki.");
         break;
       }
       case "save-me":
@@ -2642,10 +2499,16 @@ document.addEventListener("click", async (e) => {
           tool: $("#dest-tool").value,
           target: $("#dest-target").value,
           instructions: $("#dest-instructions").value,
-          agent_tools: data.ticketDestination?.agentTools,
+          agent_tools: $("#dest-agent-tools")
+            .value.split(/[,\s]+/)
+            .filter(Boolean),
         });
         await load();
+        const then = afterDestination;
+        afterDestination = null;
         toast("Destination enregistrée.");
+        if (then) await then();
+        else closeModal();
         break;
       }
       case "apply-edit": {
@@ -2975,6 +2838,15 @@ async function refresh() {
       if (byId.has(p.id))
         for (const k of liveFields) p[k] = byId.get(p.id)[k];
     data.project = d.project;
+    // Ticket d'une fiche ouverte : création suivie en direct.
+    const zone = $("#dialog .ticket-zone");
+    if (zone) {
+      data.tickets = d.tickets;
+      const fresh = new Map(d.entries.map((e) => [e.entry_id, e]));
+      for (const e of data.entries) if (fresh.has(e.entry_id)) e.external_ticket = fresh.get(e.entry_id).external_ticket;
+      const x = data.entries.find((e) => e.entry_id === zone.dataset.ticketEntry);
+      if (x) zone.outerHTML = ficheTicket(x);
+    }
     const shown = data.proposals.find((p) => p.id === selected);
     if (shown) {
       const code = $("#detail .code-check"),
@@ -3020,7 +2892,7 @@ function poll(delay) {
     delay ??
       (data?.proposals.some(checkInFlight) ||
       data?.proposals.some(aiInFlight) ||
-      data?.tickets.some(exportInFlight) ||
+      data?.tickets.some((t) => t.status !== "exported" && !t.export_error) ||
       data?.source_jobs.some(jobInFlight)
         ? 2500
         : 8000),

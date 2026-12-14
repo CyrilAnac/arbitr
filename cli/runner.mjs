@@ -603,7 +603,7 @@ export function startRunner({ tool, repo, agent = "claude", model, name, log }) 
         throw new Error(
           "Aucun outil connu pour créer des tickets dans « " +
             destination.tool +
-            " » : renseigner tickets.agentTools dans arbitr.config.json.",
+            " » : outils de l'agent à renseigner dans la destination des tickets (tickets.agentTools).",
         );
       const answer = await ask(exportPrompt(job, destination), {
         repo,

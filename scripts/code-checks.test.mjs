@@ -82,7 +82,7 @@ test("vérification indépendante du wiki et des tickets, résultats MCP isolés
       await call("/api/review", {
         ...item,
             wiki: true,
-        ticket: true,
+        ticket: false,
         check_code: true,
         status: "approved",
       });

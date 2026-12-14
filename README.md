@@ -50,7 +50,7 @@ Tant que le travail n’est pas terminé, la source apparaît sous « En cours �
 ## Propriétés d’une carte
 
 - **Type** : règle métier, décision métier, glossaire ou question.
-- **Maturité** : réflexion, décidé, prêt à implémenter.
+- **Maturité** : réflexion, décidé, implémenté. Un ticket se crée depuis une fiche « Décidé ».
 - **Priorité** : P1, P2, P3 par défaut.
 - **Parties prenantes** : une ou plusieurs.
 - **Périmètre** : inclus, non inclus ou à préciser.
@@ -63,16 +63,14 @@ Les priorités, livraisons, parties prenantes et catégories de sources se règl
 **Arbitrage** montre le backlog : une pile par source qui a encore des cartes à trancher. Dans une pile, les cartes s’empilent ; les flèches du clavier passent d’une carte à l’autre. Pour chaque carte : vérifier l’extrait, modifier si besoin le contenu et le type, régler les propriétés, puis choisir la sortie. « Enregistrer » garde un brouillon. Une pile disparaît du backlog quand toutes ses cartes sont traitées ; elle reste consultable depuis Sources.
 
 - **Wiki** : la carte devient une fiche, ou une nouvelle révision d’une fiche existante.
-- **Wiki + ticket** : la même chose, avec un ticket pour l’implémenter.
+- **Wiki + ticket** : la même chose, et la création du ticket est demandée aussitôt (carte « Décidé » seulement).
 - **Écarter**.
 
-Un ticket part toujours d’une fiche du wiki, et une fiche a au plus un ticket ouvert. On en crée aussi depuis une fiche (« Créer un ticket ») ou à la création d’une fiche. Tant qu’il n’est pas exporté, le ticket montre la version courante de sa fiche ; une fois exporté, il garde la version envoyée.
-
-**Tickets** sépare les tickets « Prêt à implémenter », prêts à exporter, de ceux à retravailler. Retravailler un ticket, c’est modifier sa fiche : chaque enregistrement en fait une nouvelle révision. « Retirer le ticket » laisse la fiche dans le wiki. Seul un ticket prêt s’exporte.
+Un ticket part toujours d’une fiche du wiki « Décidé », et une fiche a au plus un ticket. Dans la fiche, le bloc « Ticket » montre la destination des tickets du projet, « Créer le ticket » (création par le runner, voir plus bas) et « Lier un ticket » (ticket créé à la main : copier le contenu, puis saisir l’outil, la référence et le lien). Une fois le ticket créé, la fiche garde son lien. En cas d’échec, la raison s’affiche, avec « Relancer », « Lier un ticket » ou « Annuler ».
 
 Depuis le **Wiki**, une fiche peut être révisée ; la version publiée reste en place pendant l’arbitrage. « Nouvelle fiche » publie directement une fiche, rattachée à une source existante (extrait facultatif, vérifié dans la source) ou à la source du jour « Arbitrage <nom> – <date> », qui regroupe les fiches créées ce jour-là. Le nom de l’arbitre vient de `git config user.name` et se change dans Paramètres, pour cette machine seulement.
 
-**Sources** regroupe les documents clés, puis les sources par catégorie. **Journal** liste les révisions des fiches, avec ce qui a changé d’une révision à l’autre, les cartes écartées, et les tickets créés et exportés.
+**Sources** regroupe les documents clés, puis les sources par catégorie. **Journal** liste les révisions des fiches, avec ce qui a changé d’une révision à l’autre, les cartes écartées, et les tickets créés.
 
 Les **vues** Maturité, Périmètre et Livraison rangent en colonnes les fiches du wiki (avec ou sans ticket), et en option les cartes à trancher. Elles se filtrent par partie prenante. Les cartes y sont triées par priorité. Déplacer une carte vers une autre colonne change sa propriété (glisser-déposer, ou Alt+← / Alt+→) ; pour une fiche du wiki, c’est une nouvelle révision, et une mise à jour en attente sur cette fiche suit le changement.
 
@@ -137,23 +135,23 @@ La destination des tickets est fixée une fois pour le projet, dans `arbitr.conf
 }
 ```
 
-Tant qu’elle n’est pas configurée, l’agent ne peut pas exporter : il demande où envoyer les tickets, en proposant les issues du dépôt git d’origine s’il est sur GitHub ou GitLab, vérifie qu’il y a accès, puis l’enregistre (`set_ticket_destination`). On peut aussi l’écrire à la main. Elle se règle aussi dans Paramètres. Créer un ticket reste possible sans destination ; il attend dans « Tickets ».
+Elle se règle depuis une fiche : au premier « Créer le ticket » (ou « Wiki + ticket »), arbitr la demande, pré-remplie avec les issues du dépôt git d’origine s’il est sur GitHub ou GitLab ; ensuite, elle s’affiche dans le bloc « Ticket » de chaque fiche, avec un bouton pour la modifier. Un agent peut aussi l’enregistrer (`set_ticket_destination`), après avoir demandé où envoyer les tickets et vérifié son accès. On peut aussi l’écrire à la main.
 
 ### Export en un clic
 
-Le bouton « Exporter » d’un ticket (ou « Tout exporter ») le met en file. Le serveur arbitr local lance alors l’agent configuré (`claude -p`) dans le dépôt, avec la destination, ses consignes et le marqueur du ticket. L’agent cherche d’abord le marqueur dans la destination pour ne pas créer de doublon, puis crée le ticket. arbitr enregistre la référence et le lien. En cas d’échec, la raison s’affiche sur le ticket, avec « Relancer ».
+« Créer le ticket » met la demande en file. Le serveur arbitr local lance alors l’agent configuré (`claude -p`) dans le dépôt, avec la destination, ses consignes et le marqueur du ticket. L’agent cherche d’abord le marqueur dans la destination pour ne pas créer de doublon, puis crée le ticket. arbitr enregistre la référence et le lien. En cas d’échec, la raison s’affiche sur le ticket, avec « Relancer ».
 
 L’agent n’a accès qu’aux outils de la destination :
 
 - **GitHub Issues** : `gh issue list/view/create`, `gh search issues`, `gh label list`, avec l’authentification `gh` de la machine. arbitr relit ensuite le ticket avec `gh` pour vérifier qu’il porte le marqueur.
 - **GitLab Issues** : la même chose avec `glab`.
-- **Autre outil** : les outils listés dans `tickets.agentTools`, par exemple `["mcp__linear"]` pour un serveur MCP Linear configuré dans Claude Code, ou `["Bash(jira issue create *)", "Bash(jira issue list *)"]`. Sans eux, l’export échoue sans lancer l’agent.
+- **Autre outil** : les outils listés dans `tickets.agentTools` (« Outils de l’agent » dans la destination), par exemple `["mcp__linear"]` pour un serveur MCP Linear configuré dans Claude Code, ou `["Bash(jira issue create *)", "Bash(jira issue list *)"]`. Sans eux, l’export échoue sans lancer l’agent.
 
 ### Export par l’agent
 
-Avec un agent connecté à arbitr et au connecteur de l’outil : « Exporte les tickets prêts. » L’agent réserve chaque ticket, cherche son marqueur stable (`Arbitr:ID`) dans la destination, le crée si besoin en suivant les consignes, puis enregistre la référence et le lien dans arbitr. Les réservations expirent après 15 minutes.
+Avec un agent connecté à arbitr et au connecteur de l’outil : « Crée les tickets demandés. » L’agent reprend les demandes qui ne sont pas encore traitées, réserve chaque ticket, cherche son marqueur stable (`Arbitr:ID`) dans la destination, le crée si besoin en suivant les consignes, puis enregistre la référence et le lien dans arbitr. Les réservations expirent après 15 minutes.
 
-Pour un transfert manuel, ouvrir « Tickets », copier le contenu, créer le ticket puis saisir sa référence. L’historique conserve le contenu validé au moment de la demande d’export.
+Le ticket créé garde le contenu de la fiche au moment de sa création.
 
 ## Développement
 

@@ -227,37 +227,34 @@ test("la destination des tickets vit dans arbitr.config.json", async (t) => {
   assert.equal((await r.state()).ticketDestination.target, "acme/autre");
 });
 
-test("export en un clic : file, réservation, échec, relance, confirmation", async (t) => {
+test("export en un clic : fiche « Décidé », file, réservation, échec, relance, confirmation", async (t) => {
   const { exportTools } = await import("../cli/runner.mjs");
   const r = await setup(t);
-  const a = await r.submit("Export CSV", "On prévoit un export CSV.");
-  await r.approve(a, { ticket: true, maturity: "Prêt à implémenter" });
-  const b = await r.submit("Relance par mail", "Une relance part après 7 jours.");
-  await r.approve(b, { ticket: true });
-  const ticketOf = async (card) => (await r.state()).tickets.find((x) => x.title === card.title);
-  const A = (await ticketOf(a)).id,
-    B = (await ticketOf(b)).id;
   const post = async (path, body) => {
     const res = await r.p.call(path, body);
     return { status: res.status, body: await res.json() };
   };
-  // Un ticket à retravailler ne part pas ; il se retravaille dans sa fiche.
+  const a = await r.submit("Export CSV", "On prévoit un export CSV.");
+  // Sans destination, pas de ticket.
+  const early = await post("/api/review", { ...a, status: "approved", wiki: true, ticket: true, maturity: "Décidé" });
+  assert.equal(early.status, 409);
+  assert.match(early.body.error, /Destination des tickets/);
   await r.p.tool("set_ticket_destination", { tool: "GitHub Issues", target: "acme/portail-client" });
-  assert.equal((await post("/api/tickets/export", { ids: [B] })).status, 409);
-  const rework = (await r.state()).tickets.find((x) => x.id === B);
-  assert.equal(rework.maturity, "Réflexion");
-  const ripen = (base_rev) =>
-    post("/api/wiki/update", { entry: rework.entry_id, base_rev, changes: { maturity: "Prêt à implémenter" } });
-  assert.equal((await ripen(rework.entry_rev + 1)).status, 409);
-  assert.equal((await ripen(rework.entry_rev)).status, 200);
-  assert.equal((await r.state()).tickets.find((x) => x.id === B).maturity, "Prêt à implémenter");
-  writeFileSync(
-    join(r.root, "arbitr.config.json"),
-    JSON.stringify({ ...JSON.parse(readFileSync(join(r.root, "arbitr.config.json"), "utf8")), tickets: undefined }),
-  );
-  // Sans destination, rien ne part.
-  assert.equal((await post("/api/tickets/export", { ids: [A] })).status, 409);
-  await r.p.tool("set_ticket_destination", { tool: "GitHub Issues", target: "acme/portail-client" });
+  await r.approve(a, { ticket: true, maturity: "Décidé" });
+  const b = await r.submit("Relance par mail", "Une relance part après 7 jours.");
+  await r.approve(b);
+  // Une fiche en réflexion n'a pas de ticket ; décidée, elle en demande un.
+  const fiche = (await r.state()).entries.find((e) => e.title === b.title);
+  assert.equal((await post("/api/tickets/create", { entry: fiche.entry_id })).status, 409);
+  const decide = (base_rev) =>
+    post("/api/wiki/update", { entry: fiche.entry_id, base_rev, changes: { maturity: "Décidé" } });
+  assert.equal((await decide(fiche.entry_rev + 1)).status, 409);
+  assert.equal((await decide(fiche.entry_rev)).status, 200);
+  assert.equal((await post("/api/tickets/create", { entry: fiche.entry_id })).status, 200);
+  const ticketOf = async (card) => (await r.state()).tickets.find((x) => x.title === card.title);
+  const A = (await ticketOf(a)).id,
+    B = (await ticketOf(b)).id;
+
   assert.deepEqual(exportTools({ tool: "GitHub Issues" }).length, 5);
   assert.deepEqual(exportTools({ tool: "Linear", agentTools: ["mcp__linear"] }), ["mcp__linear"]);
   await assert.rejects(
@@ -265,9 +262,8 @@ test("export en un clic : file, réservation, échec, relance, confirmation", as
     /agent_tools/,
   );
 
-  assert.deepEqual((await post("/api/tickets/export", { ids: [A, B] })).body, { queued: 2 });
-  // Les tickets en file ne sont plus proposés à un agent interactif.
-  assert.deepEqual((await r.p.tool("list_ready_tickets", {})).tickets, []);
+  // Demandés : proposés au runner, et à un agent interactif tant qu'ils ne sont pas réservés.
+  assert.deepEqual((await r.p.tool("list_ready_tickets", {})).tickets.map((x) => x.id), [A, B]);
   const first = await r.p.tool("claim_next_ticket_export", { operation_id: "op-1", runner: "test" });
   assert.equal(first.job.id, A);
   assert.equal(first.job.marker, "Arbitr:" + A);
@@ -277,8 +273,9 @@ test("export en un clic : file, réservation, échec, relance, confirmation", as
   assert.equal((await r.p.tool("claim_next_ticket_export", { operation_id: "op-3" })).job, null);
   let tickets = (await r.state()).tickets;
   assert.deepEqual(tickets.map((x) => x.status), ["claimed", "claimed"]);
+  assert.deepEqual((await r.p.tool("list_ready_tickets", {})).tickets, []);
 
-  // Échec : le ticket reste prêt, avec l'erreur, et n'est pas repris seul.
+  // Échec : la demande reste, avec l'erreur, et n'est pas reprise seule.
   await r.p.tool("fail_ticket_export", { id: A, operation_id: "op-1", error: "Accès refusé." });
   tickets = (await r.state()).tickets;
   assert.equal(tickets[0].status, "ready");
@@ -290,7 +287,7 @@ test("export en un clic : file, réservation, échec, relance, confirmation", as
   const again = await r.p.tool("claim_next_ticket_export", { operation_id: "op-5" });
   assert.equal(again.job.id, A);
 
-  // Confirmation par le runner.
+  // Confirmation par le runner : la fiche garde le lien.
   await r.p.tool("confirm_ticket_export", {
     id: B,
     operation_id: "op-2",
@@ -301,8 +298,10 @@ test("export en un clic : file, réservation, échec, relance, confirmation", as
   const done = (await r.state()).tickets.find((x) => x.id === B);
   assert.equal(done.status, "exported");
   assert.equal(done.export_requested, null);
-  // Un ticket exporté ne repart pas.
+  assert.equal(JSON.parse((await r.state()).entries.find((e) => e.entry_id === fiche.entry_id).external_ticket).ref, "#12");
+  // Un ticket créé ne repart pas, et la fiche n'en demande pas d'autre.
   assert.equal((await post("/api/tickets/export", { ids: [B] })).status, 409);
+  assert.equal((await post("/api/tickets/create", { entry: fiche.entry_id })).status, 409);
 });
 
 test("documents clés et commentaire IA", async (t) => {
@@ -466,8 +465,9 @@ test("historique d'une fiche lu dans git ; ticket exporté écrit dans la fiche"
     git("add", "-A");
     git("-c", "user.name=" + author, "-c", "user.email=test@example.org", "commit", "-q", "-m", "Wiki");
   };
+  await r.p.tool("set_ticket_destination", { tool: "GitHub Issues", target: "acme/portail-client" });
   const card = await r.submit("Clôture d'un dossier", "Seul le responsable clôture.");
-  await r.approve(card, { ticket: true, maturity: "Prêt à implémenter" });
+  await r.approve(card, { ticket: true, maturity: "Décidé" });
   await r.sync();
   commit("Alice");
   const update = async (changes) => {
@@ -503,8 +503,7 @@ test("historique d'une fiche lu dans git ; ticket exporté écrit dans la fiche"
   );
   assert.equal(h.revisions[0].body, "Seul le responsable clôture un dossier.");
 
-  // Ticket exporté : sa référence est écrite dans la fiche, sans nouvelle révision.
-  await r.p.tool("set_ticket_destination", { tool: "GitHub Issues", target: "acme/portail-client" });
+  // Ticket créé : sa référence est écrite dans la fiche, sans nouvelle révision.
   const [ticket] = (await r.state()).tickets;
   await r.p.tool("claim_ticket_export", { id: ticket.id, operation_id: "op-1" });
   await r.p.tool("confirm_ticket_export", {
