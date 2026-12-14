@@ -1,5 +1,6 @@
 // Outils communs de l'interface : DOM, échappement, icônes, propriétés des cartes, petits composants.
 import { maturities, questionRef as questionNumber, reflection, scopes, stakeholdersOf, takes, undecided, wikiRef } from "/shared/model.js";
+import { markdown, plainText } from "/shared/markdown.js";
 import { data } from "./state.js";
 
 export const $ = (s) => document.querySelector(s);
@@ -11,6 +12,10 @@ export const h = (v) =>
         c
       ],
   );
+// Texte libre (contenu d'une carte, commentaire, question, source) : markdown
+// léger mis en forme, ou sur une ligne sans marques pour un aperçu.
+export const rich = (text, cls = "") => '<div class="md' + (cls ? " " + cls : "") + '">' + markdown(text) + "</div>";
+export const plain = (text) => h(plainText(text));
 const paths = {
   inbox: "M3 13 6 5h12l3 8v6H3z M3 13h5l2 3h4l2-3h5",
   book: "M12 6c-3-2-6-2-9-1v14c3-1 6-1 9 1 3-2 6-2 9-1V5c-3-1-6-1-9 1Zm0 0v14",

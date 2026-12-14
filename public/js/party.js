@@ -2,7 +2,7 @@
 // document à lui envoyer, pour tous les points affichés ou ceux qu'on coche.
 import { partyItems } from "/shared/model.js";
 import { onAct, onAction } from "./actions.js";
-import { $, count, ficheRef, h, hero, icon, opts, parties, priorityRank, questionRef, tagsOf } from "./base.js";
+import { $, count, ficheRef, h, hero, icon, opts, parties, plain, priorityRank, questionRef, tagsOf } from "./base.js";
 import { api, main, toast } from "./core.js";
 import { who } from "./questions.js";
 import { findBox } from "./review.js";
@@ -95,7 +95,7 @@ function cell(r, key) {
         : '<button class="row-title" data-question-sheet="' + h(r.id) + '">') +
       h(r.title) +
       "</button>" +
-      (r.body ? '<span class="row-sub">' + h(r.body) + "</span>" : "")
+      (r.body ? '<span class="row-sub">' + plain(r.body) + "</span>" : "")
     );
   if (key === "fiche") {
     if (r.kind === "fiche") return r.asked ? count(r.asked, "question", "questions") : dash;

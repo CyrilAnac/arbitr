@@ -2,7 +2,7 @@
 import { decided } from "/shared/model.js";
 import { onAct, onAction } from "./actions.js";
 import { codeCheckInfo } from "./agents.js";
-import { $, badge, cats, chips, ficheRef, h, icon, isReflection, propsEditor, questionRef, readProps, refTag, select, tagEditor, tagsOf } from "./base.js";
+import { $, badge, cats, chips, ficheRef, h, icon, isReflection, propsEditor, questionRef, readProps, refTag, rich, select, tagEditor, tagsOf } from "./base.js";
 import { commentDrafts, commentThread, entryComments } from "./comments.js";
 import { api, load, openDeck, toast } from "./core.js";
 import { closeModal, modal, warn } from "./dialog.js";
@@ -96,9 +96,8 @@ async function loadHistory() {
           (v.archived_at ? archivedNote(v) : "") +
           "<strong>" +
           h(v.title) +
-          "</strong><p>" +
-          h(v.body) +
-          "</p>" +
+          "</strong>" +
+          rich(v.body) +
           chips(v) +
           "</div></details></li>"
         );
@@ -177,9 +176,7 @@ export function showSheet() {
     '</button></div><div class="sheet-body modal-body">' +
     badge(x.category) +
     (archived ? archivedNote(x) : "") +
-    '<p class="section-title">' +
-    h(x.body) +
-    "</p>" +
+    rich(x.body, "sheet-text") +
     chips(x, archived ? [] : ["tags"]) +
     (archived
       ? ""

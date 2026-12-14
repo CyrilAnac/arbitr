@@ -1,7 +1,7 @@
 // Questions : liste, piles par destinataire, réponse, réponse proposée.
 import { onAct, onAction } from "./actions.js";
 import { hypothesisInfo, proposedAnswerInfo, waitLabel } from "./agents.js";
-import { $, count, ficheRef, h, hero, icon, isReflection, priorityRank, questionRef, refTag } from "./base.js";
+import { $, count, ficheRef, h, hero, icon, isReflection, plain, priorityRank, questionRef, refTag, rich } from "./base.js";
 import { api, go, load, main, sourceName, toast } from "./core.js";
 import { closeModal, modal } from "./dialog.js";
 import { poll } from "./refresh.js";
@@ -122,7 +122,7 @@ export function questionsView() {
                   refTag(questionRef(q)) +
                   h(q.title) +
                   "</h3>" +
-                  (q.body ? "<p>" + h(q.body) + "</p>" : "") +
+                  (q.body ? "<p>" + plain(q.body) + "</p>" : "") +
                   questionChips(q) +
                   "</button>",
               )
@@ -142,7 +142,7 @@ export function questionsView() {
             refTag(questionRef(q)) +
             h(q.title) +
             "</h3>" +
-            (q.status === "answered" ? '<p class="answer">' + h(q.answer) + "</p>" : q.body ? "<p>" + h(q.body) + "</p>" : "") +
+            (q.status === "answered" ? rich(q.answer, "answer") : q.body ? "<p>" + plain(q.body) + "</p>" : "") +
             questionChips(q) +
             '<div class="meta">' +
             (q.status === "answered"
@@ -284,9 +284,9 @@ export function questionPanel(q) {
   return (
     questionChips(q) +
     (q.status === "answered"
-      ? '<p class="answer">' + h(q.answer) + '</p><p class="meta">' + answerState(q) + "</p>"
+      ? rich(q.answer, "answer") + '<p class="meta">' + answerState(q) + "</p>"
       : '<p class="meta">Classée sans suite <button class="outline" data-question-reopen="' + h(q.id) + '">' + icon("history") + "Rouvrir</button></p>") +
-    (q.body ? '<p class="summary">' + h(q.body) + "</p>" : "") +
+    (q.body ? rich(q.body, "summary") : "") +
     ficheLink(q)
   );
 }
@@ -324,7 +324,7 @@ function questionBody(q, withTitle = true) {
     icon("edit") +
     "Modifier</button></div>" +
     (withTitle ? '<h2 class="detail-title">' + refTag(questionRef(q)) + h(q.title).replace(/ ([?!:;»€%])/g, "&nbsp;$1") + "</h2>" : "") +
-    (q.body ? '<p class="summary">' + h(q.body) + "</p>" : "") +
+    (q.body ? rich(q.body, "summary") : "") +
     ficheLink(q) +
     (q.source ? excerpt(q) : "") +
     proposedAnswerInfo(q) +

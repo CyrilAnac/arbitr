@@ -2,7 +2,7 @@
 import { decided } from "/shared/model.js";
 import { onAct, onAction } from "./actions.js";
 import { aiReviewInfo, codeCheckInfo } from "./agents.js";
-import { $, badge, cardState, chips, count, ficheRef, h, hero, icon, isReflection, parties, propsEditor, refTag, statuses, tagsOf } from "./base.js";
+import { $, badge, cardState, chips, count, ficheRef, h, hero, icon, isReflection, parties, propsEditor, refTag, rich, statuses, tagsOf } from "./base.js";
 import { commentThread, entryComments } from "./comments.js";
 import { api, drafts, isNew, load, main, newBadge, openDeck, sourceName, toast } from "./core.js";
 import { closeModal, modal } from "./dialog.js";
@@ -281,9 +281,8 @@ function comparison(x) {
     icon("history") +
     "Fiche actuellement publiée</div><p><strong>" +
     h(old.title) +
-    "</strong></p><p>" +
-    h(old.body) +
-    "</p>" +
+    "</strong></p>" +
+    rich(old.body) +
     badge(old.category) +
     chips(old) +
     "</div>"
@@ -314,9 +313,8 @@ function detail(original, n, total) {
     '</div><h2 class="detail-title">' +
     refTag(ficheRef(x)) +
     h(x.title) +
-    '</h2><p class="summary">' +
-    h(x.body) +
-    "</p>" +
+    "</h2>" +
+    rich(x.body, "summary") +
     comparison(x) +
     excerpt(x) +
     (x.status !== "rejected" ? codeCheckInfo(x) + aiReviewInfo(x) : "") +

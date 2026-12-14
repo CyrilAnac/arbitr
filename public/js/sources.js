@@ -1,7 +1,7 @@
 // Sources : documents déposés, travaux de transcription et d'analyse, lecture des fichiers.
 import { onAct, onAction } from "./actions.js";
 import { agentButton, agentNote, runnerOnline, waitLabel } from "./agents.js";
-import { $, cardState, count, h, hero, icon, opts, statuses, withValue } from "./base.js";
+import { $, cardState, count, h, hero, icon, opts, rich, statuses, withValue } from "./base.js";
 import { api, isNew, load, main, newBadge, runState, toast } from "./core.js";
 import { closeModal, modal } from "./dialog.js";
 import { findBox } from "./review.js";
@@ -252,9 +252,10 @@ async function sourceModal(id) {
   const s = await api(
     "/api/source?id=" + encodeURIComponent(id),
   );
+  const cards = data.proposals.filter((x) => x.source === id);
   modal(
     h(s.title),
-    '<div class="source-actions"><button class="' +
+    '<div class="source-page"><div class="source-side"><div class="source-actions"><button class="' +
       (s.key_document ? "primary" : "outline") +
       '" aria-pressed="' +
       !!s.key_document +
@@ -285,27 +286,29 @@ async function sourceModal(id) {
           '" target="_blank" rel="noopener noreferrer">Ouvrir la source originale</a>'
         : "") +
       "</div>" +
-      '<div class="label">' +
-      (s.key_document ? "Document" : "Transcription") +
-      "</div><pre>" +
-      h(s.transcript) +
-      "</pre>" +
-      (data.proposals.some((x) => x.source === id)
-        ? '<h3 class="section-title">Propositions</h3>'
+      (cards.length
+        ? '<h3 class="section-title">Propositions <span class="count">' +
+          cards.length +
+          "</span></h3>" +
+          cards
+            .map(
+              (x) =>
+                '<button class="project-row" data-jump="' +
+                x.id +
+                '">' +
+                h(x.title) +
+                '<span class="meta">' +
+                statuses[cardState(x)] +
+                "</span></button>",
+            )
+            .join("")
         : "") +
-      data.proposals
-        .filter((x) => x.source === id)
-        .map(
-          (x) =>
-            '<button class="project-row" data-jump="' +
-            x.id +
-            '">' +
-            h(x.title) +
-            " · " +
-            statuses[cardState(x)] +
-            "</button>",
-        )
-        .join(""),
+      '</div><article class="source-main"><div class="label">' +
+      (s.key_document ? "Document" : "Transcription") +
+      "</div>" +
+      rich(s.transcript, "source-text") +
+      "</article></div>",
+    { full: true },
   );
 }
 document.addEventListener("change", (e) => {

@@ -48,12 +48,13 @@ const gets = merge(stateReads, ficheReads, sourceReads, repoReads, partyReads);
 // Interface : fichiers de public/ (modules dans public/js/) et modèle commun,
 // relus à chaque demande.
 const modules = new Set(readdirSync(new URL("../public/js/", import.meta.url)));
+const shared = readdirSync(new URL("../shared/", import.meta.url)).filter((f) => f.endsWith(".js"));
 const assets = {
   "/": ["public/index.html", "text/html"],
   "/arbitre.svg": ["public/arbitre.svg", "image/svg+xml"],
   "/app.js": ["public/app.js", "text/javascript"],
   "/styles.css": ["public/styles.css", "text/css"],
-  "/shared/model.js": ["shared/model.js", "text/javascript"],
+  ...Object.fromEntries(shared.map((f) => ["/shared/" + f, ["shared/" + f, "text/javascript"]])),
   ...Object.fromEntries([...modules].map((f) => ["/js/" + f, ["public/js/" + f, "text/javascript"]])),
 };
 const asset = ([file, type]) =>

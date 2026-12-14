@@ -1,5 +1,5 @@
 // Commentaires d'une carte ou d'une fiche.
-import { h, icon } from "./base.js";
+import { h, icon, rich } from "./base.js";
 import { api, drafts, load, toast } from "./core.js";
 import { warn } from "./dialog.js";
 import { data } from "./state.js";
@@ -23,9 +23,9 @@ function commentItems(list, fresh = new Set()) {
         "</b>" +
         (c.created ? '<span class="meta">' + h(commentTime.format(new Date(c.created))) + "</span>" : "") +
         (c.rev ? '<span class="meta">Révision ' + c.rev + "</span>" : "") +
-        "</div><p>" +
-        h(c.body) +
-        "</p></li>",
+        "</div>" +
+        rich(c.body) +
+        "</li>",
     )
     .join("");
 }

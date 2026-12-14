@@ -2420,12 +2420,10 @@ kbd {
   font-size: 12px;
   color: var(--muted);
 }
-.comment p {
+.comment .md {
   margin: 4px 0 0;
   font-size: 14px;
   line-height: 1.5;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 .comment-form {
   display: grid;
@@ -2450,4 +2448,136 @@ kbd {
   margin: 0 0 0 6px;
   padding: 1px 5px;
   font-size: 10px;
+}
+
+/* Texte libre mis en forme (markdown léger). */
+.md {
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.md p,
+.modal-body .md p {
+  margin: 0 0 0.7em;
+}
+.md > :last-child,
+.md blockquote > :last-child,
+.md li > :last-child {
+  margin-bottom: 0;
+}
+.md ul,
+.md ol {
+  margin: 0 0 0.7em;
+  padding-left: 1.4em;
+}
+.md li + li {
+  margin-top: 0.2em;
+}
+.md h3,
+.md h4,
+.md h5,
+.md h6 {
+  margin: 1.1em 0 0.45em;
+  font-size: 1.05em;
+  line-height: 1.3;
+}
+.md h3 {
+  font-size: 1.2em;
+}
+.md > :first-child {
+  margin-top: 0;
+}
+.md blockquote {
+  margin: 0 0 0.7em;
+  padding-left: 12px;
+  border-left: 3px solid var(--line);
+  color: var(--muted);
+  font-size: inherit;
+}
+.md hr {
+  margin: 1.2em 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.md code {
+  padding: 1px 4px;
+  background: #eef0ec;
+  font: 0.9em ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.md a {
+  color: inherit;
+  text-decoration-color: #8a9a5a;
+  text-underline-offset: 2px;
+}
+.md a:hover {
+  text-decoration-color: currentColor;
+}
+.sheet-text {
+  margin: 24px 0 13px;
+  font-size: 17px;
+}
+/* Fenêtre pleine page : lecture d'une source. */
+dialog.full {
+  width: calc(100vw - 32px);
+  max-width: none;
+  height: calc(100dvh - 32px);
+  max-height: none;
+}
+dialog.full[open] {
+  display: flex;
+  flex-direction: column;
+}
+dialog.full .modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.source-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 40px;
+  align-items: start;
+}
+.source-side {
+  grid-column: 2;
+  grid-row: 1;
+  position: sticky;
+  top: 0;
+  max-height: calc(100dvh - 180px);
+  overflow: auto;
+}
+.source-side .source-actions {
+  flex-direction: column;
+  align-items: stretch;
+}
+.source-side .section-title {
+  margin-top: 24px;
+}
+.source-side .project-row .meta {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+}
+.source-main {
+  grid-column: 1;
+  grid-row: 1;
+  max-width: 78ch;
+  margin: 0 auto;
+  width: 100%;
+}
+.source-text {
+  font-size: 16px;
+  line-height: 1.65;
+}
+@media (max-width: 900px) {
+  .source-page {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+  .source-side,
+  .source-main {
+    grid-column: 1;
+    grid-row: auto;
+    position: static;
+    max-height: none;
+  }
 }

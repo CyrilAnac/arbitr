@@ -7,22 +7,16 @@
 // Les identifiants (Q-<n>, WIKI-<n>) rattachent la réponse, déposée comme une
 // source, aux bons points.
 import { partyItems, questionRef, wikiRef } from "../shared/model.js";
+import { escapeHtml, markdown } from "../shared/markdown.js";
 import { answersHeading } from "./answer-file.js";
 import { now, requireThat, rows, str } from "./core.js";
 import { bookQuery } from "./fiches.js";
 import { questionRows } from "./questions.js";
 import { settings } from "./settings.js";
 
-const escape = (v) =>
-  String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-// Texte libre en paragraphes : ligne vide entre deux paragraphes, retour à la ligne gardé.
-const paragraphs = (text) =>
-  String(text ?? "")
-    .trim()
-    .split(/\n\s*\n/)
-    .filter((x) => x.trim())
-    .map((x) => "<p>" + escape(x.trim()).replace(/\n/g, "<br>") + "</p>")
-    .join("");
+const escape = escapeHtml;
+// Texte libre mis en forme (markdown léger), titres sous ceux du document.
+const paragraphs = (text) => markdown(text, 4);
 const slug = (v) =>
   String(v)
     .normalize("NFD")
@@ -38,6 +32,7 @@ const style = `body{font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif
 h1{font-size:1.6rem;margin:0 0 .25rem}h2{font-size:1.25rem;margin:2.5rem 0 1rem;padding-bottom:.3rem;border-bottom:1px solid #d0d7de}
 h3{font-size:1.1rem;margin:2rem 0 .4rem}h4{font-size:1rem;margin:1.4rem 0 .3rem}
 .meta{color:#59636e;margin:.2rem 0 .8rem}.answer{border-left:3px solid #d0d7de;padding-left:.8rem;min-height:2.6rem}
+blockquote{margin:0 0 1rem;padding-left:.8rem;border-left:3px solid #d0d7de;color:#59636e}code{background:#f0f2f4;padding:0 .25rem;font-size:.9em}
 section{break-inside:avoid}@media print{body{margin:0;max-width:none}}`;
 // Page à remplir : barre des réponses, champs qui s'agrandissent ; à
 // l'impression, le texte saisi à la place des champs.

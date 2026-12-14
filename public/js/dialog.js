@@ -3,8 +3,10 @@ import { onAct } from "./actions.js";
 import { $, icon } from "./base.js";
 import { toast } from "./core.js";
 
-export function modal(title, body) {
+// full : pleine page (lecture d'un long document).
+export function modal(title, body, { full = false } = {}) {
   const el = $("#dialog");
+  el.classList.toggle("full", full);
   el.innerHTML =
     '<div class="modal-head"><h2>' +
     title +
