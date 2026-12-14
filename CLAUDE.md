@@ -8,9 +8,9 @@ Prototype en développement, sans données réelles (jeux de données factices) 
 
 ## Code
 
-- `server/` : API et MCP, un module par domaine (`cards`, `fiches`, `questions`, `sources`, `source-jobs`, `comments`, `tickets`, `checks`, `ai`, `repo`, `settings`, `feedback`). Un seul projet par instance, celui du dépôt (`env.PROJECT`) : ni route ni outil MCP n'a de paramètre `project`. Pas d'étape de construction.
+- `server/` : API et MCP, un module par domaine (`cards`, `fiches`, `questions`, `sources`, `source-jobs`, `comments`, `tickets`, `checks`, `ai`, `repo`, `settings`, `feedback`). Un seul projet par base, celui du dépôt (`env.PROJECT` : nom et identifiant, pour l'interface) : ni table `projects` ni colonne `project`, ni paramètre `project` dans les routes et outils MCP. État du runner : table `runner` (une ligne). Pas d'étape de construction.
   - Chaque module déclare ce qu'il expose : `routes` (POST de l'interface), `reads` (GET), `tools` (outils MCP des agents : schéma, description, `run`, `adapt` pour les valeurs paramétrées) et `runnerTools` (appels réservés au runner, hors MCP). `server/index.js` (HTTP) et `server/mcp.js` les réunissent.
-  - `server/db.js` : SQLite (`node:sqlite`) et migrations ; `server/core.js` : erreurs (`Problem`), contrôles des champs, requêtes (`sql`, `rows`, `first`, `db.batch` pour une transaction).
+  - `server/db.js` : SQLite (`node:sqlite`) et migrations (clés étrangères suspendues pendant une migration, vérifiées avant de la valider ; une requête refuse un nombre d'arguments différent de ses `?`) ; `server/core.js` : erreurs (`Problem`), contrôles des champs, requêtes (`sql`, `rows`, `first`, `db.batch` pour une transaction).
   - `server/instructions.js` : `agentInstructions` (consignes envoyées aux agents à l'initialisation MCP) et `cardRules` (rédaction des cartes et réponses aux questions, commun aux agents et au runner). Une règle sur les cartes s'écrit dans `cardRules`, pas dans un seul des deux.
   - `server/properties.js` : `properties()`, propriétés d'une carte, validées avec les listes de `arbitr.config.json` (`env.SETTINGS`).
 - `shared/model.js` : modèle commun (types, propriétés par type, maturités, identifiants).

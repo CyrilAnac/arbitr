@@ -1,6 +1,6 @@
 // Sources déposées dans l'interface : transcription et analyse par le runner.
 import { tools as cardTools, ingest } from "./cards.js";
-import { first, now, Problem, project, requireThat, rows, sql, str, toolSchema } from "./core.js";
+import { first, now, Problem, requireThat, rows, sql, str, toolSchema } from "./core.js";
 import { knownTags } from "./fiches.js";
 import { cardRules } from "./instructions.js";
 import { agentOrigin, answersChecked, answerSchema, openQuestions, proposeAnswers, questionsChecked, tools as questionTools } from "./questions.js";
@@ -15,13 +15,12 @@ export const sourceJobColumns =
   "id,title,kind,key_document,propose,file_name,file_type,url,source,requested,claim_until,done_at,count,error";
 const jobClaim = (a) => [
   str(a.id, "travail", 250),
-  str(a.project, "projet", 250),
   str(a.operation_id, "operation_id", 160),
 ];
 async function claimedJob(db, a) {
   const job = await first(
     db,
-    "SELECT * FROM source_jobs WHERE id=? AND project=? AND claim=? AND done_at IS NULL AND error IS NULL",
+    "SELECT * FROM source_jobs WHERE id=? AND claim=? AND done_at IS NULL AND error IS NULL",
     ...jobClaim(a),
   );
   requireThat(job, "Travail annulé ou repris ailleurs.", 409);
@@ -38,27 +37,23 @@ const questionSchema = (env) => {
 const pointSchema = (env, tags) =>
   toolSchema(cardTools.find((t) => t.name === "submit_proposals"), env, tags).properties.points.items;
 export async function claimNextSourceJob(db, a, env) {
-  const p = str(a.project, "projet", 250),
-    key = str(a.operation_id, "operation_id", 160);
-  await project(db, p);
-  await runnerSeen(db, p, a.runner);
+  const key = str(a.operation_id, "operation_id", 160);
+  await runnerSeen(db, a.runner);
   const time = now();
   const candidates = await rows(
     db,
-    `SELECT * FROM source_jobs WHERE project=? AND done_at IS NULL AND error IS NULL
+    `SELECT * FROM source_jobs WHERE done_at IS NULL AND error IS NULL
     AND (claim IS NULL OR claim_until<=?) ORDER BY requested LIMIT 5`,
-    p,
     time,
   );
   for (const j of candidates) {
     const result = await sql(
       db,
-      `UPDATE source_jobs SET claim=?,claim_until=? WHERE id=? AND project=?
+      `UPDATE source_jobs SET claim=?,claim_until=? WHERE id=?
       AND done_at IS NULL AND error IS NULL AND (claim IS NULL OR claim_until<=?)`,
       key,
       new Date(Date.now() + sourceLease).toISOString(),
       j.id,
-      p,
       time,
     ).run();
     if (result.changes !== 1) continue;
@@ -81,15 +76,15 @@ export async function claimNextSourceJob(db, a, env) {
       )
         .map((x) => x.content)
         .join("");
-    return { job, rules: cardRules, point_schema: pointSchema(env, await knownTags(db, p)), question_schema: questionSchema(env), answer_schema: answerSchema, operation_id: key };
+    return { job, rules: cardRules, point_schema: pointSchema(env, await knownTags(db)), question_schema: questionSchema(env), answer_schema: answerSchema, operation_id: key };
   }
   return { job: null };
 }
 export async function renewSourceJob(db, a) {
-  await runnerSeen(db, str(a.project, "projet", 250), a.runner);
+  await runnerSeen(db, a.runner);
   const r = await sql(
     db,
-    "UPDATE source_jobs SET claim_until=? WHERE id=? AND project=? AND claim=? AND done_at IS NULL AND error IS NULL",
+    "UPDATE source_jobs SET claim_until=? WHERE id=? AND claim=? AND done_at IS NULL AND error IS NULL",
     new Date(Date.now() + sourceLease).toISOString(),
     ...jobClaim(a),
   ).run();
@@ -99,7 +94,7 @@ export async function renewSourceJob(db, a) {
 export async function failSourceJob(db, a) {
   const r = await sql(
     db,
-    "UPDATE source_jobs SET error=?,claim=NULL,claim_until=NULL WHERE id=? AND project=? AND claim=? AND done_at IS NULL",
+    "UPDATE source_jobs SET error=?,claim=NULL,claim_until=NULL WHERE id=? AND claim=? AND done_at IS NULL",
     str(a.error, "erreur", 4000),
     ...jobClaim(a),
   ).run();
@@ -114,7 +109,6 @@ export async function reportSourceText(db, a, env) {
   const title = job.title || str(a.title, "titre", 250);
   const saved = await ingest(
     db,
-    job.project,
     {
       source: {
         title,
@@ -167,7 +161,7 @@ export async function reportSourceAnalysis(db, a, env) {
   // humain les confirme.
   let found;
   try {
-    found = await answersChecked(db, job.project, a.answers ?? [], await sourceText(db, s));
+    found = await answersChecked(db, a.answers ?? [], await sourceText(db, s));
   } catch (e) {
     if (e instanceof Problem) return { refused: e.message };
     throw e;
@@ -176,7 +170,6 @@ export async function reportSourceAnalysis(db, a, env) {
     try {
       await ingest(
         db,
-        job.project,
         { source: { title: s.title, transcript: await sourceText(db, s), url: s.url || undefined }, points: a.points },
         env,
       );
@@ -186,7 +179,7 @@ export async function reportSourceAnalysis(db, a, env) {
     }
   }
   const { opened } = asked.length
-    ? await openQuestions(db, job.project, asked, env, {
+    ? await openQuestions(db, asked, env, {
         origin: agentOrigin,
         source: job.source,
         transcript: await sourceText(db, s),
@@ -195,7 +188,7 @@ export async function reportSourceAnalysis(db, a, env) {
   const time = now();
   let answers = 0;
   if (found.length)
-    answers = (await db.batch(proposeAnswers(db, job.project, found, job.source, time))).filter(
+    answers = (await db.batch(proposeAnswers(db, found, job.source, time))).filter(
       (r) => r.changes === 1,
     ).length;
   await sql(

@@ -3,7 +3,7 @@
 // identifiants (Q-<n>, WIKI-<n>) permettent de rattacher sa réponse, déposée
 // ensuite comme une source, aux bons points.
 import { partyItems, questionRef, wikiRef } from "../shared/model.js";
-import { now, project, rows, str } from "./core.js";
+import { now, rows, str } from "./core.js";
 import { bookQuery } from "./fiches.js";
 import { questionRows } from "./questions.js";
 import { settings } from "./settings.js";
@@ -36,16 +36,15 @@ section{break-inside:avoid}@media print{body{margin:0;max-width:none}}`;
 
 // Document de la partie prenante, en HTML autonome (fichier, presse-papiers)
 // et en Markdown (agents, texte brut).
-export async function partyDocument(db, p, b, env) {
-  await project(db, p);
+export async function partyDocument(db, b, env) {
   const party = str(b.party, "partie prenante", 250);
-  const [entries, questions] = await Promise.all([rows(db, bookQuery, p), questionRows(db, p)]);
+  const [entries, questions] = await Promise.all([rows(db, bookQuery), questionRows(db)]);
   const { fiches, questions: asked } = partyItems({ entries, questions, priorities: settings(env).priorities }, party);
   const byId = new Map(entries.map((e) => [e.entry_id, e]));
   const listed = new Set(fiches.map((e) => e.entry_id));
   const under = (e) => asked.filter((q) => q.entry === e.entry_id);
   const others = asked.filter((q) => !listed.has(q.entry));
-  const name = env.PROJECT?.name || p;
+  const name = env.PROJECT?.name || "";
   const time = new Date(now());
   const date = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long" }).format(time);
   const title = "Points à trancher – " + name;
@@ -139,12 +138,12 @@ export const tools = [
       if (set.stakeholders.length) schema.properties.party.description += " Parties prenantes paramétrées : " + set.stakeholders.join(", ") + ".";
     },
     run: async (db, a, env) => {
-      const { html, file, ...doc } = await partyDocument(db, a.project, a, env);
+      const { html, file, ...doc } = await partyDocument(db, a, env);
       return doc;
     },
   },
 ];
 // Route GET de l'interface : /api/party?name=…
 export const reads = {
-  "/api/party": (db, p, url, env) => partyDocument(db, p, { party: url.searchParams.get("name") }, env),
+  "/api/party": (db, url, env) => partyDocument(db, { party: url.searchParams.get("name") }, env),
 };

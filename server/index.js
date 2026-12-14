@@ -8,7 +8,7 @@ import { routes as aiRoutes } from "./ai.js";
 import { routes as cardRoutes } from "./cards.js";
 import { routes as checkRoutes } from "./checks.js";
 import { routes as commentRoutes } from "./comments.js";
-import { bootstrap, json, Problem, requireThat } from "./core.js";
+import { json, Problem, requireThat } from "./core.js";
 import { routes as feedbackRoutes } from "./feedback.js";
 import { reads as ficheReads, routes as ficheRoutes } from "./fiches.js";
 import { maxImportBytes, sizeError } from "./import-limits.js";
@@ -90,9 +90,7 @@ export async function handle(req, env) {
       db = env.DB;
     if (req.method === "GET" && Object.hasOwn(assets, path)) return asset(assets[path]);
     requireThat(path.startsWith("/api/") || path === "/mcp", "Page introuvable.", 404);
-    await bootstrap(db, env);
-    const p = env.PROJECT.id;
-    if (req.method === "GET" && Object.hasOwn(gets, path)) return json(await gets[path](db, p, u, env));
+    if (req.method === "GET" && Object.hasOwn(gets, path)) return json(await gets[path](db, u, env));
     requireThat(req.method === "POST", "Méthode inconnue.", 405);
     requireThat(req.headers.get("content-type")?.includes("application/json"), "Format JSON requis.", 415);
     const origin = req.headers.get("origin");
@@ -107,7 +105,7 @@ export async function handle(req, env) {
     requireThat(b && typeof b === "object", "Objet JSON attendu.");
     if (path === "/mcp") return await mcp(db, b, env);
     requireThat(Object.hasOwn(posts, path), "Route inconnue.", 404);
-    return json(await posts[path](db, p, b, env));
+    return json(await posts[path](db, b, env));
   } catch (e) {
     if (!(e instanceof Problem)) console.error(e);
     return json({ error: e instanceof Problem ? e.message : "Erreur de traitement." }, e.status || 500);

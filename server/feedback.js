@@ -1,12 +1,14 @@
 // Retours sur arbitr, publiés en issues.
-import { first, option, str } from "./core.js";
+import { option, str } from "./core.js";
+import { runner } from "./index.js";
+import { runnerState } from "./runner.js";
 
 // Retours sur arbitr (pas sur le projet) : une issue publique dans le dépôt
 // d'arbitr. send=false donne le texte exact et les issues proches ; l'envoi
 // passe par gh (env.FEEDBACK), sinon par un lien de création pré-rempli.
 const feedbackKinds = ["Bug", "Suggestion", "Remarque"];
 const feedbackOrigins = { agent: "agent (Claude Code)", ui: "interface d'arbitr" };
-export async function feedback(db, p, b, env, origin) {
+export async function feedback(db, b, env, origin) {
   const kind = option(b.kind, feedbackKinds, "type de retour");
   const title = str(b.title, "titre", 200);
   const description = str(b.description, "description", 8000);
@@ -16,14 +18,14 @@ export async function feedback(db, p, b, env, origin) {
     ["Attendu", extra("expected", "attendu")],
     ["Constaté", extra("actual", "constaté")],
   ].filter(([, v]) => v);
-  const project_ = await first(db, "SELECT runner_agent FROM projects WHERE id=?", p);
+  const runner = await runnerState(db);
   const technical = env.FEEDBACK ? await env.FEEDBACK.context() : {};
   const ui = b.context && typeof b.context === "object" ? b.context : {};
   const context = [
     ["arbitr", technical.arbitr],
     ["Node", technical.node],
     ["Système", technical.os],
-    ["Agent", project_?.runner_agent],
+    ["Agent", runner.agent],
     ["Vue", typeof ui.view === "string" ? ui.view.slice(0, 80) : ""],
     ["Navigateur", typeof ui.browser === "string" ? ui.browser.slice(0, 300) : ""],
     ["Envoyé depuis", feedbackOrigins[origin]],
@@ -55,7 +57,7 @@ export async function feedback(db, p, b, env, origin) {
     ? { sent: true, url: sent.url, repo }
     : { sent: false, reason: sent.reason, manual_url, repo };
 }
-// Outils MCP des agents : définition et appel. a.project : le projet du dépôt.
+// Outils MCP des agents : définition et appel (db, arguments, env).
 export const tools = [
   {
     name: "report_arbitr_feedback",
@@ -78,10 +80,10 @@ export const tools = [
       },
       required: ["kind", "title", "description", "send"],
     },
-    run: (db, a, env) => feedback(db, a.project, a, env, "agent"),
+    run: (db, a, env) => feedback(db, a, env, "agent"),
   },
 ];
-// Routes POST de l'interface : (db, projet, corps, env).
+// Routes POST de l'interface : (db, corps, env).
 export const routes = {
-  "/api/feedback": (db, p, b, env) => feedback(db, p, b, env, "ui"),
+  "/api/feedback": (db, b, env) => feedback(db, b, env, "ui"),
 };

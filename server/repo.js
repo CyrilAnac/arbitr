@@ -1,35 +1,31 @@
 // Synchronisation avec les fichiers du dépôt (docs/arbitr), appliquée par cli/wiki-files.mjs.
 import { decided, maturities, scopes, typeProps, undecided } from "../shared/model.js";
 import { commentText } from "./comments.js";
-import { first, id, now, option, Problem, project, requireThat, rows, sql, str } from "./core.js";
+import { first, id, now, option, Problem, requireThat, rows, sql, str } from "./core.js";
 import { numberEntries, revision } from "./fiches.js";
 import { cardType, tagList } from "./properties.js";
 import { numberQuestions } from "./questions.js";
 
 // Synchronisation avec les fiches Markdown du dépôt. Le serveur local lit et
 // écrit les fichiers ; ces opérations tiennent la base à jour.
-export async function repoState(db, p) {
-  await project(db, p);
+export async function repoState(db) {
   const entries = await rows(
     db,
     `SELECT e.id,e.rev AS revision,e.ref,e.wiki,e.synced_rev,e.external_ticket,p.title,p.body,p.category,p.maturity,p.priority,
     p.stakeholders,p.tags,p.scope,p.delivery,p.quote,p.archived_at,p.archive_reason,s.title AS source_title,s.url AS source_url
-    FROM entries e JOIN proposals p ON p.id=e.proposal JOIN sources s ON s.id=p.source WHERE e.project=?`,
-    p,
+    FROM entries e JOIN proposals p ON p.id=e.proposal JOIN sources s ON s.id=p.source`,
   );
   const edits = await rows(
     db,
     `SELECT id,status,target,base_rev,title,body,category,maturity,priority,stakeholders,tags,scope,delivery,quote,
     archived_at,archive_reason
-    FROM proposals WHERE project=? AND origin='repo' AND target IS NOT NULL AND status<>'approved'`,
-    p,
+    FROM proposals WHERE origin='repo' AND target IS NOT NULL AND status<>'approved'`,
   );
   // Fil de chaque fiche, écrit à la suite de son fichier.
   const threads = new Map();
   for (const c of await rows(
     db,
-    "SELECT id,entry,rev,author,agent,body,created FROM comments WHERE project=? AND entry IS NOT NULL ORDER BY created,rowid",
-    p,
+    "SELECT id,entry,rev,author,agent,body,created FROM comments WHERE entry IS NOT NULL ORDER BY created,rowid",
   ))
     threads.set(c.entry, [...(threads.get(c.entry) ?? []), { id: c.id, rev: c.rev, author: c.author, agent: !!c.agent, body: c.body, created: c.created }]);
   // Questions, écrites chacune dans un fichier : ce qui est partagé (pas
@@ -39,8 +35,7 @@ export async function repoState(db, p) {
     `SELECT q.id,q.ref,q.rev AS revision,q.synced_rev,q.title,q.body,q.asked_by,q.asked_to,q.priority,q.status,q.answer,
     q.created,q.answered_at,q.quote,q.entry,e.ref AS entry_ref,ep.title AS entry_title,s.title AS source_title,s.url AS source_url
     FROM questions q LEFT JOIN sources s ON s.id=q.source LEFT JOIN entries e ON e.id=q.entry
-    LEFT JOIN proposals ep ON ep.id=e.proposal WHERE q.project=? ORDER BY q.created,q.rowid`,
-    p,
+    LEFT JOIN proposals ep ON ep.id=e.proposal ORDER BY q.created,q.rowid`,
   );
   return { entries: entries.map((e) => ({ ...e, comments: threads.get(e.id) ?? [] })), edits, questions };
 }
@@ -84,21 +79,19 @@ const ficheColumns =
   "title,body,category,maturity,priority,stakeholders,tags,scope,delivery,quote,archived_at,archive_reason";
 const fichePlaceholders = ficheColumns.replace(/[a-z_]+/g, "?");
 const ficheValues = (fields) => ficheColumns.split(",").map((k) => fields[k]);
-async function repoSource(db, p, f) {
+async function repoSource(db, f) {
   const title = str(f.source, "source", 250);
   const found = await first(
     db,
-    "SELECT id FROM sources WHERE project=? AND title=? ORDER BY rowid LIMIT 1",
-    p,
+    "SELECT id FROM sources WHERE title=? ORDER BY rowid LIMIT 1",
     title,
   );
   if (found) return found.id;
   const key = id();
   await sql(
     db,
-    "INSERT INTO sources(id,project,title,transcript,url,created,fingerprint) VALUES(?,?,?,?,?,?,?)",
+    "INSERT INTO sources(id,title,transcript,url,created,fingerprint) VALUES(?,?,?,?,?,?)",
     key,
-    p,
     title,
     f.quote || "",
     f.url || "",
@@ -116,14 +109,13 @@ function repoTicket(t) {
     at: str(t.at, "date du ticket", 40),
   });
 }
-const setRepoTicket = (db, p, entry, ticket) =>
+const setRepoTicket = (db, entry, ticket) =>
   sql(
     db,
-    `UPDATE entries SET external_ticket=? WHERE id=? AND project=?
+    `UPDATE entries SET external_ticket=? WHERE id=?
     AND (external_ticket IS NULL OR json_extract(external_ticket,'$.at') < ?)`,
     ticket,
     entry,
-    p,
     JSON.parse(ticket).at,
   ).run();
 // « WIKI-12 » (ou 12) lu dans une fiche du dépôt ; null s'il manque.
@@ -173,39 +165,37 @@ function questionFile(f) {
 }
 const repoOps = {
   // Numéro de la fiche changé dans le dépôt (doublon renuméroté sur un autre poste).
-  async ref(db, p, o) {
-    await sql(db, "UPDATE entries SET ref=? WHERE id=? AND project=?", repoRef(o.ref), str(o.id, "fiche", 250), p).run();
+  async ref(db, o) {
+    await sql(db, "UPDATE entries SET ref=? WHERE id=?", repoRef(o.ref), str(o.id, "fiche", 250)).run();
   },
-  async ticket(db, p, o) {
-    await setRepoTicket(db, p, str(o.id, "fiche", 250), repoTicket(o.ticket));
+  async ticket(db, o) {
+    await setRepoTicket(db, str(o.id, "fiche", 250), repoTicket(o.ticket));
   },
-  async synced(db, p, o) {
-    await sql(db, "UPDATE entries SET synced_rev=? WHERE id=? AND project=?", o.rev, o.id, p).run();
+  async synced(db, o) {
+    await sql(db, "UPDATE entries SET synced_rev=? WHERE id=?", o.rev, o.id).run();
   },
-  async unpublish(db, p, o) {
-    await sql(db, "UPDATE entries SET wiki=0 WHERE id=? AND project=?", o.id, p).run();
+  async unpublish(db, o) {
+    await sql(db, "UPDATE entries SET wiki=0 WHERE id=?", o.id).run();
   },
   // La fiche du dépôt devient la version publiée, telle qu'elle a été arbitrée ailleurs.
-  async adopt(db, p, o) {
+  async adopt(db, o) {
     const f = o.fiche,
       current = await first(
         db,
-        "SELECT pr.* FROM entries e JOIN proposals pr ON pr.id=e.proposal WHERE e.id=? AND e.project=?",
+        "SELECT pr.* FROM entries e JOIN proposals pr ON pr.id=e.proposal WHERE e.id=?",
         f.id,
-        p,
       ),
       fields = ficheFields(f, current || {}),
       rev = f.revision,
       time = now();
     requireThat(Number.isInteger(rev) && rev > 0, "Révision invalide.");
-    const source = await repoSource(db, p, f),
+    const source = await repoSource(db, f),
       proposal = id();
     await sql(
       db,
-      `INSERT INTO proposals(id,project,source,${ficheColumns},status,target,base_rev,created,decided_at,origin)
-      VALUES(?,?,?,${fichePlaceholders},'approved',?,?,?,?,'repo')`,
+      `INSERT INTO proposals(id,source,${ficheColumns},status,target,base_rev,created,decided_at,origin)
+      VALUES(?,?,${fichePlaceholders},'approved',?,?,?,?,'repo')`,
       proposal,
-      p,
       source,
       ...ficheValues(fields),
       f.id,
@@ -217,43 +207,39 @@ const repoOps = {
     const ref = repoRef(f.ref);
     const updated = await sql(
       db,
-      "UPDATE entries SET proposal=?,rev=?,wiki=1,synced_rev=?,ref=COALESCE(?,ref) WHERE id=? AND project=?",
+      "UPDATE entries SET proposal=?,rev=?,wiki=1,synced_rev=?,ref=COALESCE(?,ref) WHERE id=?",
       proposal,
       rev,
       rev,
       ref,
       f.id,
-      p,
     ).run();
     if (!updated.changes)
       await sql(
         db,
-        "INSERT INTO entries(id,project,proposal,rev,wiki,synced_rev,ref) VALUES(?,?,?,?,1,?,?)",
+        "INSERT INTO entries(id,proposal,rev,wiki,synced_rev,ref) VALUES(?,?,?,1,?,?)",
         f.id,
-        p,
         proposal,
         rev,
         rev,
         ref,
       ).run();
-    await revision(db, p, proposal, "repo", time).run();
-    if (f.ticket) await setRepoTicket(db, p, f.id, repoTicket(f.ticket));
+    await revision(db, proposal, "repo", time).run();
+    if (f.ticket) await setRepoTicket(db, f.id, repoTicket(f.ticket));
   },
   // Une retouche à la main devient une carte à trancher sur la fiche publiée.
-  async propose(db, p, o) {
+  async propose(db, o) {
     const f = o.fiche;
     const entry = await first(
       db,
-      "SELECT e.rev,pr.* FROM entries e JOIN proposals pr ON pr.id=e.proposal WHERE e.id=? AND e.project=?",
+      "SELECT e.rev,pr.* FROM entries e JOIN proposals pr ON pr.id=e.proposal WHERE e.id=?",
       f.id,
-      p,
     );
     requireThat(entry, "Fiche inconnue.", 404);
     const fields = ficheFields(f, entry);
     const open = await first(
       db,
-      "SELECT id FROM proposals WHERE project=? AND origin='repo' AND target=? AND status='pending'",
-      p,
+      "SELECT id FROM proposals WHERE origin='repo' AND target=? AND status='pending'",
       f.id,
     );
     if (open) {
@@ -269,10 +255,9 @@ const repoOps = {
     }
     await sql(
       db,
-      `INSERT INTO proposals(id,project,source,${ficheColumns},status,target,base_rev,created,origin)
-      VALUES(?,?,?,${fichePlaceholders},'pending',?,?,?,'repo')`,
+      `INSERT INTO proposals(id,source,${ficheColumns},status,target,base_rev,created,origin)
+      VALUES(?,?,${fichePlaceholders},'pending',?,?,?,'repo')`,
       id(),
-      p,
       entry.source,
       ...ficheValues(fields),
       f.id,
@@ -282,9 +267,9 @@ const repoOps = {
   },
   // Commentaires lus dans le fichier d'une fiche (écrits sur un autre poste,
   // reçus par git) : le fichier fait foi pour chacun.
-  async comments(db, p, o) {
+  async comments(db, o) {
     const entry = str(o.id, "fiche", 250);
-    requireThat(await first(db, "SELECT 1 AS ok FROM entries WHERE id=? AND project=?", entry, p), "Fiche inconnue.", 404);
+    requireThat(await first(db, "SELECT 1 AS ok FROM entries WHERE id=?", entry), "Fiche inconnue.", 404);
     requireThat(Array.isArray(o.comments), "Commentaires attendus.");
     for (const c of o.comments) {
       requireThat(c && typeof c.id === "string" && /^[\w-]{1,100}$/.test(c.id), "Identifiant de commentaire incorrect.");
@@ -293,11 +278,10 @@ const repoOps = {
         created = typeof c.created === "string" ? c.created.slice(0, 40) : "";
       await sql(
         db,
-        `INSERT INTO comments(id,project,entry,proposal,rev,author,agent,body,created) VALUES(?,?,?,NULL,?,?,?,?,?)
+        `INSERT INTO comments(id,entry,proposal,rev,author,agent,body,created) VALUES(?,?,NULL,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET entry=excluded.entry,rev=excluded.rev,author=excluded.author,
-        agent=excluded.agent,body=excluded.body,created=excluded.created WHERE comments.project=excluded.project`,
+        agent=excluded.agent,body=excluded.body,created=excluded.created`,
         c.id,
-        p,
         entry,
         c.rev ?? null,
         author,
@@ -310,14 +294,14 @@ const repoOps = {
   // Question lue dans le dépôt (reçue par git ou retouchée à la main) : elle
   // fait foi, sans arbitrage. Ce qui reste local (hypothèse IA, réponse
   // proposée, source de la réponse) est gardé tant qu'il a encore un objet.
-  async question(db, p, o) {
+  async question(db, o) {
     const f = questionFile(o.question);
-    const entry = f.entry && (await first(db, "SELECT id FROM entries WHERE id=? AND project=?", f.entry, p));
-    const source = f.source ? await repoSource(db, p, { source: f.source, quote: f.quote, url: f.url }) : null;
+    const entry = f.entry && (await first(db, "SELECT id FROM entries WHERE id=?", f.entry));
+    const source = f.source ? await repoSource(db, { source: f.source, quote: f.quote, url: f.url }) : null;
     await sql(
       db,
-      `INSERT INTO questions(id,project,title,body,asked_by,asked_to,priority,source,quote,created,rev,synced_rev,status,
-      answer,answered_at,entry,ref) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      `INSERT INTO questions(id,title,body,asked_by,asked_to,priority,source,quote,created,rev,synced_rev,status,
+      answer,answered_at,entry,ref) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET title=excluded.title,body=excluded.body,asked_by=excluded.asked_by,
       asked_to=excluded.asked_to,priority=excluded.priority,source=excluded.source,quote=excluded.quote,
       created=excluded.created,rev=excluded.rev,synced_rev=excluded.synced_rev,status=excluded.status,
@@ -330,10 +314,8 @@ const repoOps = {
       ai_hypothesis=CASE WHEN excluded.title=questions.title AND excluded.body=questions.body THEN questions.ai_hypothesis END,
       ai_requested=CASE WHEN excluded.title=questions.title AND excluded.body=questions.body THEN questions.ai_requested END,
       ai_at=CASE WHEN excluded.title=questions.title AND excluded.body=questions.body THEN questions.ai_at END,
-      ai_error=CASE WHEN excluded.title=questions.title AND excluded.body=questions.body THEN questions.ai_error END
-      WHERE questions.project=excluded.project`,
+      ai_error=CASE WHEN excluded.title=questions.title AND excluded.body=questions.body THEN questions.ai_error END`,
       f.id,
-      p,
       f.title,
       f.body,
       f.asked_by,
@@ -351,57 +333,54 @@ const repoOps = {
       f.ref,
     ).run();
   },
-  async "question-synced"(db, p, o) {
-    await sql(db, "UPDATE questions SET synced_rev=? WHERE id=? AND project=?", o.rev, str(o.id, "question", 250), p).run();
+  async "question-synced"(db, o) {
+    await sql(db, "UPDATE questions SET synced_rev=? WHERE id=?", o.rev, str(o.id, "question", 250)).run();
   },
   // Question absente du dépôt (changement de branche, fichier supprimé) après
   // y avoir été écrite : elle n'existe plus.
-  async "question-removed"(db, p, o) {
-    await sql(db, "DELETE FROM questions WHERE id=? AND project=? AND synced_rev IS NOT NULL", str(o.id, "question", 250), p).run();
+  async "question-removed"(db, o) {
+    await sql(db, "DELETE FROM questions WHERE id=? AND synced_rev IS NOT NULL", str(o.id, "question", 250)).run();
   },
   // Retouche refusée : le fichier a repris la version publiée. La carte reste
   // dans l'historique mais ne correspond plus au dépôt.
-  async reverted(db, p, o) {
+  async reverted(db, o) {
     await sql(
       db,
-      "UPDATE proposals SET origin='repo-reverted' WHERE id=? AND project=? AND origin='repo' AND status='rejected'",
+      "UPDATE proposals SET origin='repo-reverted' WHERE id=? AND origin='repo' AND status='rejected'",
       o.proposal,
-      p,
     ).run();
   },
   // La retouche a été défaite dans le dépôt : la carte, jamais tranchée, quitte
   // l'arbitrage ; elle reste écartée, avec ses commentaires.
-  async cancel(db, p, o) {
+  async cancel(db, o) {
     await sql(
       db,
       `UPDATE proposals SET status='rejected',origin='repo-cancelled',decided_at=?,rev=rev+1
-      WHERE id=? AND project=? AND origin='repo' AND status='pending'`,
+      WHERE id=? AND origin='repo' AND status='pending'`,
       now(),
       o.proposal,
-      p,
     ).run();
   },
 };
-export async function repoApply(db, p, ops) {
-  await project(db, p);
+export async function repoApply(db, ops) {
   requireThat(Array.isArray(ops), "Opérations attendues.");
   const errors = [];
   for (const o of ops) {
     try {
       requireThat(Object.hasOwn(repoOps, o?.op), "Opération inconnue.");
-      await repoOps[o.op](db, p, o);
+      await repoOps[o.op](db, o);
     } catch (e) {
       if (!(e instanceof Problem)) throw e;
       errors.push({ op: o?.op, id: o?.id || o?.fiche?.id || o?.question?.id, error: e.message });
     }
   }
-  return { errors, renumbered: (await numberEntries(db, p)) + (await numberQuestions(db, p)) };
+  return { errors, renumbered: (await numberEntries(db)) + (await numberQuestions(db)) };
 }
-// Routes POST de l'interface : (db, projet, corps, env).
+// Routes POST de l'interface : (db, corps, env).
 export const routes = {
-  "/api/repo/apply": (db, p, b) => repoApply(db, p, b.ops),
+  "/api/repo/apply": (db, b) => repoApply(db, b.ops),
 };
-// Routes GET de l'interface : (db, projet, url, env).
+// Routes GET de l'interface : (db, url, env).
 export const reads = {
-  "/api/repo/state": (db, p) => repoState(db, p),
+  "/api/repo/state": (db) => repoState(db),
 };

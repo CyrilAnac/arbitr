@@ -1,6 +1,6 @@
 // Questions ouvertes : ouverture, réponse, réponses trouvées dans une source.
 import { citedRefs, citesOwnRef, questionRef, wikiRef } from "../shared/model.js";
-import { first, id, now, option, Problem, project, requireThat, rows, sql, str } from "./core.js";
+import { first, id, now, option, Problem, requireThat, rows, sql, str } from "./core.js";
 import { settings } from "./settings.js";
 
 // Schéma d'une réponse trouvée dans la source pour une question ouverte.
@@ -31,28 +31,27 @@ export function questionsChecked(list, env, transcript) {
 }
 // Réponse proposée par une source pour chaque question encore ouverte ; elle
 // remplace celle d'une source précédente.
-export const proposeAnswers = (db, p, found, source, time) =>
+export const proposeAnswers = (db, found, source, time) =>
   found.map((x) =>
     sql(
       db,
       `UPDATE questions SET proposed_answer=?,proposed_quote=?,proposed_source=?,proposed_at=?
-      WHERE id=? AND project=? AND status='open'`,
+      WHERE id=? AND status='open'`,
       x.answer,
       x.quote,
       source,
       time,
       x.id,
-      p,
     ),
   );
 // Réponses relevées dans une source : chaque question doit être ouverte (une
 // question close entre-temps est ignorée), une seule fois, et l'extrait doit
 // figurer tel quel dans la source.
-export async function answersChecked(db, p, list, transcript) {
+export async function answersChecked(db, list, transcript) {
   requireThat(Array.isArray(list) && list.length <= 100, "answers : liste attendue (100 au plus).");
   if (!list.length) return [];
   const byRef = new Map(
-    (await rows(db, "SELECT id,ref,status FROM questions WHERE project=?", p)).map((q) => [questionRef(q.ref), q]),
+    (await rows(db, "SELECT id,ref,status FROM questions")).map((q) => [questionRef(q.ref), q]),
   );
   const errors = [],
     seen = new Set(),
@@ -83,23 +82,22 @@ export async function answersChecked(db, p, list, transcript) {
 }
 // Même règle pour les questions (Q-<n>) : partagées par git, deux questions
 // ouvertes en parallèle peuvent recevoir le même numéro.
-export async function numberQuestions(db, p) {
+export async function numberQuestions(db) {
   const todo = await rows(
     db,
-    `SELECT q.id FROM questions q WHERE q.project=? AND (q.ref IS NULL
-    OR EXISTS(SELECT 1 FROM questions o WHERE o.project=q.project AND o.ref=q.ref AND o.id<q.id))
+    `SELECT q.id FROM questions q WHERE (q.ref IS NULL
+    OR EXISTS(SELECT 1 FROM questions o WHERE o.ref=q.ref AND o.id<q.id))
     ORDER BY q.created,q.rowid`,
-    p,
   );
   if (!todo.length) return 0;
-  let { last } = await first(db, "SELECT COALESCE(MAX(ref),0) AS last FROM questions WHERE project=?", p);
-  await db.batch(todo.map((r) => sql(db, "UPDATE questions SET ref=? WHERE id=? AND project=?", ++last, r.id, p)));
+  let { last } = await first(db, "SELECT COALESCE(MAX(ref),0) AS last FROM questions");
+  await db.batch(todo.map((r) => sql(db, "UPDATE questions SET ref=? WHERE id=?", ++last, r.id)));
   return todo.length;
 }
 // Questions ouvertes d'une fiche classées sans suite en même temps qu'elle est
 // décidée ou archivée : seulement si la nouvelle version (proposal) a bien été
 // écrite. ids : celles que l'humain a choisies.
-export function droppedQuestions(db, p, entry, ids, proposal) {
+export function droppedQuestions(db, entry, ids, proposal) {
   if (ids === undefined) return [];
   requireThat(
     Array.isArray(ids) && ids.length <= 100 && ids.every((x) => typeof x === "string"),
@@ -109,9 +107,8 @@ export function droppedQuestions(db, p, entry, ids, proposal) {
   return [
     sql(
       db,
-      `UPDATE questions SET status='dropped',rev=rev+1 WHERE project=? AND entry=? AND status='open'
+      `UPDATE questions SET status='dropped',rev=rev+1 WHERE entry=? AND status='open'
       AND id IN (SELECT value FROM json_each(?)) AND EXISTS(SELECT 1 FROM entries WHERE id=? AND proposal=?)`,
-      p,
       entry,
       JSON.stringify(ids),
       entry,
@@ -124,24 +121,21 @@ export function droppedQuestions(db, p, entry, ids, proposal) {
 // prenante. Vide : à définir. Une valeur retirée des paramètres reste acceptée
 // sur la question qui la porte.
 export const agentOrigin = "Agent";
-export const questionRows = (db, p) =>
+export const questionRows = (db) =>
   rows(
     db,
     `SELECT q.*,s.title AS source_title,e.ref AS entry_ref FROM questions q LEFT JOIN sources s ON s.id=q.source
-    LEFT JOIN entries e ON e.id=q.entry
-    WHERE q.project=? ORDER BY q.created,q.rowid`,
-    p,
+    LEFT JOIN entries e ON e.id=q.entry ORDER BY q.created,q.rowid`,
   );
 // Fiche concernée par une question : son id ou son identifiant WIKI-<n> ; vide : aucune.
-async function questionEntry(db, p, v) {
+async function questionEntry(db, v) {
   if (v === undefined || v === null || v === "") return null;
   const key = str(v, "fiche", 250);
   const m = key.match(/^WIKI-(\d+)$/i);
   const e = await first(
     db,
-    "SELECT e.id,p.archived_at FROM entries e JOIN proposals p ON p.id=e.proposal WHERE e.project=? AND e.wiki=1 AND " +
+    "SELECT e.id,p.archived_at FROM entries e JOIN proposals p ON p.id=e.proposal WHERE e.wiki=1 AND " +
       (m ? "e.ref=?" : "e.id=?"),
-    p,
     m ? Number(m[1]) : key,
   );
   requireThat(e, "fiche « " + key + " » inconnue du wiki");
@@ -180,7 +174,7 @@ function questionFields(x, env, current = {}) {
 }
 // Questions ouvertes d'un coup ; une question déjà ouverte (même texte) n'est
 // pas reposée. source/quote : la source d'où vient la question, si elle est connue.
-export async function openQuestions(db, p, list, env, { origin, source = null, transcript = "" } = {}) {
+export async function openQuestions(db, list, env, { origin, source = null, transcript = "" } = {}) {
   requireThat(Array.isArray(list) && list.length <= 100, "questions : liste attendue (100 au plus).");
   const errors = [],
     items = [];
@@ -201,14 +195,14 @@ export async function openQuestions(db, p, list, env, { origin, source = null, t
   });
   for (const [i, q] of items.entries())
     try {
-      q.entry = await questionEntry(db, p, q.fiche);
+      q.entry = await questionEntry(db, q.fiche);
     } catch (e) {
       if (!(e instanceof Problem)) throw e;
       errors.push("Question " + (i + 1) + " : " + e.message);
     }
   requireThat(!errors.length, "Aucune question enregistrée :\n- " + errors.join("\n- "));
   const open = new Set(
-    (await rows(db, "SELECT title FROM questions WHERE project=? AND status='open'", p)).map((q) =>
+    (await rows(db, "SELECT title FROM questions WHERE status='open'")).map((q) =>
       q.title.toLocaleLowerCase("fr"),
     ),
   );
@@ -228,10 +222,9 @@ export async function openQuestions(db, p, list, env, { origin, source = null, t
     batch.push(
       sql(
         db,
-        `INSERT INTO questions(id,project,title,body,asked_by,asked_to,priority,source,quote,created,entry,ref)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(ref),0)+1 FROM questions WHERE project=?))`,
+        `INSERT INTO questions(id,title,body,asked_by,asked_to,priority,source,quote,created,entry,ref)
+        VALUES(?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(ref),0)+1 FROM questions))`,
         qid,
-        p,
         q.title,
         q.body,
         q.asked_by,
@@ -241,29 +234,27 @@ export async function openQuestions(db, p, list, env, { origin, source = null, t
         q.quote,
         time,
         q.entry,
-        p,
       ),
     );
   }
   if (batch.length) await db.batch(batch);
   return { opened, duplicates };
 }
-export async function openQuestion(db, p, b, env) {
-  await project(db, p);
-  const r = await openQuestions(db, p, [{ ...b, question: b.title, context: b.body }], env, { origin: b.asked_by ?? "" });
+export async function openQuestion(db, b, env) {
+  const r = await openQuestions(db, [{ ...b, question: b.title, context: b.body }], env, { origin: b.asked_by ?? "" });
   requireThat(r.opened.length, "Cette question est déjà ouverte.", 409);
   return { id: r.opened[0] };
 }
-async function openQuestionFor(db, p, qid) {
-  const q = await first(db, "SELECT * FROM questions WHERE id=? AND project=?", str(qid, "question", 250), p);
+async function openQuestionFor(db, qid) {
+  const q = await first(db, "SELECT * FROM questions WHERE id=?", str(qid, "question", 250));
   requireThat(q, "Question introuvable.", 404);
   return q;
 }
-export async function updateQuestion(db, p, b, env) {
-  const q = await openQuestionFor(db, p, b.id);
+export async function updateQuestion(db, b, env) {
+  const q = await openQuestionFor(db, b.id);
   const f = questionFields(b, env, q);
   // Fiche inchangée : gardée, même archivée depuis.
-  const entry = b.entry === undefined || b.entry === q.entry ? q.entry : await questionEntry(db, p, b.entry);
+  const entry = b.entry === undefined || b.entry === q.entry ? q.entry : await questionEntry(db, b.entry);
   const r = await sql(
     db,
     `UPDATE questions SET title=?,body=?,asked_by=?,asked_to=?,priority=?,entry=?,rev=rev+1${
@@ -271,7 +262,7 @@ export async function updateQuestion(db, p, b, env) {
         ? ",ai_requested=NULL,ai_hypothesis=NULL,ai_at=NULL,ai_claim=NULL,ai_claim_until=NULL,ai_error=NULL"
         : ""
     }
-    WHERE id=? AND project=? AND rev=? AND status='open'`,
+    WHERE id=? AND rev=? AND status='open'`,
     f.title,
     f.body,
     f.asked_by,
@@ -279,7 +270,6 @@ export async function updateQuestion(db, p, b, env) {
     f.priority,
     entry,
     q.id,
-    p,
     b.rev,
   ).run();
   requireThat(r.changes === 1, "La question a changé ou n'est plus ouverte. Recharge les données.", 409);
@@ -287,8 +277,8 @@ export async function updateQuestion(db, p, b, env) {
 }
 // Réponse : la question est close, et la réponse devient une source dont le
 // runner propose des cartes à arbitrer.
-export async function answerQuestion(db, p, b, env) {
-  const q = await openQuestionFor(db, p, b.id);
+export async function answerQuestion(db, b, env) {
+  const q = await openQuestionFor(db, b.id);
   requireThat(q.status === "open" && q.rev === b.rev, "La question a changé ou n'est plus ouverte. Recharge les données.", 409);
   const answer = str(b.answer, "réponse", 12000);
   const time = now(),
@@ -315,37 +305,33 @@ export async function answerQuestion(db, p, b, env) {
   const [, closed] = await db.batch([
     sql(
       db,
-      `INSERT INTO sources(id,project,title,transcript,url,created,fingerprint,kind)
-      SELECT ?,?,?,?,'',?,?,'' WHERE EXISTS(SELECT 1 FROM questions WHERE id=? AND project=? AND rev=? AND status='open')`,
+      `INSERT INTO sources(id,title,transcript,url,created,fingerprint,kind)
+      SELECT ?,?,?,'',?,?,'' WHERE EXISTS(SELECT 1 FROM questions WHERE id=? AND rev=? AND status='open')`,
       source,
-      p,
       title,
       transcript,
       time,
       "question:" + q.id + ":" + time,
       q.id,
-      p,
       b.rev,
     ),
     sql(
       db,
       `UPDATE questions SET status='answered',answer=?,answered_at=?,answer_source=?,rev=rev+1,
       proposed_answer='',proposed_quote='',proposed_source=NULL,proposed_at=NULL
-      WHERE id=? AND project=? AND rev=? AND status='open' AND EXISTS(SELECT 1 FROM sources WHERE id=?)`,
+      WHERE id=? AND rev=? AND status='open' AND EXISTS(SELECT 1 FROM sources WHERE id=?)`,
       answer,
       time,
       source,
       q.id,
-      p,
       b.rev,
       source,
     ),
     sql(
       db,
-      `INSERT INTO source_jobs(id,project,title,kind,key_document,propose,file_type,source,requested)
-      SELECT ?,?,?,'',0,1,'text',?,? WHERE EXISTS(SELECT 1 FROM questions WHERE id=? AND answer_source=?)`,
+      `INSERT INTO source_jobs(id,title,kind,key_document,propose,file_type,source,requested)
+      SELECT ?,?,'',0,1,'text',?,? WHERE EXISTS(SELECT 1 FROM questions WHERE id=? AND answer_source=?)`,
       job,
-      p,
       title,
       source,
       time,
@@ -360,8 +346,8 @@ export async function answerQuestion(db, p, b, env) {
 // cette source, déjà analysée (aucun nouveau travail) ; écartée, la question
 // reste ouverte. b.source : la source de la réponse affichée, pour ne pas
 // trancher une réponse remplacée entre-temps.
-export async function settleProposedAnswer(db, p, b) {
-  const q = await openQuestionFor(db, p, b.id);
+export async function settleProposedAnswer(db, b) {
+  const q = await openQuestionFor(db, b.id);
   const source = str(b.source, "source", 250);
   requireThat(q.status === "open" && q.proposed_source === source, "Réponse proposée remplacée ou déjà traitée. Recharge les données.", 409);
   const confirm = b.confirm === true;
@@ -369,32 +355,30 @@ export async function settleProposedAnswer(db, p, b) {
     db,
     `UPDATE questions SET ${confirm ? "status='answered',answer=proposed_answer,answered_at=?,answer_source=proposed_source,rev=rev+1," : ""}
     proposed_answer='',proposed_quote='',proposed_source=NULL,proposed_at=NULL
-    WHERE id=? AND project=? AND status='open' AND proposed_source=?`,
+    WHERE id=? AND status='open' AND proposed_source=?`,
     ...(confirm ? [now()] : []),
     q.id,
-    p,
     source,
   ).run();
   requireThat(r.changes === 1, "Réponse proposée remplacée ou déjà traitée. Recharge les données.", 409);
   return { id: q.id, status: confirm ? "answered" : "open" };
 }
 // Question classée sans suite, ou rouverte.
-export async function setQuestionStatus(db, p, b) {
-  const q = await openQuestionFor(db, p, b.id);
+export async function setQuestionStatus(db, b) {
+  const q = await openQuestionFor(db, b.id);
   const to = option(b.status, ["open", "dropped"], "statut");
   requireThat(to === "dropped" ? q.status === "open" : q.status === "dropped", "Question déjà traitée.", 409);
   const r = await sql(
     db,
-    "UPDATE questions SET status=?,rev=rev+1 WHERE id=? AND project=? AND rev=?",
+    "UPDATE questions SET status=?,rev=rev+1 WHERE id=? AND rev=?",
     to,
     q.id,
-    p,
     b.rev,
   ).run();
   requireThat(r.changes === 1, "La question a changé. Recharge les données.", 409);
   return { id: q.id, status: to };
 }
-// Outils MCP des agents : définition et appel. a.project : le projet du dépôt.
+// Outils MCP des agents : définition et appel (db, arguments, env).
 export const tools = [
   {
     name: "open_questions",
@@ -432,8 +416,7 @@ export const tools = [
       else q.asked_to.description += " Aucune partie prenante n'est paramétrée : laisser vide.";
     },
     run: async (db, a, env) => {
-      await project(db, a.project);
-      return openQuestions(db, a.project, a.questions, env, { origin: agentOrigin });
+      return openQuestions(db, a.questions, env, { origin: agentOrigin });
     },
   },
   {
@@ -442,8 +425,7 @@ export const tools = [
       "Lister les questions ouvertes du projet, et les questions répondues avec leur réponse. Consulter avant d'en ouvrir de nouvelles.",
     inputSchema: { type: "object", properties: {}, required: [] },
     run: async (db, a) => {
-      await project(db, a.project);
-      return (await questionRows(db, a.project))
+      return (await questionRows(db))
         .filter((q) => q.status !== "dropped")
         .map((q) => ({
           id: q.id,
@@ -463,7 +445,7 @@ export const tools = [
     },
   },
 ];
-// Routes POST de l'interface : (db, projet, corps, env).
+// Routes POST de l'interface : (db, corps, env).
 export const routes = {
   "/api/questions/open": openQuestion,
   "/api/questions/update": updateQuestion,

@@ -1,7 +1,7 @@
 // Cartes : dépôt d'une source avec ses cartes, arbitrage.
 import { categories, citedRefs, citesOwnRef, maturities, scopes, undecided, wikiRef } from "../shared/model.js";
 import { commentText } from "./comments.js";
-import { first, id, now, option, Problem, project, requireThat, sql, str } from "./core.js";
+import { first, id, now, option, Problem, requireThat, sql, str } from "./core.js";
 import { numberEntries, revision } from "./fiches.js";
 import { maxImportBytes, maxImportPoints } from "./import-limits.js";
 import { cardType, properties } from "./properties.js";
@@ -10,8 +10,7 @@ import { me, settings } from "./settings.js";
 import { partLength } from "./sources.js";
 import { newTicket, ticketAllowed } from "./tickets.js";
 
-export async function ingest(db, p, b, env = {}, { empty = false } = {}) {
-  await project(db, p);
+export async function ingest(db, b, env = {}, { empty = false } = {}) {
   const title = str(b.source?.title, "titre de la source", 250),
     transcript = str(b.source?.transcript, "transcription", maxImportBytes);
   const url = b.source.url ? str(b.source.url, "lien", 2000) : "";
@@ -90,7 +89,7 @@ export async function ingest(db, p, b, env = {}, { empty = false } = {}) {
   });
   let found = [];
   try {
-    found = await answersChecked(db, p, b.answers ?? [], transcript);
+    found = await answersChecked(db, b.answers ?? [], transcript);
   } catch (e) {
     if (!(e instanceof Problem)) throw e;
     errors.push(e.message);
@@ -124,8 +123,7 @@ export async function ingest(db, p, b, env = {}, { empty = false } = {}) {
   const previous = () =>
     first(
       db,
-      "SELECT source,first_point FROM imports WHERE project=? AND fingerprint=?",
-      p,
+      "SELECT source,first_point FROM imports WHERE fingerprint=?",
       key,
     );
   if (!errors.length) {
@@ -140,16 +138,15 @@ export async function ingest(db, p, b, env = {}, { empty = false } = {}) {
     // Fiche désignée par son identifiant court (WIKI-12).
     const short = /^WIKI-(\d{1,9})$/i.exec(x.target);
     if (short) {
-      const found = await first(db, "SELECT id FROM entries WHERE project=? AND ref=?", p, +short[1]);
+      const found = await first(db, "SELECT id FROM entries WHERE ref=?", +short[1]);
       if (found) x.target = found.id;
     }
     const t =
       destinations.get(x.target) ??
       (await first(
         db,
-        "SELECT e.rev,e.wiki,e.ref,p.title,p.archived_at FROM entries e JOIN proposals p ON p.id=e.proposal WHERE e.id=? AND e.project=?",
+        "SELECT e.rev,e.wiki,e.ref,p.title,p.archived_at FROM entries e JOIN proposals p ON p.id=e.proposal WHERE e.id=?",
         x.target,
-        p,
       ));
     if (!t)
       errors.push(
@@ -189,19 +186,17 @@ export async function ingest(db, p, b, env = {}, { empty = false } = {}) {
     } else destinations.set(x.target, t);
   }
   if (errors.length) refuse(conflicts === errors.length);
-  const sourceKey = await fingerprint([p, title, transcript, url]);
+  const sourceKey = await fingerprint([title, transcript, url]);
   const large = transcript.length > partLength;
   const source = large
     ? await first(
         db,
-        "SELECT id FROM sources WHERE project=? AND fingerprint=?",
-        p,
+        "SELECT id FROM sources WHERE fingerprint=?",
         sourceKey,
       )
     : await first(
         db,
-        "SELECT id FROM sources WHERE project=? AND title=? AND transcript=? AND url=?",
-        p,
+        "SELECT id FROM sources WHERE title=? AND transcript=? AND url=?",
         title,
         transcript,
         url,
@@ -211,9 +206,8 @@ export async function ingest(db, p, b, env = {}, { empty = false } = {}) {
   const batch = [
     sql(
       db,
-      "INSERT OR IGNORE INTO sources(id,project,title,transcript,url,created,fingerprint) VALUES(?,?,?,?,?,?,?)",
+      "INSERT OR IGNORE INTO sources(id,title,transcript,url,created,fingerprint) VALUES(?,?,?,?,?,?)",
       sid,
-      p,
       title,
       large ? "" : transcript,
       url,
@@ -222,9 +216,9 @@ export async function ingest(db, p, b, env = {}, { empty = false } = {}) {
     ),
   ];
   if (keyDocument)
-    batch.push(sql(db, "UPDATE sources SET key_document=1 WHERE id=? AND project=?", sid, p));
+    batch.push(sql(db, "UPDATE sources SET key_document=1 WHERE id=?", sid));
   if (kind)
-    batch.push(sql(db, "UPDATE sources SET kind=? WHERE id=? AND project=?", kind, sid, p));
+    batch.push(sql(db, "UPDATE sources SET kind=? WHERE id=?", kind, sid));
   if (large && !source) {
     for (let start = 0, position = 0; start < transcript.length; position++) {
       let end = Math.min(start + partLength, transcript.length);
@@ -243,9 +237,9 @@ export async function ingest(db, p, b, env = {}, { empty = false } = {}) {
     }
   }
   // Limit each binding while keeping the entire import in one atomic DB batch.
-  const insertPoints = `INSERT INTO proposals(id,project,source,title,body,category,quote,delivery,scope,
+  const insertPoints = `INSERT INTO proposals(id,source,title,body,category,quote,delivery,scope,
     maturity,priority,stakeholders,tags,target,base_rev,created)
-    SELECT value->>'$.id',?,?,value->>'$.title',value->>'$.body',value->>'$.category',
+    SELECT value->>'$.id',?,value->>'$.title',value->>'$.body',value->>'$.category',
     value->>'$.quote',value->>'$.delivery',value->>'$.scope',value->>'$.maturity',value->>'$.priority',
     value->>'$.stakeholders',value->>'$.tags',value->>'$.target',value->>'$.base_rev',?
     FROM json_each(?) ORDER BY CAST(key AS INTEGER)`;
@@ -255,7 +249,7 @@ export async function ingest(db, p, b, env = {}, { empty = false } = {}) {
   function flush() {
     if (group.length)
       batch.push(
-        sql(db, insertPoints, p, sid, date, "[" + group.join(",") + "]"),
+        sql(db, insertPoints, sid, date, "[" + group.join(",") + "]"),
       );
     group = [];
     length = 0;
@@ -272,9 +266,9 @@ export async function ingest(db, p, b, env = {}, { empty = false } = {}) {
   flush();
   if (firstPoint)
     batch.push(
-      sql(db, "INSERT INTO imports VALUES(?,?,?,?)", p, key, sid, firstPoint),
+      sql(db, "INSERT INTO imports(fingerprint,source,first_point) VALUES(?,?,?)", key, sid, firstPoint),
     );
-  const proposed = proposeAnswers(db, p, found, sid, date);
+  const proposed = proposeAnswers(db, found, sid, date);
   batch.push(...proposed);
   let results;
   try {
@@ -295,12 +289,11 @@ export async function ingest(db, p, b, env = {}, { empty = false } = {}) {
 // Sortie d'une carte : wiki (fiche, ou fiche en réflexion), wiki + ticket,
 // écartée, ou brouillon enregistré (pending).
 const outcomes = { wiki: "approved", ticket: "approved", rejected: "rejected", pending: "pending" };
-export async function review(db, p, b, env = {}) {
+export async function review(db, b, env = {}) {
   const item = await first(
     db,
-    "SELECT * FROM proposals WHERE id=? AND project=?",
+    "SELECT * FROM proposals WHERE id=?",
     b.id,
-    p,
   );
   requireThat(item, "Proposition introuvable.", 404);
   const outcome = option(b.outcome, Object.keys(outcomes), "sortie"),
@@ -315,13 +308,12 @@ export async function review(db, p, b, env = {}) {
   if (item.target && status === "approved") {
     const target = await first(
       db,
-      "SELECT c.archived_at FROM entries e JOIN proposals c ON c.id=e.proposal WHERE e.id=? AND e.project=?",
+      "SELECT c.archived_at FROM entries e JOIN proposals c ON c.id=e.proposal WHERE e.id=?",
       item.target,
-      p,
     );
     requireThat(!target?.archived_at, "Fiche archivée : la restaurer avant d'appliquer une mise à jour.", 409);
   }
-  if (withTicket) await ticketAllowed(db, p, props.maturity, item.target, env);
+  if (withTicket) await ticketAllowed(db, props.maturity, item.target, env);
   const args = [
     str(b.title, "titre", 250),
     str(b.body, "contenu"),
@@ -336,19 +328,18 @@ export async function review(db, p, b, env = {}) {
     status,
     reviewToken,
     item.id,
-    p,
     b.rev,
   ];
   let guard = "";
   if (item.target && status === "approved") {
     guard =
-      " AND EXISTS(SELECT 1 FROM entries WHERE id=? AND rev=? AND project=?)";
-    args.push(item.target, item.base_rev, p);
+      " AND EXISTS(SELECT 1 FROM entries WHERE id=? AND rev=?)";
+    args.push(item.target, item.base_rev);
   }
   const batch = [
     sql(
       db,
-      "UPDATE proposals SET title=?,body=?,category=?,delivery=?,scope=?,maturity=?,priority=?,stakeholders=?,tags=?,decided_at=?,status=?,review_token=?,rev=rev+1 WHERE id=? AND project=? AND rev=? AND status='pending'" +
+      "UPDATE proposals SET title=?,body=?,category=?,delivery=?,scope=?,maturity=?,priority=?,stakeholders=?,tags=?,decided_at=?,status=?,review_token=?,rev=rev+1 WHERE id=? AND rev=? AND status='pending'" +
         guard,
       ...args,
     ),
@@ -357,10 +348,9 @@ export async function review(db, p, b, env = {}) {
     batch.push(
       sql(
         db,
-        `INSERT INTO comments(id,project,entry,proposal,rev,author,agent,body,created)
-        SELECT ?,?,NULL,?,NULL,?,0,?,? WHERE EXISTS(SELECT 1 FROM proposals WHERE id=? AND review_token=?)`,
+        `INSERT INTO comments(id,entry,proposal,rev,author,agent,body,created)
+        SELECT ?,NULL,?,NULL,?,0,?,? WHERE EXISTS(SELECT 1 FROM proposals WHERE id=? AND review_token=?)`,
         id(),
-        p,
         item.id,
         await me(db, env),
         added,
@@ -387,43 +377,41 @@ export async function review(db, p, b, env = {}) {
       batch.push(
         sql(
           db,
-          "INSERT INTO entries(id,project,proposal,rev,wiki) SELECT ?,?,?,1,1 WHERE EXISTS(SELECT 1 FROM proposals WHERE id=? AND review_token=?)",
+          "INSERT INTO entries(id,proposal,rev,wiki) SELECT ?,?,1,1 WHERE EXISTS(SELECT 1 FROM proposals WHERE id=? AND review_token=?)",
           entry,
-          p,
           item.id,
           item.id,
           reviewToken,
         ),
       );
-    batch.push(revision(db, p, item.id, "arbitrage", time));
+    batch.push(revision(db, item.id, "arbitrage", time));
     // Les commentaires de la carte rejoignent le fil de la fiche, rattachés à
     // la révision qu'elle devient.
     batch.push(
       sql(
         db,
         `UPDATE comments SET entry=?,rev=(SELECT rev FROM entries WHERE id=?)
-        WHERE proposal=? AND project=? AND entry IS NULL
+        WHERE proposal=? AND entry IS NULL
         AND EXISTS(SELECT 1 FROM entries WHERE id=? AND proposal=?)`,
         entry,
         entry,
         item.id,
-        p,
         entry,
         item.id,
       ),
     );
   }
-  if (withTicket) batch.push(newTicket(db, p, entry, item.id, time));
+  if (withTicket) batch.push(newTicket(db, entry, item.id, time));
   const result = await db.batch(batch);
   requireThat(
     result[0].changes === 1,
     "La proposition ou la fiche a changé. Recharge les données avant de poursuivre.",
     409,
   );
-  await numberEntries(db, p);
+  await numberEntries(db);
   return { status };
 }
-// Outils MCP des agents : définition et appel. a.project : le projet du dépôt.
+// Outils MCP des agents : définition et appel (db, arguments, env).
 export const tools = [
   {
     name: "submit_proposals",
@@ -530,10 +518,10 @@ export const tools = [
         : " Aucun tag dans le wiki pour l'instant.";
       if (set.sourceKinds.length) schema.properties.source.properties.kind.enum = set.sourceKinds;
     },
-    run: (db, a, env) => ingest(db, a.project, a, env),
+    run: (db, a, env) => ingest(db, a, env),
   },
 ];
-// Routes POST de l'interface : (db, projet, corps, env).
+// Routes POST de l'interface : (db, corps, env).
 export const routes = {
   "/api/import": ingest,
   "/api/review": review,

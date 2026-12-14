@@ -66,8 +66,8 @@ export async function saveSettings(b, env) {
   await env.SETTINGS.set(next);
   return settings(env);
 }
-// Routes POST de l'interface : (db, projet, corps, env).
+// Routes POST de l'interface : (db, corps, env).
 export const routes = {
-  "/api/settings": (db, p, b, env) => saveSettings(b, env),
-  "/api/me": (db, p, b) => setMe(db, b),
+  "/api/settings": (db, b, env) => saveSettings(b, env),
+  "/api/me": (db, b) => setMe(db, b),
 };

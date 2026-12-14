@@ -1,7 +1,7 @@
 // Tickets : demande depuis une fiche « Décidé », export par le runner ou un agent.
 import { decided, wikiRef } from "../shared/model.js";
 import { threadOf } from "./comments.js";
-import { first, id, now, Problem, project, requireThat, rows, sql, str, stringTool } from "./core.js";
+import { first, id, now, Problem, requireThat, rows, sql, str, stringTool } from "./core.js";
 import { runnerSeen } from "./runner.js";
 
 // Un ticket se crée depuis une fiche « Décidé » : il part aussitôt vers la
@@ -16,7 +16,7 @@ const currentProposal =
 const ticketFree = (entry) =>
   `NOT EXISTS(SELECT 1 FROM entries WHERE id=${entry} AND external_ticket IS NOT NULL)
   AND NOT EXISTS(SELECT 1 FROM ticket_exports WHERE entry=${entry} AND exported_at IS NULL)`;
-export async function ticketAllowed(db, p, maturity, entry, env) {
+export async function ticketAllowed(db, maturity, entry, env) {
   requireThat(maturity === decided, "Un ticket se crée depuis une fiche « " + decided + " ».", 409);
   requireDestination(env);
   if (entry)
@@ -28,31 +28,29 @@ export async function ticketAllowed(db, p, maturity, entry, env) {
 }
 // Ticket demandé pour une fiche, si elle est bien à la version attendue et
 // n'en a pas déjà un (sans effet sinon).
-export const newTicket = (db, p, entry, proposal, time) =>
+export const newTicket = (db, entry, proposal, time) =>
   sql(
     db,
-    `INSERT INTO ticket_exports(id,project,entry,proposal,created,export_requested)
-    SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM entries WHERE id=? AND proposal=? AND project=?)
+    `INSERT INTO ticket_exports(id,entry,proposal,created,export_requested)
+    SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM entries WHERE id=? AND proposal=?)
     AND ${ticketFree("?")}`,
     id(),
-    p,
     entry,
     proposal,
     time,
     time,
     entry,
     proposal,
-    p,
     entry,
     entry,
   );
 // onlyOpen : tickets demandés, pas encore exportés ni réservés.
-export function ticketRows(db, projectId, onlyOpen = false) {
+export function ticketRows(db, onlyOpen = false) {
   const filter = onlyOpen ? " AND t.exported_at IS NULL AND (t.claim IS NULL OR t.expires<=?)" : "";
   const time = now();
   return rows(
     db,
-    `SELECT t.id,t.project,t.entry AS entry_id,e.rev AS entry_rev,e.ref,t.created,
+    `SELECT t.id,t.entry AS entry_id,e.rev AS entry_rev,e.ref,t.created,
     p.title,p.body,p.category,p.delivery,p.scope,p.maturity,p.priority,p.stakeholders,p.tags,
     ${threadOf("p", "t.entry")} AS comments,p.rev,p.source,p.decided_at,
     s.title AS source_title,s.url AS source_url,p.quote,t.exported_at,t.external_tool,t.external_ref,t.external_url,
@@ -60,18 +58,16 @@ export function ticketRows(db, projectId, onlyOpen = false) {
     CASE WHEN t.exported_at IS NOT NULL THEN 'exported' WHEN t.expires>? THEN 'claimed' ELSE 'ready' END AS status
     FROM ticket_exports t JOIN proposals p ON p.id=${ticketProposal} JOIN sources s ON s.id=p.source
     LEFT JOIN entries e ON e.id=t.entry
-    WHERE t.project=?` +
+    WHERE 1` +
       filter +
       " ORDER BY t.rowid",
     time,
-    projectId,
     ...(onlyOpen ? [time] : []),
   );
 }
 // Destination des tickets : arbitr.config.json, lu et écrit par le CLI (env.TICKETS).
 export const ticketDestination = (env) => env.TICKETS?.get() ?? null;
 export async function setTicketDestination(db, a, env = {}) {
-  await project(db, a.project);
   const destination = {
     tool: str(a.tool, "outil", 120),
     target: str(a.target, "cible", 500),
@@ -107,11 +103,10 @@ export async function claimTicket(db, a) {
     until = new Date(Date.now() + 15 * 60 * 1000).toISOString();
   const result = await sql(
     db,
-    `UPDATE ticket_exports SET claim=?,expires=?,proposal=${currentProposal} WHERE project=? AND id=?
+    `UPDATE ticket_exports SET claim=?,expires=?,proposal=${currentProposal} WHERE id=?
       AND exported_at IS NULL AND (claim IS NULL OR claim=? OR expires<=?)`,
     key,
     until,
-    a.project,
     a.id,
     key,
     time,
@@ -143,12 +138,11 @@ export async function confirmTicket(db, a) {
   const result = await sql(
     db,
     `UPDATE ticket_exports SET external_tool=?,external_ref=?,external_url=?,exported_at=?,expires=NULL,export_requested=NULL,export_error=NULL
-      WHERE project=? AND id=? AND claim=? AND exported_at IS NULL`,
+      WHERE id=? AND claim=? AND exported_at IS NULL`,
     tool,
     ref,
     url,
     now(),
-    a.project,
     a.id,
     key,
   ).run();
@@ -156,16 +150,14 @@ export async function confirmTicket(db, a) {
     await sql(
       db,
       `UPDATE entries SET external_ticket=(SELECT json_object('tool',external_tool,'ref',external_ref,'url',external_url,'at',exported_at)
-      FROM ticket_exports WHERE id=?) WHERE id=(SELECT entry FROM ticket_exports WHERE id=?) AND project=?`,
+      FROM ticket_exports WHERE id=?) WHERE id=(SELECT entry FROM ticket_exports WHERE id=?)`,
       a.id,
       a.id,
-      a.project,
     ).run();
   if (!result.changes) {
     const row = await first(
       db,
-      "SELECT * FROM ticket_exports WHERE project=? AND id=?",
-      a.project,
+      "SELECT * FROM ticket_exports WHERE id=?",
       a.id,
     );
     requireThat(
@@ -180,27 +172,25 @@ export async function confirmTicket(db, a) {
   return { id: a.id, status: "exported", tool, reference: ref, url };
 }
 // Ticket créé depuis une fiche du wiki : export demandé aussitôt.
-export async function createTicket(db, p, b, env) {
+export async function createTicket(db, b, env) {
   const entry = await first(
     db,
-    "SELECT e.id,e.proposal,p.maturity,p.archived_at FROM entries e JOIN proposals p ON p.id=e.proposal WHERE e.id=? AND e.project=? AND e.wiki=1",
+    "SELECT e.id,e.proposal,p.maturity,p.archived_at FROM entries e JOIN proposals p ON p.id=e.proposal WHERE e.id=? AND e.wiki=1",
     str(b.entry, "fiche", 250),
-    p,
   );
   requireThat(entry, "Fiche introuvable.", 404);
   requireThat(!entry.archived_at, "Fiche archivée : pas de ticket.", 409);
-  await ticketAllowed(db, p, entry.maturity, entry.id, env);
-  const result = await newTicket(db, p, entry.id, entry.proposal, now()).run();
+  await ticketAllowed(db, entry.maturity, entry.id, env);
+  const result = await newTicket(db, entry.id, entry.proposal, now()).run();
   requireThat(result.changes === 1, "Cette fiche a déjà un ticket.", 409);
   return { entry: entry.id };
 }
 // Ticket créé à la main dans l'outil : la fiche garde son lien.
-export async function linkTicket(db, p, b) {
+export async function linkTicket(db, b) {
   const entry = await first(
     db,
-    "SELECT e.id,e.proposal,p.maturity,p.archived_at FROM entries e JOIN proposals p ON p.id=e.proposal WHERE e.id=? AND e.project=? AND e.wiki=1",
+    "SELECT e.id,e.proposal,p.maturity,p.archived_at FROM entries e JOIN proposals p ON p.id=e.proposal WHERE e.id=? AND e.wiki=1",
     str(b.entry, "fiche", 250),
-    p,
   );
   requireThat(entry, "Fiche introuvable.", 404);
   requireThat(!entry.archived_at, "Fiche archivée : pas de ticket.", 409);
@@ -214,17 +204,15 @@ export async function linkTicket(db, p, b) {
   const [, inserted] = await db.batch([
     sql(
       db,
-      "DELETE FROM ticket_exports WHERE entry=? AND project=? AND exported_at IS NULL AND (claim IS NULL OR expires<=?)",
+      "DELETE FROM ticket_exports WHERE entry=? AND exported_at IS NULL AND (claim IS NULL OR expires<=?)",
       entry.id,
-      p,
       time,
     ),
     sql(
       db,
-      `INSERT INTO ticket_exports(id,project,entry,proposal,created,exported_at,external_tool,external_ref,external_url)
-      SELECT ?,?,?,?,?,?,?,?,? WHERE ${ticketFree("?")}`,
+      `INSERT INTO ticket_exports(id,entry,proposal,created,exported_at,external_tool,external_ref,external_url)
+      SELECT ?,?,?,?,?,?,?,? WHERE ${ticketFree("?")}`,
       ticket,
-      p,
       entry.id,
       entry.proposal,
       time,
@@ -251,28 +239,25 @@ export async function linkTicket(db, p, b) {
   return { entry: entry.id, tool, reference: ref, url };
 }
 // Demande d'export abandonnée (en attente ou en échec) : la fiche reste sans ticket.
-export async function removeTicket(db, p, b) {
+export async function removeTicket(db, b) {
   const result = await sql(
     db,
-    `DELETE FROM ticket_exports WHERE id=? AND project=? AND exported_at IS NULL AND (claim IS NULL OR expires<=?)`,
+    `DELETE FROM ticket_exports WHERE id=? AND exported_at IS NULL AND (claim IS NULL OR expires<=?)`,
     str(b.id, "ticket", 250),
-    p,
     now(),
   ).run();
   requireThat(result.changes === 1, "Ticket introuvable, exporté ou en cours d'export.", 409);
   return { id: b.id };
 }
 export async function requestExport(db, a, env) {
-  await project(db, a.project);
   requireDestination(env);
   const ticket = str(a.id, "ticket", 250),
     time = now();
   const r = await sql(
     db,
-    `UPDATE ticket_exports SET export_requested=?,export_error=NULL WHERE project=? AND id=?
+    `UPDATE ticket_exports SET export_requested=?,export_error=NULL WHERE id=?
     AND exported_at IS NULL AND (claim IS NULL OR expires<=?)`,
     time,
-    a.project,
     ticket,
     time,
   ).run();
@@ -280,17 +265,14 @@ export async function requestExport(db, a, env) {
   return { id: ticket };
 }
 export async function claimNextExport(db, a, env) {
-  const p = str(a.project, "projet", 250),
-    key = str(a.operation_id, "operation_id", 160);
-  await project(db, p);
-  await runnerSeen(db, p, a.runner);
+  const key = str(a.operation_id, "operation_id", 160);
+  await runnerSeen(db, a.runner);
   const time = now();
   const candidates = await rows(
     db,
-    `SELECT id FROM ticket_exports WHERE project=? AND export_requested IS NOT NULL
+    `SELECT id FROM ticket_exports WHERE export_requested IS NOT NULL
     AND export_error IS NULL AND exported_at IS NULL
     AND (claim IS NULL OR expires<=?) ORDER BY export_requested,rowid LIMIT 5`,
-    p,
     time,
   );
   for (const { id: ticket } of candidates) {
@@ -298,16 +280,15 @@ export async function claimNextExport(db, a, env) {
     if (!destination) {
       await sql(
         db,
-        "UPDATE ticket_exports SET export_error=? WHERE id=? AND project=?",
+        "UPDATE ticket_exports SET export_error=? WHERE id=?",
         "Destination des tickets non configurée.",
         ticket,
-        p,
       ).run();
       continue;
     }
     try {
-      const claim = await claimTicket(db, { project: p, id: ticket, operation_id: key });
-      const [job] = (await ticketRows(db, p)).filter((t) => t.id === ticket);
+      const claim = await claimTicket(db, { id: ticket, operation_id: key });
+      const [job] = (await ticketRows(db)).filter((t) => t.id === ticket);
       return { job: { ...job, marker: claim.marker }, destination, operation_id: key };
     } catch (e) {
       if (!(e instanceof Problem)) throw e;
@@ -318,17 +299,16 @@ export async function claimNextExport(db, a, env) {
 export async function failExport(db, a) {
   const result = await sql(
     db,
-    `UPDATE ticket_exports SET export_error=?,claim=NULL,expires=NULL WHERE project=? AND id=? AND claim=?
+    `UPDATE ticket_exports SET export_error=?,claim=NULL,expires=NULL WHERE id=? AND claim=?
     AND exported_at IS NULL`,
     str(a.error, "erreur", 4000),
-    a.project,
     str(a.id, "ticket", 250),
     str(a.operation_id, "operation_id", 160),
   ).run();
   requireThat(result.changes === 1, "Export repris ailleurs.", 409);
   return { id: a.id };
 }
-// Outils MCP des agents : définition et appel. a.project : le projet du dépôt.
+// Outils MCP des agents : définition et appel (db, arguments, env).
 export const tools = [
   {
     ...stringTool(
@@ -337,10 +317,9 @@ export const tools = [
       [],
     ),
     run: async (db, a, env) => {
-      await project(db, a.project);
       return {
         destination: requireDestination(env),
-        tickets: (await ticketRows(db, a.project, true)).map((t) => ({ ...t, ref: wikiRef(t.ref) || undefined })),
+        tickets: (await ticketRows(db, true)).map((t) => ({ ...t, ref: wikiRef(t.ref) || undefined })),
       };
     },
   },
@@ -391,11 +370,11 @@ export const runnerTools = {
   claim_next_ticket_export: claimNextExport,
   fail_ticket_export: failExport,
 };
-// Routes POST de l'interface : (db, projet, corps, env).
+// Routes POST de l'interface : (db, corps, env).
 export const routes = {
   "/api/tickets/create": createTicket,
   "/api/tickets/link": linkTicket,
   "/api/tickets/remove": removeTicket,
-  "/api/tickets/destination": (db, p, b, env) => setTicketDestination(db, { ...b, project: p }, env),
-  "/api/tickets/export": (db, p, b, env) => requestExport(db, { ...b, project: p }, env),
+  "/api/tickets/destination": (db, b, env) => setTicketDestination(db, b, env),
+  "/api/tickets/export": (db, b, env) => requestExport(db, b, env),
 };

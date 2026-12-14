@@ -39,23 +39,6 @@ export function option(value, choices, label = "") {
 export const sql = (db, query, ...args) => db.statement(query, ...args);
 export const rows = (db, query, ...args) => db.all(query, ...args);
 export const first = (db, query, ...args) => db.get(query, ...args);
-// Le projet est celui du dépôt, fourni par le CLI (env.PROJECT).
-export async function bootstrap(db, env) {
-  requireThat(env.PROJECT?.id, "Projet arbitr non configuré.", 500);
-  await sql(
-    db,
-    "INSERT OR IGNORE INTO projects(id,name) VALUES(?,?)",
-    env.PROJECT.id,
-    env.PROJECT.name,
-  ).run();
-}
-export async function project(db, p) {
-  requireThat(
-    await first(db, "SELECT id FROM projects WHERE id=?", p),
-    "Projet introuvable.",
-    404,
-  );
-}
 export const squash = (t) => String(t).replace(/\s+/g, " ").trim();
 // Outil MCP dont tous les champs sont du texte (optional : facultatifs).
 export function stringTool(name, description, fields, optional = []) {

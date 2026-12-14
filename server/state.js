@@ -1,40 +1,46 @@
 // État complet du projet pour l'interface.
 import { commentRows } from "./comments.js";
-import { first, project, rows } from "./core.js";
+import { rows } from "./core.js";
 import { bookQuery } from "./fiches.js";
+import { runner } from "./index.js";
 import { questionRows } from "./questions.js";
+import { runnerState } from "./runner.js";
 import { me, settings } from "./settings.js";
 import { sourceJobColumns } from "./source-jobs.js";
 import { ticketDestination, ticketRows } from "./tickets.js";
 
-export async function state(db, p, env = {}) {
-  await project(db, p);
-  const [project_, sources, proposals, entries, tickets, revisions, name, sourceJobs, questions, comments] = await Promise.all([
-    first(db, "SELECT id,name,runner_seen,runner_name,runner_agent,runner_agent_error FROM projects WHERE id=?", p),
+export async function state(db, env = {}) {
+  const [runner, sources, proposals, entries, tickets, revisions, name, sourceJobs, questions, comments] = await Promise.all([
+    runnerState(db),
     rows(
       db,
-      "SELECT id,title,url,created,key_document,kind FROM sources WHERE project=? ORDER BY rowid DESC",
-      p,
+      "SELECT id,title,url,created,key_document,kind FROM sources ORDER BY rowid DESC",
     ),
     rows(
       db,
-      "SELECT * FROM proposals WHERE project=? ORDER BY created DESC,rowid",
-      p,
+      "SELECT * FROM proposals ORDER BY created DESC,rowid",
     ),
-    rows(db, bookQuery + " ORDER BY e.rowid DESC", p),
-    ticketRows(db, p),
+    rows(db, bookQuery + " ORDER BY e.rowid DESC"),
+    ticketRows(db),
     rows(
       db,
-      "SELECT r.entry,r.rev,r.proposal,r.origin,r.at FROM revisions r JOIN entries e ON e.id=r.entry WHERE e.project=? ORDER BY r.at DESC,r.rev DESC",
-      p,
+      "SELECT r.entry,r.rev,r.proposal,r.origin,r.at FROM revisions r JOIN entries e ON e.id=r.entry ORDER BY r.at DESC,r.rev DESC",
     ),
     me(db, env),
-    rows(db, "SELECT " + sourceJobColumns + " FROM source_jobs WHERE project=? ORDER BY requested DESC", p),
-    questionRows(db, p),
-    commentRows(db, p),
+    rows(db, "SELECT " + sourceJobColumns + " FROM source_jobs ORDER BY requested DESC"),
+    questionRows(db),
+    commentRows(db),
   ]);
   return {
-    project: project_,
+    // Projet du dépôt et état du runner qui exécute les travaux de l'interface.
+    project: {
+      id: env.PROJECT.id,
+      name: env.PROJECT.name,
+      runner_seen: runner.seen ?? null,
+      runner_name: runner.name ?? null,
+      runner_agent: runner.agent ?? null,
+      runner_agent_error: runner.agent_error ?? null,
+    },
     sources,
     source_jobs: sourceJobs,
     questions,
@@ -49,5 +55,5 @@ export async function state(db, p, env = {}) {
     ticketSuggestion: env.TICKETS?.suggest?.() ?? null,
   };
 }
-// Route GET de l'interface : (db, projet, url, env).
-export const reads = { "/api/state": (db, p, url, env) => state(db, p, env) };
+// Route GET de l'interface : (db, url, env).
+export const reads = { "/api/state": (db, url, env) => state(db, env) };

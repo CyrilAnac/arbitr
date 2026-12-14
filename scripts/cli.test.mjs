@@ -521,14 +521,25 @@ test("base supprimée pendant que le processus tourne : rouverte, jamais un fich
   let reopened = 0;
   const db = database(file, { onReopen: () => reopened++ });
   t.after(() => db.close());
-  db.run("INSERT INTO projects(id,name) VALUES(?,?)", "a", "A");
+  db.run("INSERT INTO local_settings(key,value) VALUES(?,?)", "a", "A");
   rmSync(dir, { recursive: true, force: true });
   // Un autre processus recrée la base : celui-ci doit écrire dans la nouvelle.
-  db.run("INSERT INTO projects(id,name) VALUES(?,?)", "b", "B");
+  db.run("INSERT INTO local_settings(key,value) VALUES(?,?)", "b", "B");
   assert.equal(reopened, 1);
   const other = database(file);
-  assert.deepEqual(other.all("SELECT id FROM projects").map((r) => r.id), ["b"]);
+  assert.deepEqual(other.all("SELECT key FROM local_settings").map((r) => r.key), ["b"]);
   other.close();
+});
+
+test("requête SQL : autant d'arguments que de paramètres", async (t) => {
+  const { database } = await import("../server/db.js");
+  const db = database(":memory:");
+  t.after(() => db.close());
+  // node:sqlite lierait NULL au paramètre manquant.
+  assert.throws(() => db.run("INSERT INTO local_settings(key,value) VALUES(?,?)", "a"), /2 paramètres attendus, 1 reçus/);
+  assert.throws(() => db.get("SELECT 1 WHERE 1=?", 1, 2), /1 paramètres attendus, 2 reçus/);
+  // Un « ? » dans une chaîne SQL n'est pas un paramètre.
+  assert.equal(db.get("SELECT '?' AS q WHERE 1=?", 1).q, "?");
 });
 
 test("arbitr mcp transmet ses appels à l'interface déjà ouverte", async (t) => {

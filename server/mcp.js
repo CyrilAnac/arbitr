@@ -5,7 +5,7 @@ import { runnerTools as aiRunner } from "./ai.js";
 import { tools as cardTools } from "./cards.js";
 import { runnerTools as checkRunner, tools as checkTools } from "./checks.js";
 import { tools as commentTools } from "./comments.js";
-import { bootstrap, json, Problem, toolSchema } from "./core.js";
+import { json, Problem, toolSchema } from "./core.js";
 import { tools as feedbackTools } from "./feedback.js";
 import { tools as ficheTools, knownTags } from "./fiches.js";
 import { agentInstructions } from "./instructions.js";
@@ -33,7 +33,7 @@ const runnerOnly = { ...checkRunner, ...ticketRunner, ...aiRunner, ...sourceJobR
 
 // Outils listés aux agents, complétés par les paramètres du projet.
 export async function toolList(db, env) {
-  const tags = env.PROJECT?.id ? await knownTags(db, env.PROJECT.id) : [];
+  const tags = await knownTags(db);
   return tools.map((t) => ({ name: t.name, description: t.description, inputSchema: toolSchema(t, env, tags) }));
 }
 
@@ -42,8 +42,7 @@ export async function toolList(db, env) {
 export async function runnerCall(db, env, name, args = {}) {
   const run = Object.hasOwn(runnerOnly, name) ? runnerOnly[name] : byName.get(name)?.run;
   if (!run) throw new Problem(404, "Appel inconnu : " + name);
-  await bootstrap(db, env);
-  return run(db, { ...args, project: env.PROJECT.id }, env);
+  return run(db, { ...args }, env);
 }
 
 export async function mcp(db, b, env = {}) {
@@ -61,7 +60,7 @@ export async function mcp(db, b, env = {}) {
     try {
       const tool = byName.get(b.params.name);
       if (!tool) throw new Problem(404, "Outil inconnu.");
-      const a = { ...(b.params.arguments || {}), project: env.PROJECT.id };
+      const a = { ...(b.params.arguments || {}) };
       const result = await tool.run(db, a, env);
       return reply({ content: [{ type: "text", text: JSON.stringify(result) }] });
     } catch (e) {
