@@ -28,15 +28,16 @@ async function project(t) {
 }
 
 test("hypothèse IA : demande, réservation, recoupement, sans hypothèse, échec", async (t) => {
-  const { call, tool, runner, state, doc, entry, id } = await project(t);
+  const { call, tool, runner, state, job, doc, entry, id } = await project(t);
   const question = async () => (await state()).questions.find((q) => q.id === id);
 
   await call("/api/questions/hypothesis", { id });
-  const claim = await runner("claim_next_question_hypothesis", { operation_id: "h1", runner: "mac" });
-  assert.equal(claim.job.id, id);
+  const claim = await runner("claim_next_job", { operation_id: "h1", runner: "mac" });
+  assert.deepEqual([claim.kind, claim.job.id], ["hypothesis", id]);
   assert.deepEqual(claim.key_documents.map((d) => [d.title, d.text]), [["Devis signé", devis]]);
   assert.deepEqual(claim.answered.map((q) => [q.question, q.answer]), [["Faut-il un justificatif ?", "Oui, toujours."]]);
-  assert.equal((await runner("claim_next_question_hypothesis", { operation_id: "h2" })).job, null);
+  // Reste l'analyse de la réponse déjà donnée, pas d'autre hypothèse.
+  assert.equal((await runner("claim_next_job", { operation_id: "h2" })).kind, "source");
 
   // Fiche inconnue et citation absente du document : retirées.
   const h = await runner("report_question_hypothesis", {
@@ -60,11 +61,11 @@ test("hypothèse IA : demande, réservation, recoupement, sans hypothèse, éche
   assert.deepEqual(h.documents.map((d) => !!d.quote), [true, false]);
   let q = await question();
   assert.equal(JSON.parse(q.ai_hypothesis).answer, "Le responsable financier.");
-  assert.equal(q.ai_claim, null);
+  assert.equal(job("hypothesis", id), null);
 
   // Sans hypothèse : pas de réponse proposée, même si l'agent en écrit une.
   await call("/api/questions/hypothesis", { id });
-  await runner("claim_next_question_hypothesis", { operation_id: "h3" });
+  await runner("claim_next_job", { operation_id: "h3" });
   const none = await runner("report_question_hypothesis", {
     id,
     operation_id: "h3",
@@ -75,16 +76,16 @@ test("hypothèse IA : demande, réservation, recoupement, sans hypothèse, éche
 
   // Échec, puis texte de la question modifié : l'hypothèse ne vaut plus.
   await call("/api/questions/hypothesis", { id });
-  await runner("claim_next_question_hypothesis", { operation_id: "h4" });
-  await runner("fail_question_hypothesis", { id, operation_id: "h4", error: "Agent indisponible." });
+  await runner("claim_next_job", { operation_id: "h4" });
+  await runner("fail_job", { kind: "hypothesis", id, operation_id: "h4", error: "Agent indisponible." });
   q = await question();
-  assert.equal(q.ai_error, "Agent indisponible.");
+  assert.equal(job("hypothesis", id).error, "Agent indisponible.");
   await call("/api/questions/update", { id, rev: q.rev, asked_to: "Équipe" });
-  assert.equal((await question()).ai_error, "Agent indisponible.");
+  assert.equal(job("hypothesis", id).error, "Agent indisponible.");
   q = await question();
   await call("/api/questions/update", { id, rev: q.rev, title: "Qui valide un remboursement de 900 € ?" });
   q = await question();
-  assert.deepEqual([q.ai_requested, q.ai_error, q.ai_hypothesis], [null, null, null]);
+  assert.deepEqual([job("hypothesis", id), q.ai_hypothesis], [null, null]);
 
   // Question répondue : plus d'hypothèse.
   await call("/api/questions/answer", { id, rev: q.rev, answer: "Le responsable financier." });
@@ -92,7 +93,7 @@ test("hypothèse IA : demande, réservation, recoupement, sans hypothèse, éche
 });
 
 test("runner : hypothèse IA préparée avec le wiki, les documents clés et les réponses", async (t) => {
-  const { call, tool, runner, state, doc, id } = await project(t);
+  const { call, tool, runner, state, job, doc, id } = await project(t);
   const bin = mkdtempSync(join(tmpdir(), "arbitr-bin-"));
   writeFileSync(
     join(bin, "claude"),
@@ -126,11 +127,11 @@ console.log(JSON.stringify({ structured_output: out }));
   });
   await call("/api/questions/hypothesis", { id });
   let q;
-  for (let i = 0; i < 100 && !q?.ai_hypothesis && !q?.ai_error; i++) {
+  for (let i = 0; i < 100 && !q?.ai_hypothesis && !job("hypothesis", id)?.error; i++) {
     await new Promise((r) => setTimeout(r, 100));
     q = (await state()).questions.find((x) => x.id === id);
   }
-  assert.equal(q.ai_error, null, logs.join("\n"));
+  assert.equal(job("hypothesis", id), null, logs.join("\n"));
   const h = JSON.parse(q.ai_hypothesis);
   assert.deepEqual([h.level, h.answer, h.documents[0].quote], ["Fondée", "Le responsable financier.", "validés par le responsable financier"]);
   assert.ok(logs.some((l) => l.startsWith("Hypothèse IA (Fondée)")), logs.join("\n"));

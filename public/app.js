@@ -353,9 +353,27 @@ async function api(url, body) {
   if (result == null) throw Error("Réponse JSON illisible du serveur arbitr.");
   return result;
 }
+// Travaux du runner (d.jobs) rattachés à leur cible : check_job et review_job
+// d'une carte, hypothesis_job d'une question, job d'un dépôt de source.
+function withJobs(d) {
+  const of = new Map(d.jobs.map((j) => [j.kind + ":" + j.target, j]));
+  for (const p of d.proposals) {
+    p.check_job = of.get("check:" + p.id) ?? null;
+    p.review_job = of.get("review:" + p.id) ?? null;
+  }
+  for (const q of d.questions) q.hypothesis_job = of.get("hypothesis:" + q.id) ?? null;
+  for (const j of d.source_jobs) j.job = of.get("source:" + j.id) ?? null;
+  return d;
+}
+const loadState = async () => withJobs(await api("/api/state"));
+// Travail du runner : en échec, en cours (réservation valide) ou en attente.
+function runState(job) {
+  if (job.error) return "failed";
+  return job.claim_until && Date.parse(job.claim_until) > Date.now() ? "running" : "queued";
+}
 async function load() {
   const seq = ++epoch;
-  const d = await api("/api/state");
+  const d = await loadState();
   if (seq !== epoch) return;
   project = d.project.id;
   data = d;
@@ -1307,12 +1325,8 @@ function agentStatus() {
 const codeText = (text) =>
   h(text).replace(/`([^`\n]+)`/g, "<code>$1</code>");
 function checkState(card) {
-  if (!card.check_code) return "none";
-  if (card.code_status) return "done";
-  if (card.code_error) return "failed";
-  if (card.code_claim && Date.parse(card.code_claim_until) > Date.now())
-    return "running";
-  return "queued";
+  if (card.check_job) return runState(card.check_job);
+  return card.code_status ? "done" : "none";
 }
 const checkInFlight = (card) =>
   ["queued", "running"].includes(checkState(card)) && card.status !== "rejected";
@@ -1362,7 +1376,7 @@ function codeCheckInfo(card) {
       '<div class="excerpt code-check">' +
       head("Sans constat") +
       '<p class="agent-comment">' +
-      h(card.code_error) +
+      h(card.check_job?.error) +
       '</p><div class="code-check-foot">' +
       relaunch +
       "</div></div>"
@@ -1379,11 +1393,8 @@ function codeCheckInfo(card) {
 }
 // Commentaire IA : wiki, documents clés et vérification du code.
 function aiState(card) {
-  if (card.ai_review) return "done";
-  if (card.ai_error) return "failed";
-  if (!card.ai_requested) return "none";
-  if (card.ai_claim && Date.parse(card.ai_claim_until) > Date.now()) return "running";
-  return "queued";
+  if (card.review_job) return runState(card.review_job);
+  return card.ai_review ? "done" : "none";
 }
 const aiInFlight = (card) =>
   ["queued", "running"].includes(aiState(card)) && card.status !== "rejected";
@@ -1413,7 +1424,7 @@ function aiReviewInfo(card) {
       '<div class="excerpt ai-review">' +
       head("Sans commentaire") +
       '<p class="agent-comment">' +
-      h(card.ai_error) +
+      h(card.review_job?.error) +
       '</p><div class="code-check-foot">' +
       button("Relancer") +
       "</div></div>"
@@ -1493,11 +1504,8 @@ function aiDocuments(list) {
 // Hypothèse IA d'une question ouverte : réponse proposée à partir du wiki,
 // des documents clés et des réponses déjà données, ou absence d'hypothèse.
 function hypothesisState(q) {
-  if (q.ai_hypothesis) return "done";
-  if (q.ai_error) return "failed";
-  if (!q.ai_requested) return "none";
-  if (q.ai_claim && Date.parse(q.ai_claim_until) > Date.now()) return "running";
-  return "queued";
+  if (q.hypothesis_job) return runState(q.hypothesis_job);
+  return q.ai_hypothesis ? "done" : "none";
 }
 function hypothesisInfo(q) {
   const state = hypothesisState(q);
@@ -1522,7 +1530,7 @@ function hypothesisInfo(q) {
     return box(
       head("Échec", "failed") +
         '<p class="agent-comment">' +
-        h(q.ai_error) +
+        h(q.hypothesis_job?.error) +
         '</p><div class="code-check-foot">' +
         button("Relancer") +
         "</div>",
@@ -2120,9 +2128,7 @@ function questionModal(id, entry = "") {
 // Sources déposées dans l'interface : transcription (PDF) et cartes proposées par le runner.
 function jobState(j) {
   if (j.done_at) return "done";
-  if (j.error) return "failed";
-  if (j.claim_until && Date.parse(j.claim_until) > Date.now()) return "running";
-  return "queued";
+  return j.job ? runState(j.job) : "queued";
 }
 const jobInFlight = (j) => ["queued", "running"].includes(jobState(j));
 function jobTile(j) {
@@ -2148,7 +2154,7 @@ function jobTile(j) {
     '">' +
     h(label) +
     "</span>" +
-    (state === "failed" ? '<p class="agent-comment agent-off">' + h(j.error) + "</p>" : "") +
+    (state === "failed" ? '<p class="agent-comment agent-off">' + h(j.job.error) + "</p>" : "") +
     '<div class="check-progress' +
     (state === "running" ? " on" : "") +
     '"></div>' +
@@ -4330,16 +4336,13 @@ document.addEventListener("keydown", (e) => {
 // Les sources envoyées par un agent et les résultats des vérifications
 // apparaissent sans recharger la page. Pendant une saisie, seul le bloc de
 // vérification de la carte affichée est mis à jour.
-const hypothesisFields = ["ai_requested", "ai_hypothesis", "ai_at", "ai_claim", "ai_claim_until", "ai_error"];
-const liveFields = [
-  "check_code", "code_status", "code_comment", "checked_at", "code_claim", "code_claim_until", "code_error",
-  "ai_requested", "ai_review", "ai_at", "ai_claim", "ai_claim_until", "ai_error",
-];
+const hypothesisFields = ["ai_hypothesis", "ai_at", "hypothesis_job"];
+const liveFields = ["code_status", "code_comment", "checked_at", "check_job", "ai_review", "ai_at", "review_job"];
 function signature(d) {
   const seen = d.project.runner_seen;
   return JSON.stringify([
     d.sources.map((s) => s.id),
-    d.proposals.map((p) => [p.id, p.status, p.rev, p.code_status, p.code_error, checkState(p), aiState(p)]),
+    d.proposals.map((p) => [p.id, p.status, p.rev, p.code_status, checkState(p), aiState(p), p.check_job?.error]),
     d.sources.map((s) => s.key_document),
     d.tickets.map((t) => [t.id, t.status, t.rev, t.external_ref, ticketState(t)]),
     d.revisions.length,
@@ -4361,7 +4364,7 @@ async function refresh() {
       data.proposals.filter((x) => x.status === "pending").map((x) => x.id),
     ),
     old = signature(data);
-  const d = await api("/api/state");
+  const d = await loadState();
   if (seq !== epoch || busy) return;
   if (signature(d) === old) {
     data.project = d.project;

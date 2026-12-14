@@ -1,6 +1,7 @@
 // Questions ouvertes : ouverture, réponse, réponses trouvées dans une source.
 import { citedRefs, citesOwnRef, questionRef, wikiRef } from "../shared/model.js";
 import { first, id, now, option, Problem, requireThat, rows, sql, str } from "./core.js";
+import { dropJob } from "./jobs.js";
 import { settings } from "./settings.js";
 
 // Schéma d'une réponse trouvée dans la source pour une question ouverte.
@@ -255,23 +256,26 @@ export async function updateQuestion(db, b, env) {
   const f = questionFields(b, env, q);
   // Fiche inchangée : gardée, même archivée depuis.
   const entry = b.entry === undefined || b.entry === q.entry ? q.entry : await questionEntry(db, b.entry);
-  const r = await sql(
-    db,
-    `UPDATE questions SET title=?,body=?,asked_by=?,asked_to=?,priority=?,entry=?,rev=rev+1${
-      f.title !== q.title || f.body !== q.body
-        ? ",ai_requested=NULL,ai_hypothesis=NULL,ai_at=NULL,ai_claim=NULL,ai_claim_until=NULL,ai_error=NULL"
-        : ""
-    }
-    WHERE id=? AND rev=? AND status='open'`,
+  // Question reformulée : son hypothèse IA ne vaut plus.
+  const rephrased = f.title !== q.title || f.body !== q.body;
+  const [r] = await db.batch([
+    sql(
+      db,
+      `UPDATE questions SET title=?,body=?,asked_by=?,asked_to=?,priority=?,entry=?,rev=rev+1${
+        rephrased ? ",ai_hypothesis=NULL,ai_at=NULL" : ""
+      }
+      WHERE id=? AND rev=? AND status='open'`,
     f.title,
     f.body,
     f.asked_by,
     f.asked_to,
     f.priority,
-    entry,
-    q.id,
-    b.rev,
-  ).run();
+      entry,
+      q.id,
+      b.rev,
+    ),
+    ...(rephrased ? [dropJob(db, "hypothesis", q.id)] : []),
+  ]);
   requireThat(r.changes === 1, "La question a changé ou n'est plus ouverte. Recharge les données.", 409);
   return { id: q.id };
 }

@@ -397,27 +397,27 @@ test("export en un clic : fiche « Décidé », file, réservation, échec, rela
 
   // Demandés : proposés au runner, et à un agent interactif tant qu'ils ne sont pas réservés.
   assert.deepEqual((await r.p.tool("list_ready_tickets", {})).tickets.map((x) => x.id), [A, B]);
-  const first = await r.p.tool("claim_next_ticket_export", { operation_id: "op-1", runner: "test" });
+  const first = await r.p.tool("claim_next_job", { operation_id: "op-1", runner: "test" });
   assert.equal(first.job.id, A);
   assert.equal(first.job.marker, "Arbitr:" + A);
   assert.equal(first.destination.target, "acme/portail-client");
-  const second = await r.p.tool("claim_next_ticket_export", { operation_id: "op-2", runner: "test" });
+  const second = await r.p.tool("claim_next_job", { operation_id: "op-2", runner: "test" });
   assert.equal(second.job.id, B);
-  assert.equal((await r.p.tool("claim_next_ticket_export", { operation_id: "op-3" })).job, null);
+  assert.equal((await r.p.tool("claim_next_job", { operation_id: "op-3" })).job, null);
   let tickets = (await r.state()).tickets;
   assert.deepEqual(tickets.map((x) => x.status), ["claimed", "claimed"]);
   assert.deepEqual((await r.p.tool("list_ready_tickets", {})).tickets, []);
 
   // Échec : la demande reste, avec l'erreur, et n'est pas reprise seule.
-  await r.p.tool("fail_ticket_export", { id: A, operation_id: "op-1", error: "Accès refusé." });
+  await r.p.tool("fail_job", { kind: "ticket", id: A, operation_id: "op-1", error: "Accès refusé." });
   tickets = (await r.state()).tickets;
   assert.equal(tickets[0].status, "ready");
   assert.equal(tickets[0].export_error, "Accès refusé.");
-  assert.equal((await r.p.tool("claim_next_ticket_export", { operation_id: "op-4" })).job, null);
+  assert.equal((await r.p.tool("claim_next_job", { operation_id: "op-4" })).job, null);
   // Relance.
   await post("/api/tickets/export", { id: A });
   assert.equal((await r.state()).tickets[0].export_error, null);
-  const again = await r.p.tool("claim_next_ticket_export", { operation_id: "op-5" });
+  const again = await r.p.tool("claim_next_job", { operation_id: "op-5" });
   assert.equal(again.job.id, A);
 
   // Confirmation par le runner : la fiche garde le lien.
@@ -457,10 +457,10 @@ test("documents clés et commentaire IA", async (t) => {
   const call = async (path, body) => (await r.p.call(path, body)).status;
 
   assert.equal(await call("/api/ai/request", { id: card.id }), 200);
-  const claim = await r.p.tool("claim_next_ai_review", { operation_id: "ai-1", runner: "test" });
+  const claim = await r.p.tool("claim_next_job", { operation_id: "ai-1", runner: "test" });
   assert.equal(claim.job.id, card.id);
   assert.deepEqual(claim.key_documents.map((d) => [d.title, d.text]), [["Devis signé", devis]]);
-  assert.equal((await r.p.tool("claim_next_ai_review", { operation_id: "ai-2" })).job, null);
+  assert.equal((await r.p.tool("claim_next_job", { operation_id: "ai-2" })).job, null);
 
   const review = await r.p.tool("report_ai_review", {
     id: card.id,
@@ -487,15 +487,15 @@ test("documents clés et commentaire IA", async (t) => {
   s = await r.state();
   const done = s.proposals.find((x) => x.id === card.id);
   assert.equal(JSON.parse(done.ai_review).recommendation, "À préciser");
-  assert.equal(done.ai_claim, null);
+  assert.equal(r.p.db.get("SELECT 1 AS x FROM jobs WHERE kind='review' AND target=?", card.id), null);
 
   // Relance, puis échec.
   await call("/api/ai/request", { id: card.id });
   assert.equal((await r.state()).proposals.find((x) => x.id === card.id).ai_review, null);
-  await r.p.tool("claim_next_ai_review", { operation_id: "ai-3" });
-  await r.p.tool("fail_ai_review", { id: card.id, operation_id: "ai-3", error: "Agent indisponible." });
-  assert.equal((await r.state()).proposals.find((x) => x.id === card.id).ai_error, "Agent indisponible.");
-  assert.equal((await r.p.tool("claim_next_ai_review", { operation_id: "ai-4" })).job, null);
+  await r.p.tool("claim_next_job", { operation_id: "ai-3" });
+  await r.p.tool("fail_job", { kind: "review", id: card.id, operation_id: "ai-3", error: "Agent indisponible." });
+  assert.equal(r.p.db.get("SELECT error FROM jobs WHERE kind='review' AND target=?", card.id).error, "Agent indisponible.");
+  assert.equal((await r.p.tool("claim_next_job", { operation_id: "ai-4" })).job, null);
 
   // Propriété retirée.
   assert.equal(await call("/api/sources/key", { source: doc.source, key_document: false }), 200);

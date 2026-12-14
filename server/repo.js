@@ -298,6 +298,15 @@ const repoOps = {
     const f = questionFile(o.question);
     const entry = f.entry && (await first(db, "SELECT id FROM entries WHERE id=?", f.entry));
     const source = f.source ? await repoSource(db, { source: f.source, quote: f.quote, url: f.url }) : null;
+    // Question reformulée dans le dépôt : l'hypothèse IA demandée ne vaut plus.
+    await sql(
+      db,
+      "DELETE FROM jobs WHERE kind='hypothesis' AND target=? AND EXISTS(SELECT 1 FROM questions WHERE id=? AND (title<>? OR body<>?))",
+      f.id,
+      f.id,
+      f.title,
+      f.body,
+    ).run();
     await sql(
       db,
       `INSERT INTO questions(id,title,body,asked_by,asked_to,priority,source,quote,created,rev,synced_rev,status,
@@ -312,9 +321,7 @@ const repoOps = {
       proposed_source=CASE WHEN excluded.status='open' THEN questions.proposed_source END,
       proposed_at=CASE WHEN excluded.status='open' THEN questions.proposed_at END,
       ai_hypothesis=CASE WHEN excluded.title=questions.title AND excluded.body=questions.body THEN questions.ai_hypothesis END,
-      ai_requested=CASE WHEN excluded.title=questions.title AND excluded.body=questions.body THEN questions.ai_requested END,
-      ai_at=CASE WHEN excluded.title=questions.title AND excluded.body=questions.body THEN questions.ai_at END,
-      ai_error=CASE WHEN excluded.title=questions.title AND excluded.body=questions.body THEN questions.ai_error END`,
+      ai_at=CASE WHEN excluded.title=questions.title AND excluded.body=questions.body THEN questions.ai_at END`,
       f.id,
       f.title,
       f.body,

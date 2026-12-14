@@ -1,6 +1,7 @@
 // Sources : dépôt depuis l'interface, lecture par les agents.
 import { ingest } from "./cards.js";
 import { first, id, now, option, requireThat, rows, sql, str } from "./core.js";
+import { notRunning, retryJob } from "./jobs.js";
 import { settings } from "./settings.js";
 
 export async function setKeyDocument(db, a) {
@@ -87,6 +88,7 @@ export async function uploadSource(db, b, env) {
   const fileName = b.file_name ? str(b.file_name, "nom du fichier", 250) : "";
   const job = id(),
     time = now();
+  // Dépôt, et son travail pour le runner (déclencheur jobs_source_new).
   const insertJob = (fileType, source) =>
     sql(
       db,
@@ -149,7 +151,8 @@ export async function analyzeSource(db, b) {
     s.id,
   );
   requireThat(!open, "Une analyse de cette source est déjà en cours.", 409);
-  const job = id();
+  const job = id(),
+    time = now();
   await sql(
     db,
     `INSERT INTO source_jobs(id,title,kind,key_document,propose,file_type,source,requested)
@@ -159,31 +162,21 @@ export async function analyzeSource(db, b) {
     s.kind || "",
     s.key_document,
     s.id,
-    now(),
+    time,
   ).run();
   return { job };
 }
 // Interface : relancer un travail en échec, ou retirer un travail qui n'est pas en cours.
 export async function retrySourceJob(db, b) {
-  const r = await sql(
-    db,
-    "UPDATE source_jobs SET error=NULL,claim=NULL,claim_until=NULL,requested=? WHERE id=? AND error IS NOT NULL AND done_at IS NULL",
-    now(),
-    str(b.id, "travail", 250),
-  ).run();
+  const r = await retryJob(db, "source", str(b.id, "travail", 250)).run();
   requireThat(r.changes === 1, "Ce travail n'est pas en échec.", 409);
   return { id: b.id };
 }
 export async function removeSourceJob(db, b) {
   const job = str(b.id, "travail", 250),
     time = now();
-  const r = await sql(
-    db,
-    `DELETE FROM source_jobs WHERE id=? AND done_at IS NULL
-    AND (error IS NOT NULL OR claim IS NULL OR claim_until<=?)`,
-    job,
-    time,
-  ).run();
+  const [idle, ...idleArgs] = notRunning("source", "source_jobs.id", time);
+  const r = await sql(db, `DELETE FROM source_jobs WHERE id=? AND done_at IS NULL AND ${idle}`, job, ...idleArgs).run();
   requireThat(r.changes === 1, "Ce travail est terminé ou en cours.", 409);
   return { id: job };
 }

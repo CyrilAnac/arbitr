@@ -489,7 +489,7 @@ export function startRunner({ tool, repo, agent = "claude", model, name, log }) 
     const revision = rev.code === 0 ? rev.out.trim() : "";
     const keepAlive = setInterval(
       () =>
-        tool("renew_code_check", { id: job.id, operation_id: key, runner: name }).catch(
+        tool("renew_job", { kind: "check", id: job.id, operation_id: key, runner: name }).catch(
           (e) => log("Renouvellement refusé :", e.message),
         ),
       20000,
@@ -501,7 +501,7 @@ export function startRunner({ tool, repo, agent = "claude", model, name, log }) 
         ? answer.comment + "\n\nRévision " + revision
         : answer.comment;
       if (answer.status === "Indéterminé") {
-        await tool("fail_code_check", { id: job.id, operation_id: key, error: comment });
+        await tool("fail_job", { kind: "check", id: job.id, operation_id: key, error: comment });
         log("Indéterminé :", job.title);
       } else {
         await tool("report_code_check", {
@@ -515,7 +515,8 @@ export function startRunner({ tool, repo, agent = "claude", model, name, log }) 
     } catch (e) {
       lost(e);
       log("Échec :", job.title, "—", e.message);
-      await tool("fail_code_check", {
+      await tool("fail_job", {
+        kind: "check",
         id: job.id,
         operation_id: key,
         error: e.message,
@@ -527,7 +528,7 @@ export function startRunner({ tool, repo, agent = "claude", model, name, log }) 
   async function aiReview(job, docs, key) {
     const keepAlive = setInterval(
       () =>
-        tool("renew_ai_review", { id: job.id, operation_id: key, runner: name }).catch((e) =>
+        tool("renew_job", { kind: "review", id: job.id, operation_id: key, runner: name }).catch((e) =>
           log("Renouvellement refusé :", e.message),
         ),
       20000,
@@ -547,7 +548,7 @@ export function startRunner({ tool, repo, agent = "claude", model, name, log }) 
     } catch (e) {
       lost(e);
       log("Commentaire IA en échec :", job.title, "—", e.message);
-      await tool("fail_ai_review", { id: job.id, operation_id: key, error: e.message }).catch(() => {});
+      await tool("fail_job", { kind: "review", id: job.id, operation_id: key, error: e.message }).catch(() => {});
     } finally {
       clearInterval(keepAlive);
       if (dir) rmSync(dir, { recursive: true, force: true });
@@ -557,7 +558,7 @@ export function startRunner({ tool, repo, agent = "claude", model, name, log }) 
     const job = claim.job;
     const keepAlive = setInterval(
       () =>
-        tool("renew_question_hypothesis", { id: job.id, operation_id: key, runner: name }).catch((e) =>
+        tool("renew_job", { kind: "hypothesis", id: job.id, operation_id: key, runner: name }).catch((e) =>
           log("Renouvellement refusé :", e.message),
         ),
       20000,
@@ -578,7 +579,7 @@ export function startRunner({ tool, repo, agent = "claude", model, name, log }) 
     } catch (e) {
       lost(e);
       log("Hypothèse IA en échec :", job.title, "—", e.message);
-      await tool("fail_question_hypothesis", { id: job.id, operation_id: key, error: e.message }).catch(() => {});
+      await tool("fail_job", { kind: "hypothesis", id: job.id, operation_id: key, error: e.message }).catch(() => {});
     } finally {
       clearInterval(keepAlive);
       if (dir) rmSync(dir, { recursive: true, force: true });
@@ -588,7 +589,7 @@ export function startRunner({ tool, repo, agent = "claude", model, name, log }) 
     const job = claim.job;
     const keepAlive = setInterval(
       () =>
-        tool("renew_source_job", { id: job.id, operation_id: key, runner: name }).catch((e) =>
+        tool("renew_job", { kind: "source", id: job.id, operation_id: key, runner: name }).catch((e) =>
           log("Renouvellement refusé :", e.message),
         ),
       20000,
@@ -685,7 +686,7 @@ export function startRunner({ tool, repo, agent = "claude", model, name, log }) 
     } catch (e) {
       lost(e);
       log("Source en échec :", job.title, "—", e.message);
-      await tool("fail_source_job", { id: job.id, operation_id: key, error: e.message }).catch(() => {});
+      await tool("fail_job", { kind: "source", id: job.id, operation_id: key, error: e.message }).catch(() => {});
     } finally {
       clearInterval(keepAlive);
       if (dir) rmSync(dir, { recursive: true, force: true });
@@ -693,7 +694,7 @@ export function startRunner({ tool, repo, agent = "claude", model, name, log }) 
   }
   async function exportTicket(job, destination, key) {
     const fail = (error) =>
-      tool("fail_ticket_export", { id: job.id, operation_id: key, error }).catch(() => {});
+      tool("fail_job", { kind: "ticket", id: job.id, operation_id: key, error }).catch(() => {});
     try {
       if (!ask) throw new Error("Agent inconnu dans la configuration : " + agent);
       const allow = exportTools(destination);
@@ -741,6 +742,33 @@ export function startRunner({ tool, repo, agent = "claude", model, name, log }) 
     if (!res.out.includes(marker))
       throw new Error("Le ticket " + answer.reference + " ne contient pas le marqueur " + marker + ".");
   }
+  // Travail réservé par claim_next_job, selon sa sorte.
+  const work = {
+    check: ({ job }, key) => {
+      log("Vérification :", job.title);
+      return verify(job, key);
+    },
+    review: ({ job, key_documents }, key) => {
+      log("Commentaire IA :", job.title);
+      return aiReview(job, key_documents, key);
+    },
+    hypothesis: (next, key) => {
+      log("Hypothèse IA :", next.job.title);
+      return questionHypothesis(next, key);
+    },
+    source: (next, key) => {
+      const { job } = next;
+      log(
+        (job.text !== undefined ? "Analyse de la source : " : job.file_type === "link" ? "Lecture : " : "Transcription : ") +
+          (job.title || job.url),
+      );
+      return sourceJob(next, key);
+    },
+    ticket: ({ job, destination }, key) => {
+      log("Export :", job.title, "→", destination.tool);
+      return exportTicket(job, destination, key);
+    },
+  };
   (async () => {
     let offline = false;
     while (!stopped) {
@@ -752,48 +780,11 @@ export function startRunner({ tool, repo, agent = "claude", model, name, log }) 
           continue;
         }
         const key = randomUUID();
-        const { job } = await tool("claim_next_code_check", {
-          operation_id: key,
-          runner: name,
-        });
+        const next = await tool("claim_next_job", { operation_id: key, runner: name });
         if (offline) log("Connexion à arbitr rétablie.");
         offline = false;
-        if (job) {
-          log("Vérification :", job.title);
-          await verify(job, key);
-          continue;
-        }
-        const ai = await tool("claim_next_ai_review", { operation_id: key, runner: name });
-        if (ai.job) {
-          log("Commentaire IA :", ai.job.title);
-          await aiReview(ai.job, ai.key_documents, key);
-          continue;
-        }
-        const hypothesis = await tool("claim_next_question_hypothesis", { operation_id: key, runner: name });
-        if (hypothesis.job) {
-          log("Hypothèse IA :", hypothesis.job.title);
-          await questionHypothesis(hypothesis, key);
-          continue;
-        }
-        const source = await tool("claim_next_source_job", { operation_id: key, runner: name });
-        if (source.job) {
-          log(
-            (source.job.text !== undefined
-              ? "Analyse de la source : "
-              : source.job.file_type === "link"
-                ? "Lecture : "
-                : "Transcription : ") + (source.job.title || source.job.url),
-          );
-          await sourceJob(source, key);
-          continue;
-        }
-        const next = await tool("claim_next_ticket_export", {
-          operation_id: key,
-          runner: name,
-        });
         if (next.job) {
-          log("Export :", next.job.title, "→", next.destination.tool);
-          await exportTicket(next.job, next.destination, key);
+          await work[next.kind](next, key);
           continue;
         }
       } catch (e) {

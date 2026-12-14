@@ -3,27 +3,23 @@ import { tools as cardTools, ingest } from "./cards.js";
 import { first, now, Problem, requireThat, rows, sql, str, toolSchema } from "./core.js";
 import { knownTags } from "./fiches.js";
 import { cardRules } from "./instructions.js";
+import { gone, jobKind } from "./jobs.js";
 import { agentOrigin, answersChecked, answerSchema, openQuestions, proposeAnswers, questionsChecked, tools as questionTools } from "./questions.js";
-import { runnerSeen } from "./runner.js";
 import { sourceText } from "./sources.js";
 
-// Sources déposées dans l'interface : file de travaux pour le runner. Un PDF
-// est d'abord transcrit (report_source_text), puis les cartes proposées passent
-// par les contrôles de submit_proposals (report_source_analysis).
-const sourceLease = 2 * 60 * 1000;
-export const sourceJobColumns =
-  "id,title,kind,key_document,propose,file_name,file_type,url,source,requested,claim_until,done_at,count,error";
-const jobClaim = (a) => [
-  str(a.id, "travail", 250),
-  str(a.operation_id, "operation_id", 160),
-];
+// Sources déposées dans l'interface : travaux du runner (jobs, sorte source).
+// Un PDF est d'abord transcrit (report_source_text), puis les cartes proposées
+// passent par les contrôles de submit_proposals (report_source_analysis).
+export const sourceJobColumns = "id,title,kind,key_document,propose,file_name,file_type,url,source,requested,done_at,count";
 async function claimedJob(db, a) {
   const job = await first(
     db,
-    "SELECT * FROM source_jobs WHERE id=? AND claim=? AND done_at IS NULL AND error IS NULL",
-    ...jobClaim(a),
+    `SELECT * FROM source_jobs WHERE id=? AND done_at IS NULL
+    AND EXISTS(SELECT 1 FROM jobs WHERE kind='source' AND target=source_jobs.id AND claim=? AND error IS NULL)`,
+    str(a.id, "travail", 250),
+    str(a.operation_id, "operation_id", 160),
   );
-  requireThat(job, "Travail annulé ou repris ailleurs.", 409);
+  requireThat(job, gone, 409);
   return job;
 }
 // Schéma d'une question ouverte par le runner (open_questions, plus l'extrait).
@@ -36,71 +32,34 @@ const questionSchema = (env) => {
 // Schéma d'une carte, complété par les valeurs paramétrées du projet et les tags du wiki.
 const pointSchema = (env, tags) =>
   toolSchema(cardTools.find((t) => t.name === "submit_proposals"), env, tags).properties.points.items;
-export async function claimNextSourceJob(db, a, env) {
-  const key = str(a.operation_id, "operation_id", 160);
-  await runnerSeen(db, a.runner);
-  const time = now();
-  const candidates = await rows(
-    db,
-    `SELECT * FROM source_jobs WHERE done_at IS NULL AND error IS NULL
-    AND (claim IS NULL OR claim_until<=?) ORDER BY requested LIMIT 5`,
-    time,
-  );
-  for (const j of candidates) {
-    const result = await sql(
-      db,
-      `UPDATE source_jobs SET claim=?,claim_until=? WHERE id=?
-      AND done_at IS NULL AND error IS NULL AND (claim IS NULL OR claim_until<=?)`,
-      key,
-      new Date(Date.now() + sourceLease).toISOString(),
-      j.id,
-      time,
-    ).run();
-    if (result.changes !== 1) continue;
-    const job = {
-      id: j.id,
-      title: j.title,
-      kind: j.kind,
-      key_document: !!j.key_document,
-      propose: !!j.propose,
-      file_name: j.file_name,
-      file_type: j.file_type,
-      url: j.url,
-    };
-    if (j.source) {
-      const s = await first(db, "SELECT * FROM sources WHERE id=?", j.source);
-      job.text = await sourceText(db, s);
-    } else if (j.file_type === "pdf")
-      job.pdf = (
-        await rows(db, "SELECT content FROM source_job_parts WHERE job=? ORDER BY position", j.id)
-      )
-        .map((x) => x.content)
-        .join("");
-    return { job, rules: cardRules, point_schema: pointSchema(env, await knownTags(db)), question_schema: questionSchema(env), answer_schema: answerSchema, operation_id: key };
-  }
-  return { job: null };
-}
-export async function renewSourceJob(db, a) {
-  await runnerSeen(db, a.runner);
-  const r = await sql(
-    db,
-    "UPDATE source_jobs SET claim_until=? WHERE id=? AND claim=? AND done_at IS NULL AND error IS NULL",
-    new Date(Date.now() + sourceLease).toISOString(),
-    ...jobClaim(a),
-  ).run();
-  requireThat(r.changes === 1, "Travail annulé ou repris ailleurs.", 409);
-  return { id: a.id };
-}
-export async function failSourceJob(db, a) {
-  const r = await sql(
-    db,
-    "UPDATE source_jobs SET error=?,claim=NULL,claim_until=NULL WHERE id=? AND claim=? AND done_at IS NULL",
-    str(a.error, "erreur", 4000),
-    ...jobClaim(a),
-  ).run();
-  requireThat(r.changes === 1, "Travail annulé ou repris ailleurs.", 409);
-  return { id: a.id };
-}
+jobKind("source", async (db, target, env) => {
+  const j = await first(db, "SELECT * FROM source_jobs WHERE id=? AND done_at IS NULL", target);
+  if (!j) return null;
+  const job = {
+    id: j.id,
+    title: j.title,
+    kind: j.kind,
+    key_document: !!j.key_document,
+    propose: !!j.propose,
+    file_name: j.file_name,
+    file_type: j.file_type,
+    url: j.url,
+  };
+  if (j.source) {
+    const s = await first(db, "SELECT * FROM sources WHERE id=?", j.source);
+    job.text = await sourceText(db, s);
+  } else if (j.file_type === "pdf")
+    job.pdf = (await rows(db, "SELECT content FROM source_job_parts WHERE job=? ORDER BY position", j.id))
+      .map((x) => x.content)
+      .join("");
+  return {
+    job,
+    rules: cardRules,
+    point_schema: pointSchema(env, await knownTags(db)),
+    question_schema: questionSchema(env),
+    answer_schema: answerSchema,
+  };
+});
 // Texte d'un PDF transcrit ou d'une page lue : la source est créée, le fichier
 // n'est plus gardé. title : titre de la page, si le dépôt n'en donnait pas.
 export async function reportSourceText(db, a, env) {
@@ -126,14 +85,11 @@ export async function reportSourceText(db, a, env) {
   await db.batch([
     sql(
       db,
-      `UPDATE source_jobs SET title=?,source=?,done_at=?,count=?,claim=CASE WHEN ? IS NULL THEN claim END,
-      claim_until=CASE WHEN ? IS NULL THEN claim_until END WHERE id=?`,
+      "UPDATE source_jobs SET title=?,source=?,done_at=?,count=? WHERE id=?",
       title,
       saved.source,
       done,
       done ? 0 : null,
-      done,
-      done,
       job.id,
     ),
     sql(db, "DELETE FROM source_job_parts WHERE job=?", job.id),
@@ -193,7 +149,7 @@ export async function reportSourceAnalysis(db, a, env) {
     ).length;
   await sql(
     db,
-    "UPDATE source_jobs SET done_at=?,count=?,claim=NULL,claim_until=NULL WHERE id=?",
+    "UPDATE source_jobs SET done_at=?,count=? WHERE id=?",
     time,
     a.points.length,
     job.id,
@@ -202,9 +158,6 @@ export async function reportSourceAnalysis(db, a, env) {
 }
 // Appels du runner d'arbitr (cli/runner.mjs), hors MCP.
 export const runnerTools = {
-  claim_next_source_job: claimNextSourceJob,
-  renew_source_job: renewSourceJob,
-  fail_source_job: failSourceJob,
   report_source_text: reportSourceText,
   report_source_analysis: reportSourceAnalysis,
 };

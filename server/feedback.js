@@ -1,6 +1,5 @@
 // Retours sur arbitr, publiés en issues.
 import { option, str } from "./core.js";
-import { runner } from "./index.js";
 import { runnerState } from "./runner.js";
 
 // Retours sur arbitr (pas sur le projet) : une issue publique dans le dépôt

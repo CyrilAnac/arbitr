@@ -138,9 +138,9 @@ const revisable = ["title", "body", "category", "maturity", "priority", "stakeho
 // ne vaut plus. Sinon, la nouvelle version reprend le constat terminé.
 const checkedFields = ["title", "body", "category"];
 const keptCheck = {
-  columns: "check_code,code_status,code_comment,checked_at",
+  columns: "code_status,code_comment,checked_at",
   values: (keep) =>
-    `CASE WHEN ${keep} AND code_status IS NOT NULL THEN 1 ELSE 0 END,CASE WHEN ${keep} THEN code_status END,` +
+    `CASE WHEN ${keep} THEN code_status END,` +
     `CASE WHEN ${keep} AND code_status IS NOT NULL THEN code_comment END,CASE WHEN ${keep} AND code_status IS NOT NULL THEN checked_at END`,
 };
 const followed = ["maturity", "priority", "stakeholders", "scope", "delivery", "tags"];
@@ -433,7 +433,7 @@ export async function wiki(db, query = "", tag = "") {
       scope: r.scope,
       delivery: r.scope === "Inclus" ? r.delivery : undefined,
       comments: threads.get(r.entry_id) ?? [],
-      ...(r.check_code
+      ...(r.code_status
         ? {
             code_check: {
               status: r.code_status,

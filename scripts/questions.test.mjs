@@ -46,7 +46,7 @@ test("réponse : question close, source créée, cartes proposées par le runner
   assert.equal(s.source_jobs[0].source, r.source);
 
   // Le runner propose des cartes à partir de la réponse, et peut ouvrir des questions.
-  const claim = await runner("claim_next_source_job", { operation_id: "op", runner: "mac" });
+  const claim = await runner("claim_next_job", { operation_id: "op", runner: "mac" });
   assert.match(claim.job.text, /Réponse : Le responsable financier/);
   assert.ok(claim.question_schema.required.includes("quote"));
   const point = {
@@ -94,7 +94,7 @@ test("source déposée : réponses aux questions ouvertes, à confirmer", async 
   const c = await call("/api/questions/open", { title: "Faut-il un export PDF ?", asked_to: "Client" });
   const text = "Compte rendu\nLe responsable financier valide les remboursements.\nLa relance part après 7 jours.";
   const up = await call("/api/sources/upload", { title: "Réunion du 3", text, propose: true });
-  const claim = await runner("claim_next_source_job", { operation_id: "op", runner: "mac" });
+  const claim = await runner("claim_next_job", { operation_id: "op", runner: "mac" });
   assert.deepEqual(claim.answer_schema.required, ["question", "answer", "quote"]);
   const report = (answers) => runner("report_source_analysis", { id: claim.job.id, operation_id: "op", points: [], answers });
   const ok = (question, answer, quote) => ({ question, answer, quote });

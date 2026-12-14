@@ -71,5 +71,7 @@ export function testEnv(t) {
     }
     return state();
   }
-  return { db, env, call, tool, runner: runnerCall, state, seed };
+  // Travail du runner sur une cible (table jobs), null sans travail.
+  const job = (kind, target) => db.get("SELECT * FROM jobs WHERE kind=? AND target=?", kind, target);
+  return { db, env, call, tool, runner: runnerCall, state, seed, job };
 }

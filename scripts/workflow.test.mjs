@@ -135,7 +135,7 @@ test("import, validation, wiki, export de tickets et mise à jour concurrente", 
   assert.equal((await ready())[0].id, open.id);
   await mcp("claim_ticket_export", { id: open.id, operation_id: "lost" });
   assert.deepEqual(await ready(), []);
-  db.run("UPDATE ticket_exports SET expires=? WHERE id=?", "2000-01-01", open.id);
+  db.run("UPDATE jobs SET claim_until=? WHERE kind='ticket' AND target=?", "2000-01-01", open.id);
   assert.equal((await ready())[0].id, open.id);
   await mcp("claim_ticket_export", {
     id: open.id,

@@ -3,18 +3,19 @@
 // schéma et la fonction appelée ; le runner a ses propres appels (runnerTools).
 import { runnerTools as aiRunner } from "./ai.js";
 import { tools as cardTools } from "./cards.js";
-import { runnerTools as checkRunner, tools as checkTools } from "./checks.js";
+import { tools as checkTools } from "./checks.js";
 import { tools as commentTools } from "./comments.js";
 import { json, Problem, toolSchema } from "./core.js";
 import { tools as feedbackTools } from "./feedback.js";
 import { tools as ficheTools, knownTags } from "./fiches.js";
 import { agentInstructions } from "./instructions.js";
+import { runnerTools as jobRunner } from "./jobs.js";
 import { tools as partyTools } from "./party.js";
 import { tools as questionTools } from "./questions.js";
 import { runnerTools as runnerRunner } from "./runner.js";
 import { runnerTools as sourceJobRunner } from "./source-jobs.js";
 import { tools as sourceTools } from "./sources.js";
-import { runnerTools as ticketRunner, tools as ticketTools } from "./tickets.js";
+import { tools as ticketTools } from "./tickets.js";
 
 const tools = [
   ...cardTools,
@@ -29,7 +30,7 @@ const tools = [
 ];
 const byName = new Map(tools.map((t) => [t.name, t]));
 if (byName.size !== tools.length) throw new Error("Outil MCP déclaré deux fois.");
-const runnerOnly = { ...checkRunner, ...ticketRunner, ...aiRunner, ...sourceJobRunner, ...runnerRunner };
+const runnerOnly = { ...jobRunner, ...aiRunner, ...sourceJobRunner, ...runnerRunner };
 
 // Outils listés aux agents, complétés par les paramètres du projet.
 export async function toolList(db, env) {

@@ -2,7 +2,7 @@
 import { commentRows } from "./comments.js";
 import { rows } from "./core.js";
 import { bookQuery } from "./fiches.js";
-import { runner } from "./index.js";
+import { jobRows } from "./jobs.js";
 import { questionRows } from "./questions.js";
 import { runnerState } from "./runner.js";
 import { me, settings } from "./settings.js";
@@ -10,7 +10,7 @@ import { sourceJobColumns } from "./source-jobs.js";
 import { ticketDestination, ticketRows } from "./tickets.js";
 
 export async function state(db, env = {}) {
-  const [runner, sources, proposals, entries, tickets, revisions, name, sourceJobs, questions, comments] = await Promise.all([
+  const [runner, sources, proposals, entries, tickets, revisions, name, sourceJobs, questions, comments, jobs] = await Promise.all([
     runnerState(db),
     rows(
       db,
@@ -30,6 +30,7 @@ export async function state(db, env = {}) {
     rows(db, "SELECT " + sourceJobColumns + " FROM source_jobs ORDER BY requested DESC"),
     questionRows(db),
     commentRows(db),
+    jobRows(db),
   ]);
   return {
     // Projet du dépôt et état du runner qui exécute les travaux de l'interface.
@@ -43,6 +44,8 @@ export async function state(db, env = {}) {
     },
     sources,
     source_jobs: sourceJobs,
+    // Travaux du runner demandés, en cours ou en échec (kind, target).
+    jobs,
     questions,
     comments,
     proposals,
