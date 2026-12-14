@@ -1,5 +1,5 @@
 // Cartes : dépôt d'une source avec ses cartes, arbitrage.
-import { categories, maturities, scopes, undecided } from "../shared/model.js";
+import { categories, citedRefs, citesOwnRef, maturities, scopes, undecided, wikiRef } from "../shared/model.js";
 import { commentText } from "./comments.js";
 import { first, id, now, option, Problem, project, requireThat, sql, str } from "./core.js";
 import { numberEntries, revision } from "./fiches.js";
@@ -147,7 +147,7 @@ export async function ingest(db, p, b, env = {}, { empty = false } = {}) {
       destinations.get(x.target) ??
       (await first(
         db,
-        "SELECT e.rev,e.wiki,p.title,p.archived_at FROM entries e JOIN proposals p ON p.id=e.proposal WHERE e.id=? AND e.project=?",
+        "SELECT e.rev,e.wiki,e.ref,p.title,p.archived_at FROM entries e JOIN proposals p ON p.id=e.proposal WHERE e.id=? AND e.project=?",
         x.target,
         p,
       ));
@@ -164,6 +164,15 @@ export async function ingest(db, p, b, env = {}, { empty = false } = {}) {
           " : la fiche « " +
           t.title +
           " » est archivée (plus en vigueur). Ne pas la réviser : si le sujet revient, le signaler à l'utilisateur, ou proposer une nouvelle carte sans target.",
+      );
+    else if (!citesOwnRef(x.quote, "WIKI", t.ref))
+      errors.push(
+        label(x, x.index) +
+          " : l'extrait cite " +
+          citedRefs(x.quote, "WIKI").join(", ") +
+          ", pas la fiche révisée (" +
+          (wikiRef(t.ref) || "sans identifiant") +
+          "). Réviser la fiche que cite l'extrait, ou citer le passage qui porte sur celle-ci.",
       );
     else if (t.rev !== x.base_rev) {
       conflicts++;

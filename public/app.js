@@ -5,6 +5,8 @@ import {
   questionRef as questionNumber,
   reflection,
   scopes,
+  partyItems,
+  stakeholdersOf,
   takes,
   typeProps,
   undecided,
@@ -30,6 +32,8 @@ const paths = {
   updown: "m9 8 3-3 3 3 M9 16l3 3 3-3",
   plus: "M12 5v14 M5 12h14",
   upload: "M12 16V4 M7 9l5-5 5 5 M4 15v5h16v-5",
+  download: "M12 4v12 M7 11l5 5 5-5 M4 15v5h16v-5",
+  copy: "M9 9h11v11H9z M5 15H4V4h11v1",
   search: "M20 20l-5-5 M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0",
   feature: "M3 5h18v14H3z M3 9h18 M7 13h6 M7 16h4",
   rule: "M5 5h14 M5 12h14 M5 19h14 M8 3v4 M15 10v4 M10 17v4",
@@ -139,8 +143,7 @@ const select = (key, label, values, v) =>
   '">' +
   opts(values, v) +
   "</select></label>";
-const parties = (x) =>
-  Array.isArray(x.stakeholders) ? x.stakeholders : JSON.parse(x.stakeholders || "[]");
+const parties = stakeholdersOf;
 // Tags : thèmes libres, pour tous les types. Écrits comme le serveur les enregistre.
 const tagsOf = (x) => (Array.isArray(x.tags) ? x.tags : JSON.parse(x.tags || "[]"));
 const normalTag = (t) => t.replace(/\s+/g, " ").trim().replace(/^#+\s*/, "").toLocaleLowerCase("fr").slice(0, 40);
@@ -2678,14 +2681,7 @@ function partyView() {
       "Paramètres</button></p>";
     return;
   }
-  const byPriority = (a, b) => priorityRank(a.priority) - priorityRank(b.priority) || a.title.localeCompare(b.title, "fr");
-  const questions = data.questions.filter((q) => q.status === "open" && q.asked_to === party).sort(byQuestionPriority);
-  const fiches = data.entries
-    .filter(
-      (e) =>
-        e.published && !e.archived_at && takes(e, "maturity") && (e.maturity || reflection) === reflection && parties(e).includes(party),
-    )
-    .sort(byPriority);
+  const { questions, fiches } = partyItems({ ...data, priorities: data.settings.priorities }, party);
   const section = (symbol, title, list, body, empty) =>
     '<h2 class="section-title with-icon">' +
     icon(symbol) +
@@ -2705,9 +2701,15 @@ function partyView() {
       ].join(" · "),
       '<div class="hero-action party-actions"><select id="party-pick" aria-label="Partie prenante">' +
         opts(all, party) +
-        '</select><button class="outline" data-act="print">' +
-        icon("source") +
-        "Imprimer</button></div>",
+        "</select>" +
+        (questions.length || fiches.length
+          ? '<button class="outline" data-act="party-copy">' +
+            icon("copy") +
+            'Copier</button><button class="outline" data-act="party-download">' +
+            icon("download") +
+            "Télécharger</button>"
+          : "") +
+        "</div>",
     ) +
     section(
       "question",
@@ -2753,6 +2755,20 @@ function partyView() {
         "</button>",
       "Aucune fiche en réflexion pour " + h(party) + ".",
     );
+}
+// Document à envoyer à la partie prenante (server/party.js) : HTML pour un mail
+// ou un document partagé, Markdown en texte brut.
+const partyDocument = () => api("/api/party?name=" + encodeURIComponent(party));
+async function copyPartyDocument() {
+  if (window.ClipboardItem && navigator.clipboard?.write) {
+    // Le document se lit pendant l'écriture : le geste de l'utilisateur reste valable (Safari).
+    const doc = partyDocument();
+    const blob = (key, type) => doc.then((d) => new Blob([d[key]], { type }));
+    await navigator.clipboard.write([
+      new ClipboardItem({ "text/html": blob("html", "text/html"), "text/plain": blob("markdown", "text/plain") }),
+    ]);
+  } else await navigator.clipboard.writeText((await partyDocument()).markdown);
+  toast("Document copié pour " + party + ".");
 }
 // Paramètres : listes partagées par l'équipe (arbitr.config.json) et nom de
 // l'arbitre sur cette machine. La destination des tickets se règle depuis une fiche.
@@ -3938,9 +3954,20 @@ document.addEventListener("click", async (e) => {
       case "new-question":
         questionModal();
         break;
-      case "print":
-        print();
+      case "party-copy":
+        await copyPartyDocument();
         break;
+      case "party-download": {
+        const d = await partyDocument();
+        const link = Object.assign(document.createElement("a"), {
+          href: URL.createObjectURL(new Blob([d.html], { type: "text/html" })),
+          download: d.file,
+        });
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 0);
+        toast("Document téléchargé : " + d.file);
+        break;
+      }
       case "create-fiche": {
         busy = true;
         const source = $("#fiche-source").value;

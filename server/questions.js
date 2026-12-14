@@ -1,5 +1,5 @@
 // Questions ouvertes : ouverture, réponse, réponses trouvées dans une source.
-import { questionRef, wikiRef } from "../shared/model.js";
+import { citedRefs, citesOwnRef, questionRef, wikiRef } from "../shared/model.js";
 import { first, id, now, option, Problem, project, requireThat, rows, sql, str } from "./core.js";
 import { settings } from "./settings.js";
 
@@ -68,6 +68,10 @@ export async function answersChecked(db, p, list, transcript) {
       const answer = str(x.answer, "réponse", 4000),
         quote = str(x.quote, "extrait", 4000);
       requireThat(transcript.includes(quote), "extrait absent de la source (citation exacte attendue)");
+      requireThat(
+        citesOwnRef(quote, "Q", q.ref),
+        "l'extrait cite " + citedRefs(quote, "Q").join(", ") + ", pas " + ref + " : rattacher la réponse à la question que cite l'extrait",
+      );
       if (q.status === "open") found.push({ id: q.id, answer, quote });
     } catch (e) {
       if (!(e instanceof Problem)) throw e;

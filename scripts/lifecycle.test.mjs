@@ -101,6 +101,7 @@ test("MCP : les agents n'ont que les outils métier ; les travaux du runner pass
     "list_ready_tickets",
     "list_sources",
     "open_questions",
+    "party_document",
     "read_source",
     "read_wiki",
     "report_arbitr_feedback",

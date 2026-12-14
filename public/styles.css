@@ -2097,7 +2097,7 @@ kbd {
   background: var(--lime);
 }
 
-/* Partie prenante : choix de la partie prenante ; à l'impression, la vue seule. */
+/* Partie prenante : choix de la partie prenante, document à lui envoyer. */
 .party-actions {
   display: flex;
   gap: 10px;
@@ -2108,24 +2108,6 @@ kbd {
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
-}
-@media print {
-  aside,
-  header,
-  .party-actions,
-  #toast {
-    display: none !important;
-  }
-  #shell {
-    display: block;
-  }
-  .tile {
-    break-inside: avoid;
-  }
-  .tile .clamp {
-    display: block;
-    overflow: visible;
-  }
 }
 
 /* Wiki : accueil par type, tableau des fiches, panneau latéral d'une fiche */

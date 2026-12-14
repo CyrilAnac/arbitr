@@ -9,6 +9,7 @@ import { bootstrap, json, Problem, toolSchema } from "./core.js";
 import { tools as feedbackTools } from "./feedback.js";
 import { tools as ficheTools, knownTags } from "./fiches.js";
 import { agentInstructions } from "./instructions.js";
+import { tools as partyTools } from "./party.js";
 import { tools as questionTools } from "./questions.js";
 import { runnerTools as runnerRunner } from "./runner.js";
 import { runnerTools as sourceJobRunner } from "./source-jobs.js";
@@ -20,6 +21,7 @@ const tools = [
   ...ficheTools,
   ...commentTools,
   ...questionTools,
+  ...partyTools,
   ...sourceTools,
   ...checkTools,
   ...ticketTools,

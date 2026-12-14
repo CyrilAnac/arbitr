@@ -13,6 +13,7 @@ import { routes as feedbackRoutes } from "./feedback.js";
 import { reads as ficheReads, routes as ficheRoutes } from "./fiches.js";
 import { maxImportBytes, sizeError } from "./import-limits.js";
 import { mcp, runnerCall } from "./mcp.js";
+import { reads as partyReads } from "./party.js";
 import { routes as questionRoutes } from "./questions.js";
 import { reads as repoReads, routes as repoRoutes } from "./repo.js";
 import { routes as settingRoutes } from "./settings.js";
@@ -42,7 +43,7 @@ const posts = merge(
   feedbackRoutes,
   repoRoutes,
 );
-const gets = merge(stateReads, ficheReads, sourceReads, repoReads);
+const gets = merge(stateReads, ficheReads, sourceReads, repoReads, partyReads);
 
 // Interface : fichiers de public/ et modèle commun, relus à chaque demande.
 const assets = {

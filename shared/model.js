@@ -25,8 +25,42 @@ export const normalTag = (t) => t.replace(/\s+/g, " ").trim().replace(/^#+\s*/, 
 // Identifiants courts : WIKI-<ref> pour une fiche du wiki, Q-<ref> pour une question.
 export const wikiRef = (n) => (n ? "WIKI-" + n : "");
 export const questionRef = (n) => (n ? "Q-" + n : "");
+// Identifiants cités dans un texte (prefix : « WIKI » ou « Q »), sans doublon.
+export const citedRefs = (text, prefix) => [
+  ...new Set([...String(text ?? "").matchAll(new RegExp("\\b" + prefix + "-(\\d+)\\b", "gi"))].map((m) => prefix + "-" + +m[1])),
+];
+// Un extrait qui cite des identifiants du même genre doit citer celui du point
+// auquel on le rattache (n : son numéro).
+export const citesOwnRef = (text, prefix, n) => {
+  const cited = citedRefs(text, prefix);
+  return !cited.length || cited.includes(prefix + "-" + n);
+};
 // Une fiche publiée est en vigueur (décidée ou implémentée), en réflexion
 // (rien de décidé : rangée à part, à ne pas implémenter) ou archivée.
 export const reflection = "Réflexion";
 export const ficheStatus = (r) => (r.archived_at ? "archivée" : r.maturity === reflection ? "en réflexion" : "en vigueur");
 export const ficheRank = (r) => ["en vigueur", "en réflexion", "archivée"].indexOf(ficheStatus(r));
+// Parties prenantes d'une carte (JSON en base, liste dans l'interface).
+export const stakeholdersOf = (x) => (Array.isArray(x.stakeholders) ? x.stakeholders : JSON.parse(x.stakeholders || "[]"));
+// Ce qui attend une décision d'une partie prenante : les questions ouvertes
+// qui lui sont posées et les fiches publiées en réflexion qui la concernent,
+// par priorité (rang dans priorities, la première est la plus haute).
+// entries : fiches (published, archived_at…), questions : questions du projet.
+export function partyItems({ entries, questions, priorities }, party) {
+  const rank = (p) => (p ? (priorities.includes(p) ? priorities.indexOf(p) : 98) : 99);
+  return {
+    questions: questions
+      .filter((q) => q.status === "open" && q.asked_to === party)
+      .sort((a, b) => rank(a.priority) - rank(b.priority) || a.created.localeCompare(b.created)),
+    fiches: entries
+      .filter(
+        (e) =>
+          e.published &&
+          !e.archived_at &&
+          takes(e, "maturity") &&
+          (e.maturity || reflection) === reflection &&
+          stakeholdersOf(e).includes(party),
+      )
+      .sort((a, b) => rank(a.priority) - rank(b.priority) || a.title.localeCompare(b.title, "fr")),
+  };
+}

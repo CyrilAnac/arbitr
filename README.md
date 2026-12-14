@@ -39,7 +39,7 @@ Une seule interface tourne par dépôt : un second lancement réutilise la premi
 
 - wiki et cartes : `read_wiki`, `submit_proposals` (cartes et réponses aux questions ouvertes), `add_comment` ;
 - sources : `list_sources`, `read_source` (texte par tranches), `set_key_document` ;
-- questions : `open_questions`, `list_questions` ;
+- questions : `open_questions`, `list_questions`, `party_document` (document pour une partie prenante) ;
 - vérification du code : `list_pending_code_checks`, `report_code_check` ;
 - tickets : `list_ready_tickets`, `set_ticket_destination`, `claim_ticket_export`, `confirm_ticket_export` ;
 - retours sur arbitr : `report_arbitr_feedback`.
@@ -124,7 +124,11 @@ Chaque fiche a un fil de **commentaires** : précisions, échanges, motifs d’a
 
 Les **vues** Maturité, Périmètre et Livraison rangent en colonnes les fiches du wiki (avec ou sans ticket), et en option les cartes à trancher. Elles se filtrent par partie prenante. Les cartes y sont triées par priorité. Déplacer une carte vers une autre colonne change sa propriété (glisser-déposer, ou Alt+← / Alt+→) ; pour une fiche du wiki, c’est une nouvelle révision, et une mise à jour en attente sur cette fiche suit le changement.
 
-La vue **Partie prenante** montre, pour la partie prenante choisie, ce qui attend une décision de sa part : les questions ouvertes qui lui sont posées et les fiches du wiki en réflexion qui la concernent, triées par priorité. Elle est faite pour être montrée en réunion ; une question s’y ouvre dans sa pile de réponse, une fiche dans sa fenêtre. « Imprimer » donne la vue seule, sans menu, avec le texte complet des fiches.
+La vue **Partie prenante** montre, pour la partie prenante choisie, ce qui attend une décision de sa part : les questions ouvertes qui lui sont posées et les fiches du wiki en réflexion qui la concernent, triées par priorité. Elle est faite pour être montrée en réunion ; une question s’y ouvre dans sa pile de réponse, une fiche dans sa fenêtre.
+
+Ces points s’envoient aussi à la partie prenante, qui n’a accès ni à arbitr ni au dépôt. « Copier » met dans le presse-papiers un document à coller dans un mail, Google Docs ou Word (mise en forme gardée, ou Markdown en texte brut). « Télécharger » en fait un fichier HTML autonome, à joindre ou à imprimer en PDF. Le document reprend les fiches en réflexion, texte complet, avec sous chacune les questions qui la concernent, puis les autres questions ; chaque point garde son identifiant (WIKI-<n>, Q-<n>) et un emplacement de réponse. Rien d’interne n’y figure : ni origine, ni priorité, ni hypothèse IA, ni commentaire. Il est construit à la demande, sans être enregistré. Un agent obtient le même document, en Markdown, avec `party_document`.
+
+La réponse de la partie prenante (mail, document annoté, notes) se dépose comme une source. Les identifiants qu’elle cite rattachent ce qui est écrit dessous au bon point : réponse trouvée pour une question, révision pour une fiche en réflexion qu’elle tranche. Le texte des fiches et des questions recopié du document n’est pas repris comme une information nouvelle. Le serveur recoupe ces rattachements : une réponse ou une révision dont l’extrait cite un autre identifiant que le sien est refusée.
 
 ## Retours sur arbitr
 

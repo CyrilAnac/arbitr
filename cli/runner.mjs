@@ -251,7 +251,7 @@ Le dossier courant contient :
 - source.txt : le texte intégral de la source ;
 - wiki/ : ${wikiFolder} ; la révision d'une fiche est la valeur « revision » de son en-tête.
 
-Lis toute la source, puis les fiches du wiki qui portent sur les mêmes sujets.
+Lis toute la source, puis les fiches du wiki qui portent sur les mêmes sujets, et celles dont elle cite l'identifiant (ref: WIKI-<n> dans l'en-tête).
 
 ${rules}
 - quote est recopié tel quel depuis source.txt : mêmes mots, même ponctuation, sans « … » ni retouche, sur un seul passage.
