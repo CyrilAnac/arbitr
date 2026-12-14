@@ -52,7 +52,7 @@ export async function mcp(p) {
       }
     }
     const res = await p.call("/mcp", msg);
-    if (msg.method === "tools/call") p.afterChange?.();
+    if (msg.method === "tools/call") await p.afterChange?.();
     return res;
   }
   const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\n");

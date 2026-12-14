@@ -1,7 +1,8 @@
 import { maxImportBytes, sizeError } from "../server/import-limits.js";
 import { handle } from "../server/index.js";
 
-export async function handleLocalRequest(req, res, port, env) {
+// before : appelé avant d'envoyer la réponse (écriture des fichiers du dépôt).
+export async function handleLocalRequest(req, res, port, env, before) {
   function fail(status, error) {
     res.writeHead(status, {
       "Content-Type": "application/json; charset=utf-8",
@@ -42,6 +43,7 @@ export async function handleLocalRequest(req, res, port, env) {
       },
     );
     const out = await handle(request, env);
+    await before?.();
     res.writeHead(out.status, Object.fromEntries(out.headers));
     res.end(Buffer.from(await out.arrayBuffer()));
   } catch (e) {

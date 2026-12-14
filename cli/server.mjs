@@ -30,16 +30,26 @@ function listen(server, port) {
 }
 
 // Retourne { url, hosted } : hosted indique que ce processus sert l'interface.
+// Appels du runner qui ne changent rien de partagé : pas d'écriture des fichiers.
+const quiet = new Set(["claim_next_job", "renew_job", "report_runner_agent", "read_wiki", "list_questions"]);
+
 export async function serve(p, log) {
+  // docs/arbitr est écrit avant de répondre à toute modification, qu'elle
+  // vienne de l'interface, d'un agent (MCP) ou du runner.
+  const write = () => syncWiki(p, log).catch((e) => log("Wiki non synchronisé :", e.message));
+  p.afterChange = write;
+  const tool = p.tool;
+  p.tool = async (name, args) => {
+    const r = await tool(name, args);
+    if (!quiet.has(name)) await write();
+    return r;
+  };
+  // Changements reçus par git ou faits à la main : lus peu après.
   let timer;
   const sync = () => {
     clearTimeout(timer);
-    timer = setTimeout(
-      () => syncWiki(p, log).catch((e) => log("Wiki non synchronisé :", e.message)),
-      300,
-    );
+    timer = setTimeout(write, 300);
   };
-  p.afterChange = sync;
   for (let port = Number(p.config.port); port < Number(p.config.port) + 20; port++) {
     const server = http.createServer(async (req, res) => {
       if (req.url === "/__arbitr") {
@@ -55,8 +65,7 @@ export async function serve(p, log) {
         res.end(JSON.stringify({ error: "Autre dépôt arbitr." }));
         return;
       }
-      await handleLocalRequest(req, res, port, p.env);
-      if (req.method === "POST") sync();
+      await handleLocalRequest(req, res, port, p.env, req.method === "POST" ? write : null);
     });
     try {
       await listen(server, port);
