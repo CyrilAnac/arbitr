@@ -85,6 +85,7 @@ const views = {
   maturity: ["Maturité", "steps"],
   scope: ["Périmètre", "target"],
   delivery: ["Livraison", "box"],
+  party: ["Partie prenante", "users"],
   settings: ["Paramètres", "sliders"],
 };
 // Vues regroupées : une colonne par valeur du critère.
@@ -420,6 +421,7 @@ function render() {
     ["review", "questions", "wiki", "sources", "journal"].map(nav).join("") +
     '<div class="navlabel">Vues</div>' +
     boards.map(nav).join("") +
+    nav("party") +
     '<div class="nav-foot">' +
     nav("settings") +
     "</div>";
@@ -499,6 +501,7 @@ function main() {
   if (view === "journal") journalView();
   if (view === "settings") settingsView();
   if (boards.includes(view)) boardView(view);
+  if (view === "party") partyView();
   // La carte visée au clavier le reste après un nouveau rendu.
   if (hovered) document.querySelector(hovered)?.classList.add("kbd-active");
 }
@@ -1571,7 +1574,7 @@ function questionDetail(q, n, total) {
     icon("edit") +
     'Modifier</button></div><h2 class="detail-title">' +
     refTag(questionRef(q)) +
-    h(q.title).replace(/ ([?!:;»])/g, "&nbsp;$1") +
+    h(q.title).replace(/ ([?!:;»€%])/g, "&nbsp;$1") +
     "</h2>" +
     (q.body ? '<p class="summary">' + h(q.body) + "</p>" : "") +
     (q.source ? excerpt(q) : "") +
@@ -2127,6 +2130,105 @@ function boardView(criterion) {
       .join("") +
     "</div>";
 }
+// Vue d'une partie prenante : ce qui attend une décision de sa part, à
+// montrer en réunion. Questions ouvertes qui lui sont posées, fiches du wiki
+// encore en réflexion qui la concernent.
+let party = null;
+const partyKey = () => "arbitr-party:" + project;
+function partyView() {
+  const all = [
+    ...new Set([
+      ...data.settings.stakeholders,
+      ...data.questions.filter((q) => q.status === "open").map((q) => q.asked_to),
+      ...data.entries.flatMap(parties),
+    ]),
+  ].filter(Boolean);
+  party ??= localStorage.getItem(partyKey()) || "";
+  if (!all.includes(party)) party = all[0] || "";
+  if (!party) {
+    $("#main").innerHTML =
+      hero("Partie prenante", "Aucune partie prenante") +
+      '<p class="empty"><button class="outline" data-view="settings">' +
+      icon("sliders") +
+      "Paramètres</button></p>";
+    return;
+  }
+  const byPriority = (a, b) => priorityRank(a.priority) - priorityRank(b.priority) || a.title.localeCompare(b.title, "fr");
+  const questions = data.questions.filter((q) => q.status === "open" && q.asked_to === party).sort(byQuestionPriority);
+  const fiches = data.entries
+    .filter(
+      (e) =>
+        e.published && !e.archived_at && takes(e, "maturity") && (e.maturity || maturities[0]) === "Réflexion" && parties(e).includes(party),
+    )
+    .sort(byPriority);
+  const section = (symbol, title, list, body, empty) =>
+    '<h2 class="section-title with-icon">' +
+    icon(symbol) +
+    title +
+    ' <span class="count">' +
+    list.length +
+    "</span>" +
+    "</h2>" +
+    (list.length ? '<div class="cards">' + list.map(body).join("") + "</div>" : '<p class="empty">' + empty + "</p>");
+  $("#main").innerHTML =
+    hero(
+      h(party),
+      [
+        h(projectName()),
+        count(questions.length, "question ouverte", "questions ouvertes"),
+        count(fiches.length, "fiche en réflexion", "fiches en réflexion"),
+      ].join(" · "),
+      '<div class="hero-action party-actions"><select id="party-pick" aria-label="Partie prenante">' +
+        opts(all, party) +
+        '</select><button class="outline" data-act="print">' +
+        icon("source") +
+        "Imprimer</button></div>",
+    ) +
+    section(
+      "question",
+      "Questions",
+      questions,
+      (q) =>
+        '<button class="tile" data-question-deck="' +
+        h(party) +
+        '" data-question="' +
+        h(q.id) +
+        '"><h3>' +
+        refTag(questionRef(q)) +
+        h(q.title).replace(/ ([?!:;»€%])/g, "&nbsp;$1") +
+        "</h3>" +
+        (q.body ? "<p>" + h(q.body) + "</p>" : "") +
+        '<span class="chips"><span class="chip party">' +
+        icon("users", "mini") +
+        "De : " +
+        h(who(q.asked_by)) +
+        "</span>" +
+        (q.priority
+          ? '<span class="chip priority' + (priorityRank(q.priority) === 0 ? " top" : "") + '">' + icon("flag", "mini") + h(q.priority) + "</span>"
+          : "") +
+        "</span></button>",
+      "Aucune question ouverte pour " + h(party) + ".",
+    ) +
+    section(
+      "steps",
+      "Fiches en réflexion",
+      fiches,
+      (e) =>
+        '<button class="tile" data-entry="' +
+        h(e.entry_id) +
+        '"><span class="row">' +
+        badge(e.category) +
+        "</span><h3>" +
+        refTag(ficheRef(e)) +
+        h(e.title) +
+        '</h3><p class="clamp">' +
+        h(e.body) +
+        "</p>" +
+        chips(e, ["maturity"]) +
+        "</button>",
+      "Aucune fiche en réflexion pour " + h(party) + ".",
+    );
+}
 // Paramètres : listes partagées par l'équipe (arbitr.config.json) et nom de
 // l'arbitre sur cette machine. La destination des tickets se règle depuis une fiche.
 const settingLists = [
@@ -2571,6 +2673,11 @@ document.addEventListener("change", async (e) => {
       category = t.value;
       main();
     }
+    if (t.id === "party-pick") {
+      party = t.value;
+      localStorage.setItem(partyKey(), party);
+      main();
+    }
     if (t.id === "question-from" || t.id === "question-to") {
       if (t.id === "question-from") questionFrom = t.value;
       else questionTo = t.value;
@@ -2834,6 +2941,11 @@ document.addEventListener("click", async (e) => {
       return;
     }
     if (d.questionDeck !== undefined) {
+      if (view !== "questions") {
+        go("questions");
+        questionFrom = allWho;
+        questionTo = allWho;
+      }
       openQuestionDeck(d.questionDeck, d.question);
       return;
     }
@@ -3045,6 +3157,9 @@ document.addEventListener("click", async (e) => {
         break;
       case "new-question":
         questionModal();
+        break;
+      case "print":
+        print();
         break;
       case "create-fiche": {
         busy = true;

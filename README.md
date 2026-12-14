@@ -95,6 +95,8 @@ Depuis le **Wiki**, une fiche peut être révisée ; la version publiée reste e
 
 Les **vues** Maturité, Périmètre et Livraison rangent en colonnes les fiches du wiki (avec ou sans ticket), et en option les cartes à trancher. Elles se filtrent par partie prenante. Les cartes y sont triées par priorité. Déplacer une carte vers une autre colonne change sa propriété (glisser-déposer, ou Alt+← / Alt+→) ; pour une fiche du wiki, c’est une nouvelle révision, et une mise à jour en attente sur cette fiche suit le changement.
 
+La vue **Partie prenante** montre, pour la partie prenante choisie, ce qui attend une décision de sa part : les questions ouvertes qui lui sont posées et les fiches du wiki en réflexion qui la concernent, triées par priorité. Elle est faite pour être montrée en réunion ; une question s’y ouvre dans sa pile de réponse, une fiche dans sa fenêtre. « Imprimer » donne la vue seule, sans menu, avec le texte complet des fiches.
+
 ## Retours sur arbitr
 
 Une remarque, une suggestion ou un problème sur arbitr lui-même devient une issue publique dans [CyrilAnac/arbitr](https://github.com/CyrilAnac/arbitr/issues) :
