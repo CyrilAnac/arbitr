@@ -11,7 +11,7 @@ import { reviewView } from "./review.js";
 import { settingsView } from "./settings.js";
 import { closeSheet, showSheet } from "./sheet.js";
 import { sourcesView } from "./sources.js";
-import { data, epoch, project, setCategory, setData, setDeckId, setEpoch, setProject, setSearch, setSelected, setStatus, setTimer, setView, setWikiType, sheetEntry, sheetViews, timer, view } from "./state.js";
+import { data, epoch, project, setCategory, setData, setDeckId, setEpoch, setProject, setSearch, setSelected, setStatus, setTimer, setView, setWikiType, sheetEntry, sheetQuestion, sheetViews, timer, view } from "./state.js";
 import { wikiView } from "./wiki.js";
 
 export function readRoute() {
@@ -234,7 +234,7 @@ export function render() {
     "Retour</button>" +
     '<button class="help-key" data-act="shortcuts" aria-label="Raccourcis clavier" aria-keyshortcuts="?">?</button></div>';
   main();
-  if (sheetEntry) showSheet();
+  if (sheetEntry || sheetQuestion) showSheet();
   // Suggestions des champs de tags.
   const list = $("#known-tags") || document.body.appendChild(Object.assign(document.createElement("datalist"), { id: "known-tags" }));
   list.innerHTML = knownTags().map((t) => '<option value="' + h(t) + '">').join("");

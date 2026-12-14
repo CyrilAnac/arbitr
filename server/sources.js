@@ -137,9 +137,10 @@ export async function uploadSource(db, b, env) {
     env,
     { empty: true },
   );
-  if (!propose) return { job: null, source: saved.source };
+  const answers = saved.answers ?? 0;
+  if (!propose) return { job: null, source: saved.source, answers };
   await insertJob("text", saved.source).run();
-  return { job, source: saved.source };
+  return { job, source: saved.source, answers };
 }
 // Nouvelle proposition de cartes à partir d'une source existante.
 export async function analyzeSource(db, b) {

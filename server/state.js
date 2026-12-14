@@ -14,7 +14,8 @@ export async function state(db, env = {}) {
     runnerState(db),
     rows(
       db,
-      "SELECT id,title,url,created,key_document,kind FROM sources ORDER BY rowid DESC",
+      // answer : réponse donnée à une question dans arbitr (answerQuestion).
+      "SELECT id,title,url,created,key_document,kind,fingerprint LIKE 'question:%' AS answer FROM sources ORDER BY rowid DESC",
     ),
     rows(
       db,

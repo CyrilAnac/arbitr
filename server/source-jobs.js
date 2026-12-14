@@ -4,7 +4,7 @@ import { first, now, Problem, requireThat, rows, sql, str, toolSchema } from "./
 import { knownTags } from "./fiches.js";
 import { cardRules } from "./instructions.js";
 import { gone, jobKind } from "./jobs.js";
-import { agentOrigin, answersChecked, answerSchema, openQuestions, proposeAnswers, questionsChecked, tools as questionTools } from "./questions.js";
+import { agentOrigin, answersChecked, answerSchema, fileAnswers, openQuestions, proposeAnswers, questionsChecked, tools as questionTools } from "./questions.js";
 import { sourceText } from "./sources.js";
 
 // Sources déposées dans l'interface : travaux du runner (jobs, sorte source).
@@ -117,7 +117,9 @@ export async function reportSourceAnalysis(db, a, env) {
   // humain les confirme.
   let found;
   try {
-    found = await answersChecked(db, a.answers ?? [], await sourceText(db, s));
+    // Un fichier de réponses a déjà rattaché les siennes au dépôt.
+    const filed = new Set((await fileAnswers(db, await sourceText(db, s))).map((x) => x.id));
+    found = (await answersChecked(db, a.answers ?? [], await sourceText(db, s))).filter((x) => !filed.has(x.id));
   } catch (e) {
     if (e instanceof Problem) return { refused: e.message };
     throw e;

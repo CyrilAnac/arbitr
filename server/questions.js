@@ -2,6 +2,7 @@
 import { citedRefs, citesOwnRef, questionRef, wikiRef } from "../shared/model.js";
 import { first, id, now, option, Problem, requireThat, rows, sql, str } from "./core.js";
 import { dropJob } from "./jobs.js";
+import { parseAnswerFile } from "./answer-file.js";
 import { settings } from "./settings.js";
 
 // Schéma d'une réponse trouvée dans la source pour une question ouverte.
@@ -80,6 +81,21 @@ export async function answersChecked(db, list, transcript) {
   });
   requireThat(!errors.length, "Réponses refusées :\n- " + errors.join("\n- "));
   return found;
+}
+// Réponses d'un fichier rempli par une partie prenante (server/answer-file.js) :
+// rattachées par leur identifiant, sans analyse ; l'extrait est la réponse
+// elle-même. Seulement les questions encore ouvertes ; le reste est ignoré.
+export async function fileAnswers(db, transcript) {
+  const list = parseAnswerFile(transcript).filter((x) => x.ref.startsWith("Q-") && x.text.length <= 12000);
+  if (!list.length) return [];
+  const open = new Map((await rows(db, "SELECT id,ref FROM questions WHERE status='open'")).map((q) => [questionRef(q.ref), q.id]));
+  const seen = new Set();
+  return list.flatMap((x) => {
+    const id = open.get(x.ref);
+    if (!id || seen.has(id)) return [];
+    seen.add(id);
+    return [{ id, answer: x.text, quote: x.text }];
+  });
 }
 // Même règle pour les questions (Q-<n>) : partagées par git, deux questions
 // ouvertes en parallèle peuvent recevoir le même numéro.

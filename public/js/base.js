@@ -286,9 +286,9 @@ export function hero(title, sub, side = "") {
   return (
     '<section class="hero"><div class="hero-copy"><h1>' +
     title +
-    "</h1><p>" +
-    sub +
-    "</p></div>" +
+    "</h1>" +
+    (sub ? "<p>" + sub + "</p>" : "") +
+    "</div>" +
     side +
     "</section>"
   );

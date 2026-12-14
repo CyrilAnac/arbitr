@@ -69,7 +69,7 @@ async function refresh() {
       if (ai) ai.outerHTML = aiReviewInfo(current(shown));
     }
     // Hypothèse IA de la question affichée, pendant la saisie de la réponse.
-    const hyp = $("#detail .hypothesis");
+    const hyp = $("#detail .hypothesis, #sheet .hypothesis");
     if (hyp) {
       const fresh = d.questions.find((q) => q.id === hyp.dataset.hypothesis);
       const q = data.questions.find((x) => x.id === hyp.dataset.hypothesis);

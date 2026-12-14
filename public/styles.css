@@ -2097,17 +2097,49 @@ kbd {
   background: var(--lime);
 }
 
-/* Partie prenante : choix de la partie prenante, document à lui envoyer. */
+/* Partie prenante : choix de la partie prenante, document à lui envoyer,
+   tableau des points (une question sous sa fiche), cases à cocher. */
 .party-actions {
   display: flex;
   gap: 10px;
   align-items: center;
 }
-.tile .clamp {
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+.party-table .col-pick {
+  width: 1%;
+  padding-right: 0;
+}
+.party-table .col-pick input {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--ink);
+  cursor: pointer;
+}
+.party-table .col-ref,
+.party-table .col-fiche,
+.party-table .col-origin,
+.party-table .col-created {
+  white-space: nowrap;
+}
+.party-table .col-ref .mono {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.party-table tr.child .col-title {
+  padding-left: 30px;
+}
+.party-table tr.child .col-ref {
+  padding-left: 24px;
+}
+.question-sheet .summary,
+.question-sheet .answer {
+  margin-top: 14px;
+}
+.party-picked {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 14px;
 }
 
 /* Wiki : accueil par type, tableau des fiches, panneau latéral d'une fiche */
@@ -2313,8 +2345,7 @@ kbd {
   overflow-y: auto;
 }
 
-/* Fiches en réflexion : bandeau, questions qui les débloquent, sortie d'une carte. */
-.reflection-note,
+/* Fiches en réflexion : questions qui les débloquent, sortie d'une carte. */
 .exit-note {
   display: flex;
   align-items: center;

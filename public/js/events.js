@@ -5,7 +5,7 @@ import { $, addTags, propsEditor, readProps } from "./base.js";
 import { boardSets, setBoardParty, setBoardSets } from "./board.js";
 import { api, load, main, render, toast } from "./core.js";
 import { warn } from "./dialog.js";
-import { party, partyKey, setParty } from "./party.js";
+import { party, partyChange, partyKey, setParty } from "./party.js";
 import { answerDrafts, setQuestionFrom, setQuestionTo } from "./questions.js";
 import { changeDraft, current, reviewFoot } from "./review.js";
 import { saveSheetTags } from "./sheet.js";
@@ -66,6 +66,7 @@ document.addEventListener("change", async (e) => {
       else setQuestionTo(t.value);
       main();
     }
+    if (partyChange(t)) return;
     if (t.dataset.wikiFilter) {
       wikiFilter[t.dataset.wikiFilter] = t.value;
       main();

@@ -6,9 +6,8 @@ import { api, go, load, main, sourceName, toast } from "./core.js";
 import { closeModal, modal } from "./dialog.js";
 import { poll } from "./refresh.js";
 import { excerpt, findBox, leaveCard } from "./review.js";
-import { showSheet } from "./sheet.js";
 import { jobInFlight, jobState } from "./sources.js";
-import { data, search, setBusy, sheetEntry, view } from "./state.js";
+import { data, search, setBusy, view } from "./state.js";
 
 // Questions ouvertes : origine (qui demande) et destinataire (pour qui), une
 // pile par destinataire pour y répondre. Une réponse clôt la question et
@@ -271,26 +270,62 @@ function questionDetail(q, n, total) {
     String(n).padStart(2, "0") +
     " / " +
     String(total).padStart(2, "0") +
-    '</span></div><div class="detail-body"><div class="row">' +
+    '</span></div><div class="detail-body">' +
+    questionBody(q) +
+    '</div><div class="detail-foot">' +
+    questionFoot(q) +
+    "</div>"
+  );
+}
+// Question dans le panneau latéral (son titre est dans l'en-tête) : ouverte,
+// on y répond ; close, sa réponse ou son classement, et de quoi la rouvrir.
+export function questionPanel(q) {
+  if (q.status === "open") return questionBody(q, false) + '<div class="detail-foot">' + questionFoot(q) + "</div>";
+  return (
+    questionChips(q) +
+    (q.status === "answered"
+      ? '<p class="answer">' + h(q.answer) + '</p><p class="meta">' + answerState(q) + "</p>"
+      : '<p class="meta">Classée sans suite <button class="outline" data-question-reopen="' + h(q.id) + '">' + icon("history") + "Rouvrir</button></p>") +
+    (q.body ? '<p class="summary">' + h(q.body) + "</p>" : "") +
+    ficheLink(q)
+  );
+}
+const ficheLink = (q) => {
+  const e = questionFiche(q);
+  return e
+    ? '<div class="excerpt"><button class="source-link" data-entry="' +
+        h(q.entry) +
+        '">' +
+        icon("book", "mini") +
+        h([ficheRef(e), e.title].filter(Boolean).join(" · ")) +
+        ficheMaturity(e) +
+        "</button></div>"
+    : "";
+};
+const questionFoot = (q) =>
+  '<button class="button" data-question-drop="' +
+  h(q.id) +
+  '">' +
+  icon("close") +
+  'Sans suite</button><button class="primary push" data-question-answer="' +
+  h(q.id) +
+  '">' +
+  icon("check") +
+  "Répondre</button>";
+// Question ouverte : propriétés, contexte, fiche, extrait, réponse trouvée,
+// hypothèse IA, champ de réponse. withTitle : titre affiché.
+function questionBody(q, withTitle = true) {
+  return (
+    '<div class="row">' +
     questionChips(q) +
     '<button class="button push" data-question-edit="' +
     h(q.id) +
     '" aria-label="Modifier la question">' +
     icon("edit") +
-    'Modifier</button></div><h2 class="detail-title">' +
-    refTag(questionRef(q)) +
-    h(q.title).replace(/ ([?!:;»€%])/g, "&nbsp;$1") +
-    "</h2>" +
+    "Modifier</button></div>" +
+    (withTitle ? '<h2 class="detail-title">' + refTag(questionRef(q)) + h(q.title).replace(/ ([?!:;»€%])/g, "&nbsp;$1") + "</h2>" : "") +
     (q.body ? '<p class="summary">' + h(q.body) + "</p>" : "") +
-    (questionFiche(q)
-      ? '<div class="excerpt"><button class="source-link" data-entry="' +
-        h(q.entry) +
-        '">' +
-        icon("book", "mini") +
-        h([ficheRef(questionFiche(q)), questionFiche(q).title].filter(Boolean).join(" · ")) +
-        ficheMaturity(questionFiche(q)) +
-        "</button></div>"
-      : "") +
+    ficheLink(q) +
     (q.source ? excerpt(q) : "") +
     proposedAnswerInfo(q) +
     hypothesisInfo(q) +
@@ -298,15 +333,7 @@ function questionDetail(q, n, total) {
     h(q.id) +
     '" rows="4">' +
     h(answerDrafts.get(q.id) || "") +
-    '</textarea></label></div><div class="detail-foot"><button class="button" data-question-drop="' +
-    h(q.id) +
-    '">' +
-    icon("close") +
-    'Sans suite</button><button class="primary push" data-question-answer="' +
-    h(q.id) +
-    '">' +
-    icon("check") +
-    "Répondre</button></div>"
+    "</textarea></label>"
   );
 }
 // Nouvelle question, ou question modifiée (id).
@@ -448,7 +475,6 @@ onAction({
     }
     await load();
     closeModal();
-    if (sheetEntry) showSheet();
     toast(q ? "Question modifiée." : "Question ouverte.");
   },
   questionAnswer: async (d) => {

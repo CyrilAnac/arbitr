@@ -5,7 +5,7 @@ import { first, id, now, option, Problem, requireThat, sql, str } from "./core.j
 import { numberEntries, revision } from "./fiches.js";
 import { maxImportBytes, maxImportPoints } from "./import-limits.js";
 import { cardType, properties } from "./properties.js";
-import { answersChecked, answerSchema, proposeAnswers } from "./questions.js";
+import { answersChecked, answerSchema, fileAnswers, proposeAnswers } from "./questions.js";
 import { me, settings } from "./settings.js";
 import { partLength } from "./sources.js";
 import { newTicket, ticketAllowed } from "./tickets.js";
@@ -22,7 +22,10 @@ export async function ingest(db, b, env = {}, { empty = false } = {}) {
     : "";
   // Réponses aux questions ouvertes trouvées dans le document : proposées, un
   // humain les confirme. Un envoi peut n'apporter qu'elles.
-  const answering = Array.isArray(b.answers) && b.answers.length > 0;
+  // Fichier de réponses d'une partie prenante : ses réponses sont reprises
+  // telles quelles, et l'emportent sur celles d'un agent pour la même question.
+  const filed = await fileAnswers(db, transcript);
+  const answering = (Array.isArray(b.answers) && b.answers.length > 0) || filed.length > 0;
   b.points ??= keyDocument || empty || answering ? [] : undefined;
   requireThat(
     Array.isArray(b.points) &&
@@ -94,6 +97,7 @@ export async function ingest(db, b, env = {}, { empty = false } = {}) {
     if (!(e instanceof Problem)) throw e;
     errors.push(e.message);
   }
+  found = [...filed, ...found.filter((x) => !filed.some((f) => f.id === x.id))];
   const refuse = (conflict) => {
     throw new Problem(
       conflict ? 409 : 400,

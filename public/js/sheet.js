@@ -8,9 +8,9 @@ import { api, load, openDeck, toast } from "./core.js";
 import { closeModal, modal, warn } from "./dialog.js";
 import { changes } from "./journal.js";
 import { typing } from "./keyboard.js";
-import { ficheQuestions, who } from "./questions.js";
+import { ficheQuestions, questionPanel, who } from "./questions.js";
 import { excerpt } from "./review.js";
-import { data, setBusy, setSheetEntry, sheetEntry } from "./state.js";
+import { data, setBusy, setSheetEntry, setSheetQuestion, sheetEntry, sheetQuestion } from "./state.js";
 import { ficheTicket } from "./tickets.js";
 
 export function editForm(x) {
@@ -118,18 +118,49 @@ const archivedNote = (x) =>
 // qu'on parcourt le tableau (une fenêtre ouverte par-dessus se ferme).
 export function entryModal(id) {
   if ($("#dialog").open) closeModal();
+  setSheetQuestion("");
   setSheetEntry(id);
   showSheet();
 }
+// Question (vue Partie prenante) : ouverte dans le même panneau.
+export function questionSheet(id) {
+  if ($("#dialog").open) closeModal();
+  setSheetEntry("");
+  setSheetQuestion(id);
+  showSheet();
+}
+// Ligne du tableau dont le panneau est ouvert.
+function markRow(selector) {
+  document.querySelectorAll("tr.on:is([data-entry-row], [data-question-row])").forEach((r) => r.classList.remove("on"));
+  if (selector) document.querySelector(selector)?.classList.add("on");
+}
 export function closeSheet() {
   setSheetEntry("");
+  setSheetQuestion("");
   const el = $("#sheet");
   if (!el || el.hidden) return;
   el.hidden = true;
   el.innerHTML = "";
-  document.querySelectorAll("tr[data-entry-row].on").forEach((r) => r.classList.remove("on"));
+  markRow("");
+}
+function showQuestion() {
+  const q = data.questions.find((x) => x.id === sheetQuestion);
+  if (!q) return closeSheet();
+  const el = $("#sheet");
+  el.innerHTML =
+    '<div class="sheet-head"><h2>' +
+    refTag(questionRef(q)) +
+    h(q.title) +
+    '</h2><button class="button" aria-label="Fermer la question" data-act="close-sheet">' +
+    icon("close") +
+    '</button></div><div class="sheet-body modal-body question-sheet">' +
+    questionPanel(q) +
+    "</div>";
+  el.hidden = false;
+  markRow('tr[data-question-row="' + CSS.escape(q.id) + '"]');
 }
 export function showSheet() {
+  if (sheetQuestion) return showQuestion();
   const id = sheetEntry,
     x = data.entries.find((r) => r.entry_id === id);
   if (!x) return closeSheet();
@@ -146,9 +177,6 @@ export function showSheet() {
     '</button></div><div class="sheet-body modal-body">' +
     badge(x.category) +
     (archived ? archivedNote(x) : "") +
-    (reflecting && !archived
-      ? '<p class="reflection-note">' + icon("idea", "mini") + "En réflexion : rien n'est décidé.</p>"
-      : "") +
     '<p class="section-title">' +
     h(x.body) +
     "</p>" +
@@ -208,8 +236,7 @@ export function showSheet() {
         "Archiver</button>") +
     "</div></div>";
   el.hidden = false;
-  document.querySelectorAll("tr[data-entry-row].on").forEach((r) => r.classList.remove("on"));
-  document.querySelector('tr[data-entry-row="' + CSS.escape(id) + '"]')?.classList.add("on");
+  markRow('tr[data-entry-row="' + CSS.escape(id) + '"]');
   loadHistory();
 }
 // Questions ouvertes d'une fiche qu'on décide ou qu'on archive : classées
@@ -299,6 +326,9 @@ export function saveSheetTags(form) {
 onAction({
   entry: async (d) => {
     entryModal(d.entry);
+  },
+  questionSheet: async (d) => {
+    questionSheet(d.questionSheet);
   },
   revise: async (d) => {
     const x = data.entries.find((r) => r.entry_id === d.revise);

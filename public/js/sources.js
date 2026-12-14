@@ -2,7 +2,7 @@
 import { onAct, onAction } from "./actions.js";
 import { agentButton, agentNote, runnerOnline, waitLabel } from "./agents.js";
 import { $, cardState, count, h, hero, icon, opts, statuses, withValue } from "./base.js";
-import { api, isNew, load, newBadge, runState, toast } from "./core.js";
+import { api, isNew, load, main, newBadge, runState, toast } from "./core.js";
 import { closeModal, modal } from "./dialog.js";
 import { findBox } from "./review.js";
 import { data, search, setBusy, view } from "./state.js";
@@ -57,12 +57,17 @@ function jobTile(j) {
     "</div>"
   );
 }
+// Réponses données aux questions : des sources comme les autres (le runner en
+// propose des cartes), masquées par défaut ; le choix est gardé sur cette machine.
+let showAnswers = localStorage.getItem("arbitr.sources.answers") === "1";
 export function sourcesView() {
-  const jobs = data.source_jobs.filter((j) => j.done_at === null);
+  const answerIds = new Set(data.sources.filter((x) => x.answer).map((x) => x.id));
+  const jobs = data.source_jobs.filter((j) => j.done_at === null && (showAnswers || !answerIds.has(j.source)));
   const busySources = new Set(jobs.map((j) => j.source).filter(Boolean));
   const list = data.sources.filter(
     (x) =>
       !busySources.has(x.id) &&
+      (showAnswers || !x.answer) &&
       (x.title + " " + x.kind).toLocaleLowerCase("fr").includes(search.toLocaleLowerCase("fr")),
   );
   const tile = (x) => {
@@ -89,7 +94,8 @@ export function sourcesView() {
     );
   };
   const keys = list.filter((x) => x.key_document),
-    others = list.filter((x) => !x.key_document);
+    answers = list.filter((x) => x.answer && !x.key_document),
+    others = list.filter((x) => !x.key_document && !x.answer);
   const kinds = [...new Set([...data.settings.sourceKinds, ...others.map((x) => x.kind).filter(Boolean)])];
   const section = (title, items, symbol) =>
     items.length
@@ -105,11 +111,18 @@ export function sourcesView() {
   $("#main").innerHTML =
     hero(
       "Sources",
-      count(data.sources.length, "source", "sources") +
+      count(data.sources.length - answerIds.size, "source", "sources") +
         (keys.length ? " · " + keys.length + " document" + (keys.length > 1 ? "s" : "") + " clé" + (keys.length > 1 ? "s" : "") : ""),
     ) +
     '<div class="toolbar"><div class="actions">' +
     findBox("Rechercher une source") +
+    (answerIds.size
+      ? '<button class="quick-filter" aria-pressed="' +
+        showAnswers +
+        '" data-act="source-answers">Réponses aux questions <span class="count">' +
+        answerIds.size +
+        "</span></button>"
+      : "") +
     '</div><button class="primary" data-act="source-add">' +
     icon("upload") +
     "Ajouter une source</button></div>" +
@@ -125,7 +138,8 @@ export function sourcesView() {
     (list.length
       ? section("Documents clés", keys, "key") +
         kinds.map((k) => section(k, others.filter((x) => x.kind === k))).join("") +
-        section("Sans catégorie", others.filter((x) => !x.kind))
+        section("Sans catégorie", others.filter((x) => !x.kind)) +
+        section("Réponses aux questions", answers, "question")
       : jobs.length
         ? ""
         : '<p class="empty">Aucune source.</p>');
@@ -334,6 +348,13 @@ onAction({
   },
 });
 onAct({
+  "source-answers": async () => {
+    showAnswers = !showAnswers;
+    localStorage.setItem("arbitr.sources.answers", showAnswers ? "1" : "0");
+    main();
+  },
+});
+onAct({
   "source-add": async () => {
     sourceAddModal();
   },
@@ -359,7 +380,8 @@ onAct({
     });
     closeModal();
     await load();
-    toast(r.job ? "Source ajoutée · " + waitLabel().toLocaleLowerCase("fr") : "Source ajoutée.");
+    const found = r.answers ? " · " + r.answers + " réponse" + (r.answers > 1 ? "s trouvées" : " trouvée") : "";
+    toast(r.job ? "Source ajoutée" + found + " · " + waitLabel().toLocaleLowerCase("fr") : "Source ajoutée" + found + ".");
   },
   "source-analyze": async (d) => {
     setBusy(true);

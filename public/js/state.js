@@ -5,16 +5,19 @@ export let data,
   project = "",
   view = "review",
   deckId = "",
-  // Wiki : type affiché (#wiki/rule…), fiche ouverte dans le panneau latéral.
+  // Wiki : type affiché (#wiki/rule…). Panneau latéral (wiki, réflexion,
+  // partie prenante) : une fiche (sheetEntry) ou une question (sheetQuestion).
   wikiType = "",
-  sheetViews = ["wiki", "reflection"],
-  sheetEntry = "";
+  sheetViews = ["wiki", "reflection", "party"],
+  sheetEntry = "",
+  sheetQuestion = "";
 export const setWikiType = (v) => (wikiType = v);
 export const setDeckId = (v) => (deckId = v);
 export const setView = (v) => (view = v);
 export const setData = (v) => (data = v);
 export const setProject = (v) => (project = v);
 export const setSheetEntry = (v) => (sheetEntry = v);
+export const setSheetQuestion = (v) => (sheetQuestion = v);
 export let status = "pending",
   selected = "",
   search = "",

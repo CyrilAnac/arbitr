@@ -5,8 +5,9 @@ import { modal } from "./dialog.js";
 import { moveCard, reorderSetting } from "./drag.js";
 import { questionDeck } from "./questions.js";
 import { step } from "./review.js";
-import { closeSheet, entryModal } from "./sheet.js";
-import { busy, data, deckId, sheetEntry, view } from "./state.js";
+import { closeSheet, entryModal, questionSheet } from "./sheet.js";
+import { busy, data, deckId, sheetEntry, sheetQuestion, view } from "./state.js";
+import { partyShown } from "./party.js";
 import { wikiShown } from "./wiki.js";
 
 export const typing = (e) => e.target.closest?.("input, textarea, select, [contenteditable]");
@@ -99,10 +100,10 @@ const shortcuts = [
     ],
   ],
   [
-    "Wiki · fiche ouverte",
+    "Wiki, partie prenante · panneau ouvert",
     [
-      [["↑", "↓"], "Fiche précédente, suivante"],
-      [["Échap"], "Fermer la fiche"],
+      [["↑", "↓"], "Ligne précédente, suivante"],
+      [["Échap"], "Fermer le panneau"],
     ],
   ],
   [
@@ -169,26 +170,33 @@ document.addEventListener("keydown", (e) => {
     }
   }
 });
-// Wiki : une ligne du tableau ouvre sa fiche dans le panneau latéral ; ↑ / ↓
-// passent à la fiche voisine, Échap ferme le panneau.
+// Wiki, partie prenante : une ligne du tableau ouvre sa fiche (ou sa question)
+// dans le panneau latéral ; ↑ / ↓ passent à la ligne voisine, Échap ferme le
+// panneau.
 document.addEventListener("click", (e) => {
-  const row = e.target.closest?.("tr[data-entry-row]");
-  if (row && !e.target.closest("button, a, input, select")) entryModal(row.dataset.entryRow);
+  const row = e.target.closest?.("tr[data-entry-row], tr[data-question-row]");
+  if (!row || e.target.closest("button, a, input, select")) return;
+  if (row.dataset.entryRow) entryModal(row.dataset.entryRow);
+  else questionSheet(row.dataset.questionRow);
 });
 document.addEventListener("keydown", (e) => {
-  if (!sheetEntry || $("#dialog").open || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  if ((!sheetEntry && !sheetQuestion) || $("#dialog").open || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
   if (e.key === "Escape") {
     e.preventDefault();
     closeSheet();
     return;
   }
-  if (typing(e) || view !== "wiki" || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
-  const i = wikiShown.indexOf(sheetEntry),
-    next = wikiShown[i + (e.key === "ArrowDown" ? 1 : -1)];
+  // Lignes affichées : identifiants de fiches (wiki), « e:… » / « q:… » (partie prenante).
+  const shown = view === "wiki" ? wikiShown : view === "party" ? partyShown : null;
+  if (typing(e) || !shown || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
+  const at = view === "party" ? (sheetQuestion ? "q:" + sheetQuestion : "e:" + sheetEntry) : sheetEntry;
+  const i = shown.indexOf(at),
+    next = shown[i + (e.key === "ArrowDown" ? 1 : -1)];
   if (i < 0 || !next) return;
   e.preventDefault();
-  entryModal(next);
-  document.querySelector('tr[data-entry-row="' + CSS.escape(next) + '"]')?.scrollIntoView({ block: "nearest" });
+  if (next.startsWith("q:")) questionSheet(next.slice(2));
+  else entryModal(next.replace(/^e:/, ""));
+  document.querySelector("tr.on")?.scrollIntoView({ block: "nearest" });
 });
 // Mode arbitre : → carte suivante, ← carte précédente.
 document.addEventListener("keydown", (e) => {
