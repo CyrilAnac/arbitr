@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 // Dans un module de l'interface, un nom déclaré au premier niveau masque
 // l'objet du navigateur du même nom (history.pushState, location…).
@@ -16,4 +18,14 @@ test("interface : aucun nom global du navigateur masqué", () => {
   assert.ok(declared.includes("render") && declared.includes("onAction"));
   const browser = ["history", "location", "navigator", "document", "window", "fetch", "screen", "close", "open", "print", "parent", "top", "self", "frames", "localStorage", "sessionStorage", "performance", "crypto", "alert", "confirm", "prompt", "setTimeout", "event", "origin"];
   assert.deepEqual(declared.filter((n) => browser.includes(n)), []);
+});
+
+// Les modules de l'interface ne sont chargés que par le navigateur : leur
+// syntaxe se vérifie ici.
+test("interface : modules sans erreur de syntaxe", () => {
+  const dir = new URL("../public/js/", import.meta.url);
+  for (const f of [new URL("../public/app.js", import.meta.url), ...readdirSync(dir).map((f) => new URL(f, dir))]) {
+    const r = spawnSync(process.execPath, ["--check", fileURLToPath(f)], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+  }
 });

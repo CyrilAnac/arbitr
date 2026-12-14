@@ -3,6 +3,7 @@ import { citedRefs, citesOwnRef, questionRef, wikiRef } from "../shared/model.js
 import { first, id, now, option, Problem, requireThat, rows, sql, str } from "./core.js";
 import { dropJob } from "./jobs.js";
 import { parseAnswerFile } from "./answer-file.js";
+import { tagList } from "./properties.js";
 import { settings } from "./settings.js";
 
 // Schéma d'une réponse trouvée dans la source pour une question ouverte.
@@ -22,7 +23,7 @@ export function questionsChecked(list, env, transcript) {
   list.forEach((x, i) => {
     try {
       requireThat(x && typeof x === "object", "objet attendu");
-      questionFields({ title: x.question, body: x.context, asked_to: x.asked_to, priority: x.priority, asked_by: agentOrigin }, env);
+      questionFields({ title: x.question, body: x.context, asked_to: x.asked_to, priority: x.priority, tags: x.tags, asked_by: agentOrigin }, env);
       requireThat(!x.quote || transcript.includes(x.quote), "extrait absent de la source (citation exacte attendue)");
     } catch (e) {
       if (!(e instanceof Problem)) throw e;
@@ -163,7 +164,7 @@ function questionFields(x, env, current = {}) {
   const set = settings(env);
   const keep = (list, value) => (value && !list.includes(value) ? [...list, value] : list);
   const body = x.body ?? current.body ?? "";
-  requireThat(typeof body === "string" && body.length <= 4000, "Contexte trop long.");
+  requireThat(typeof body === "string" && body.length <= 4000, "Contexte trop long (4 000 caractères au plus).");
   const problems = [];
   const check = (f) => {
     try {
@@ -185,6 +186,7 @@ function questionFields(x, env, current = {}) {
     priority: check(() =>
       option(x.priority ?? current.priority ?? "", ["", ...keep(set.priorities, current.priority)], "priorité"),
     ),
+    tags: JSON.stringify(check(() => tagList(x.tags ?? current.tags)) ?? []),
   };
   requireThat(!problems.length, problems.join(" ; "));
   return fields;
@@ -199,7 +201,7 @@ export async function openQuestions(db, list, env, { origin, source = null, tran
     try {
       requireThat(x && typeof x === "object", "objet attendu");
       const fields = questionFields(
-        { title: x.question ?? x.title, body: x.context ?? x.body, asked_to: x.asked_to, priority: x.priority, asked_by: origin ?? x.asked_by },
+        { title: x.question ?? x.title, body: x.context ?? x.body, asked_to: x.asked_to, priority: x.priority, tags: x.tags, asked_by: origin ?? x.asked_by },
         env,
       );
       const quote = source && x.quote ? str(x.quote, "extrait") : "";
@@ -239,14 +241,15 @@ export async function openQuestions(db, list, env, { origin, source = null, tran
     batch.push(
       sql(
         db,
-        `INSERT INTO questions(id,title,body,asked_by,asked_to,priority,source,quote,created,entry,ref)
-        VALUES(?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(ref),0)+1 FROM questions))`,
+        `INSERT INTO questions(id,title,body,asked_by,asked_to,priority,tags,source,quote,created,entry,ref)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(ref),0)+1 FROM questions))`,
         qid,
         q.title,
         q.body,
         q.asked_by,
         q.asked_to,
         q.priority,
+        q.tags,
         source,
         q.quote,
         time,
@@ -277,7 +280,7 @@ export async function updateQuestion(db, b, env) {
   const [r] = await db.batch([
     sql(
       db,
-      `UPDATE questions SET title=?,body=?,asked_by=?,asked_to=?,priority=?,entry=?,rev=rev+1${
+      `UPDATE questions SET title=?,body=?,asked_by=?,asked_to=?,priority=?,tags=?,entry=?,rev=rev+1${
         rephrased ? ",ai_hypothesis=NULL,ai_at=NULL" : ""
       }
       WHERE id=? AND rev=? AND status='open'`,
@@ -286,6 +289,7 @@ export async function updateQuestion(db, b, env) {
     f.asked_by,
     f.asked_to,
     f.priority,
+    f.tags,
       entry,
       q.id,
       b.rev,
@@ -383,6 +387,14 @@ export async function settleProposedAnswer(db, b) {
   requireThat(r.changes === 1, "Réponse proposée remplacée ou déjà traitée. Recharge les données.", 409);
   return { id: q.id, status: confirm ? "answered" : "open" };
 }
+// Tags d'une question, quel que soit son état : ils ne changent pas ce qu'elle demande.
+export async function setQuestionTags(db, b) {
+  const q = await openQuestionFor(db, b.id);
+  const tags = JSON.stringify(tagList(b.tags));
+  const r = await sql(db, "UPDATE questions SET tags=?,rev=rev+1 WHERE id=? AND rev=?", tags, q.id, b.rev).run();
+  requireThat(r.changes === 1, "La question a changé. Recharge les données.", 409);
+  return { id: q.id };
+}
 // Question classée sans suite, ou rouverte.
 export async function setQuestionStatus(db, b) {
   const q = await openQuestionFor(db, b.id);
@@ -403,19 +415,26 @@ export const tools = [
   {
     name: "open_questions",
     description:
-      "Ouvrir des questions pour éclaircir des points du projet : elles vont directement dans la section Questions d'arbitr, avec l'origine « Agent ». Une question déjà ouverte (même texte) n'est pas reposée.",
+      "Ouvrir des questions pour éclaircir des points du projet : elles vont directement dans la section Questions d'arbitr, avec l'origine « Agent ». Une question déjà ouverte (même texte) n'est pas reposée. 100 questions au plus par appel ; question de 500 caractères au plus, contexte de 4 000 au plus. Une question refusée fait refuser tout le lot, avec chaque question fautive nommée.",
     inputSchema: {
       type: "object",
       properties: {
         questions: {
           type: "array",
+          maxItems: 100,
           items: {
             type: "object",
             properties: {
-              question: { type: "string", description: "La question, autonome et précise, en une phrase." },
-              context: { type: "string", description: "Pourquoi elle se pose : ce qui manque ou se contredit, avec les fiches ou sources concernées." },
+              question: { type: "string", maxLength: 500, description: "La question, autonome et précise, en une phrase." },
+              context: { type: "string", maxLength: 4000, description: "Pourquoi elle se pose : ce qui manque ou se contredit, avec les fiches ou sources concernées." },
               asked_to: { type: "string", description: "À qui la poser : une partie prenante du projet ; vide si on ne sait pas." },
               priority: { type: "string", description: "Priorité, seulement si elle est évidente." },
+              tags: {
+                type: "array",
+                items: { type: "string" },
+                description:
+                  "Thèmes de la question, comme ceux des cartes : 1 à 3 en général, 10 au plus, courts et en minuscules. Réutilise un tag du wiki quand il convient.",
+              },
               fiche: {
                 type: "string",
                 description:
@@ -428,9 +447,12 @@ export const tools = [
       },
       required: ["questions"],
     },
-    adapt(schema, env) {
+    adapt(schema, env, tags = []) {
       const set = settings(env);
       const q = schema.properties.questions.items.properties;
+      q.tags.description += tags.length
+        ? " Tags déjà utilisés : " + tags.slice(0, 100).map((t) => "« " + t + " »").join(", ") + "."
+        : " Aucun tag pour l'instant.";
       q.priority.enum = ["", ...set.priorities];
       if (set.stakeholders.length) q.asked_to.enum = ["", ...set.stakeholders];
       else q.asked_to.description += " Aucune partie prenante n'est paramétrée : laisser vide.";
@@ -455,6 +477,7 @@ export const tools = [
           asked_by: q.asked_by,
           asked_to: q.asked_to,
           priority: q.priority,
+          tags: JSON.parse(q.tags || "[]"),
           status: q.status === "open" ? "ouverte" : "répondue",
           answer: q.answer || undefined,
           // Réponse trouvée dans une source, en attente de confirmation humaine.
@@ -472,4 +495,5 @@ export const routes = {
   "/api/questions/answer": answerQuestion,
   "/api/questions/proposed": settleProposedAnswer,
   "/api/questions/status": setQuestionStatus,
+  "/api/questions/tags": setQuestionTags,
 };

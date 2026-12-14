@@ -23,10 +23,10 @@ async function claimedJob(db, a) {
   return job;
 }
 // Schéma d'une question ouverte par le runner (open_questions, plus l'extrait).
-const questionSchema = (env) => {
-  const item = toolSchema(questionTools.find((t) => t.name === "open_questions"), env).properties.questions.items;
+const questionSchema = (env, tags) => {
+  const item = toolSchema(questionTools.find((t) => t.name === "open_questions"), env, tags).properties.questions.items;
   item.properties.quote = { type: "string", description: "Extrait exact de la source qui soulève la question ; vide sinon." };
-  item.required = ["question", "context", "asked_to", "priority", "quote"];
+  item.required = ["question", "context", "asked_to", "priority", "tags", "quote"];
   return item;
 };
 // Schéma d'une carte, complété par les valeurs paramétrées du projet et les tags du wiki.
@@ -35,6 +35,7 @@ const pointSchema = (env, tags) =>
 jobKind("source", async (db, target, env) => {
   const j = await first(db, "SELECT * FROM source_jobs WHERE id=? AND done_at IS NULL", target);
   if (!j) return null;
+  const tags = await knownTags(db);
   const job = {
     id: j.id,
     title: j.title,
@@ -55,8 +56,8 @@ jobKind("source", async (db, target, env) => {
   return {
     job,
     rules: cardRules,
-    point_schema: pointSchema(env, await knownTags(db)),
-    question_schema: questionSchema(env),
+    point_schema: pointSchema(env, tags),
+    question_schema: questionSchema(env, tags),
     answer_schema: answerSchema,
   };
 });

@@ -10,12 +10,15 @@ import { newTicket, ticketAllowed } from "./tickets.js";
 
 export const bookQuery =
   "SELECT p.*, e.id AS entry_id,e.rev AS entry_rev,e.ref AS ref,e.wiki AS published,e.external_ticket,s.title AS source_title,s.url AS source_url FROM entries e JOIN proposals p ON p.id=e.proposal JOIN sources s ON s.id=p.source";
-// Tags portés par les fiches publiées, du plus au moins utilisé.
+// Tags portés par les fiches publiées et les questions (hors sans suite), du
+// plus au moins utilisé.
 export async function knownTags(db) {
   const list = await rows(
     db,
-    `SELECT t.value AS tag,COUNT(*) AS n FROM entries e JOIN proposals p ON p.id=e.proposal,json_each(p.tags) t
-    WHERE e.wiki=1 GROUP BY t.value ORDER BY n DESC,t.value`,
+    `SELECT tag,COUNT(*) AS n FROM (
+      SELECT t.value AS tag FROM entries e JOIN proposals p ON p.id=e.proposal,json_each(p.tags) t WHERE e.wiki=1
+      UNION ALL SELECT t.value FROM questions q,json_each(q.tags) t WHERE q.status<>'dropped'
+    ) GROUP BY tag ORDER BY n DESC,tag`,
   );
   return list.map((x) => x.tag);
 }

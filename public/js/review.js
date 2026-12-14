@@ -158,6 +158,14 @@ export function reviewView() {
       .join("") +
     "</div>" +
     findBox("Rechercher un point") +
+    (status === "pending" && items.length > 1
+      ? '<div class="bulk-actions"><button class="button" data-bulk="rejected">' +
+        icon("close") +
+        "Tout écarter</button>" +
+        '<button class="outline" data-bulk="wiki">' +
+        icon("book") +
+        "Tout valider</button></div>"
+      : "") +
     '</div><div class="stack-zone"><div class="stack" data-under="' +
     under +
     '">' +
@@ -399,6 +407,58 @@ async function reviewCard(kind) {
   );
   if (kind === "ticket") poll(1500);
 }
+// Même sortie pour toutes les cartes affichées de la pile (onglet À trancher,
+// recherche comprise), brouillons compris.
+function bulkModal(kind) {
+  const { items } = deckItems();
+  const cards = items.map(current);
+  const reflecting = cards.filter(isReflection).length,
+    updates = cards.filter((x) => x.target).length;
+  const lines =
+    kind === "wiki"
+      ? [
+          reflecting < cards.length && count(cards.length - reflecting, "carte publiée dans le wiki", "cartes publiées dans le wiki"),
+          reflecting && count(reflecting, "carte rangée en réflexion", "cartes rangées en réflexion"),
+          updates && count(updates, "mise à jour de fiche", "mises à jour de fiches"),
+        ]
+      : [count(cards.length, "carte écartée", "cartes écartées")];
+  modal(
+    kind === "wiki" ? "Tout valider" : "Tout écarter",
+    "<ul class=\"bulk-summary\">" +
+      lines
+        .filter(Boolean)
+        .map((l) => "<li>" + h(l) + "</li>")
+        .join("") +
+      "</ul>" +
+      (search ? '<p class="meta">Recherche : « ' + h(search) + " »</p>" : "") +
+      '<div class="actions"><button class="' +
+      (kind === "wiki" ? "primary" : "button") +
+      '" data-bulk-confirm="' +
+      kind +
+      '">' +
+      icon(kind === "wiki" ? "book" : "close") +
+      (kind === "wiki" ? "Valider " : "Écarter ") +
+      count(cards.length, "carte", "cartes").toLocaleLowerCase("fr") +
+      "</button></div>",
+  );
+}
+async function bulkReview(kind) {
+  const { items } = deckItems();
+  const cards = items.map((p) => {
+    const x = current(p);
+    return { ...x, stakeholders: parties(x), tags: tagsOf(x) };
+  });
+  const r = await api("/api/review/batch", { outcome: kind, cards });
+  for (const x of cards) if (!r.skipped.some((k) => k.id === x.id)) drafts.delete(x.id);
+  closeModal();
+  setSelected("");
+  await load();
+  toast(
+    (kind === "wiki" ? count(r.done, "carte validée", "cartes validées") : count(r.done, "carte écartée", "cartes écartées")) +
+      (r.skipped.length ? " · " + count(r.skipped.length, "carte laissée", "cartes laissées") + " : " + r.skipped[0].reason : "") +
+      ".",
+  );
+}
 export function changeDraft(key, value) {
   drafts.set(selected, { ...drafts.get(selected), [key]: value });
 }
@@ -419,6 +479,14 @@ onAction({
     const x = data.proposals.find((r) => r.id === d.jump);
     closeModal();
     openDeck(x.source, x);
+  },
+  bulk: async (d) => {
+    bulkModal(d.bulk);
+  },
+  bulkConfirm: async (d, t) => {
+    setBusy(true);
+    t.disabled = true;
+    await bulkReview(d.bulkConfirm);
   },
   review: async (d, t) => {
     // Ticket sans destination : la destination d'abord, puis la carte sort.

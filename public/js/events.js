@@ -6,7 +6,7 @@ import { boardSets, setBoardParty, setBoardSets } from "./board.js";
 import { api, load, main, render, toast } from "./core.js";
 import { warn } from "./dialog.js";
 import { party, partyChange, partyKey, setParty } from "./party.js";
-import { answerDrafts, setQuestionFrom, setQuestionTo } from "./questions.js";
+import { answerDrafts, saveQuestionTags, setQuestionFrom, setQuestionTag, setQuestionTo } from "./questions.js";
 import { changeDraft, current, reviewFoot } from "./review.js";
 import { saveSheetTags } from "./sheet.js";
 import { busy, data, selected, setBusy, setCategory, setSearch } from "./state.js";
@@ -30,6 +30,8 @@ document.addEventListener("input", (e) => {
   if (t.matches("[data-tag-input]") && t.value.includes(",")) addTags(t);
   // Tags d'une fiche publiée : enregistrés aussitôt (nouvelle révision).
   if (t.name === "tags" && t.closest("[data-sheet-tags]")) saveSheetTags(t.closest("[data-sheet-tags]"));
+  // Tags d'une question : enregistrés aussitôt, quel que soit son état.
+  if (t.name === "tags" && t.closest("[data-question-tags]")) return saveQuestionTags(t.closest("[data-question-tags]"));
   if (t.closest("#detail") && t.name) {
     changeDraft(
       t.name,
@@ -61,8 +63,9 @@ document.addEventListener("change", async (e) => {
       localStorage.setItem(partyKey(), party);
       main();
     }
-    if (t.id === "question-from" || t.id === "question-to") {
+    if (t.id === "question-from" || t.id === "question-to" || t.id === "question-tag") {
       if (t.id === "question-from") setQuestionFrom(t.value);
+      else if (t.id === "question-tag") setQuestionTag(t.value);
       else setQuestionTo(t.value);
       main();
     }

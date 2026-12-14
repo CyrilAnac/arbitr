@@ -1,9 +1,9 @@
 // Questions : liste, piles par destinataire, réponse, réponse proposée.
 import { onAct, onAction } from "./actions.js";
 import { hypothesisInfo, proposedAnswerInfo, waitLabel } from "./agents.js";
-import { $, count, ficheRef, h, hero, icon, isReflection, plain, priorityRank, questionRef, refTag, rich } from "./base.js";
+import { $, count, ficheRef, h, hero, icon, isReflection, knownTags, plain, priorityRank, questionRef, readProps, refTag, rich, tagEditor, tagsOf } from "./base.js";
 import { api, go, load, main, sourceName, toast } from "./core.js";
-import { closeModal, modal } from "./dialog.js";
+import { closeModal, modal, warn } from "./dialog.js";
 import { poll } from "./refresh.js";
 import { excerpt, findBox, leaveCard } from "./review.js";
 import { jobInFlight, jobState } from "./sources.js";
@@ -17,19 +17,22 @@ const agentOrigin = "Agent",
 export let questionTab = "open",
   questionFrom = allWho,
   questionTo = allWho,
+  questionTag = "",
   questionDeck = null,
   questionIndex = 0;
 export const setQuestionDeck = (v) => (questionDeck = v);
 export const setQuestionTo = (v) => (questionTo = v);
 export const setQuestionFrom = (v) => (questionFrom = v);
+export const setQuestionTag = (v) => (questionTag = v);
 export const answerDrafts = new Map();
 export const who = (v) => v || "À définir";
 function questionMatches(q) {
   return (
     (questionFrom === allWho || q.asked_by === questionFrom) &&
     (questionTo === allWho || q.asked_to === questionTo) &&
+    (!questionTag || tagsOf(q).includes(questionTag)) &&
     (!search ||
-      (questionRef(q) + " " + q.title + " " + q.body + " " + q.answer).toLocaleLowerCase("fr").includes(search.toLocaleLowerCase("fr")))
+      (questionRef(q) + " " + q.title + " " + q.body + " " + q.answer + " " + tagsOf(q).join(" ")).toLocaleLowerCase("fr").includes(search.toLocaleLowerCase("fr")))
   );
 }
 // Destinataires dans l'ordre des paramètres, « À définir » en dernier.
@@ -63,7 +66,7 @@ const questionFiche = (q) => q.entry && data.entries.find((e) => e.entry_id === 
 // Où en est la fiche d'une question : en réflexion, ou décidée depuis.
 const ficheMaturity = (e) =>
   isReflection(e) ? " · en réflexion" : { Décidé: " · décidée", Implémenté: " · implémentée" }[e.maturity] || "";
-function questionChips(q) {
+function questionChips(q, withTags = true) {
   const fiche = questionFiche(q);
   return (
     '<span class="chips"><span class="chip party">' +
@@ -79,6 +82,7 @@ function questionChips(q) {
       ? '<span class="chip priority' + (priorityRank(q.priority) === 0 ? " top" : "") + '">' + icon("flag", "mini") + h(q.priority) + "</span>"
       : "") +
     (fiche ? '<span class="chip">' + icon("book", "mini") + h(ficheRef(fiche) || fiche.title) + "</span>" : "") +
+    (withTags ? tagsOf(q).map((t) => '<span class="chip tag">' + icon("tag", "mini") + h(t) + "</span>").join("") : "") +
     (q.status === "open" && q.proposed_source
       ? '<span class="chip proposed">' + icon("source", "mini") + "Réponse trouvée</span>"
       : "") +
@@ -93,65 +97,14 @@ export function questionsView() {
   const shown = all.filter((q) => q.status === questionTab && questionMatches(q));
   const origins = [...new Set(["", ...data.settings.stakeholders, agentOrigin, ...all.map((q) => q.asked_by)])];
   const targets = [...new Set(["", ...data.settings.stakeholders, ...all.map((q) => q.asked_to)])];
-  let body;
-  if (questionTab === "open")
-    body =
-      recipients(shown)
-        .map((to) => {
-          const list = shown.filter((q) => q.asked_to === to).sort(byQuestionPriority);
-          return (
-            '<h2 class="section-title">' +
-            icon("arrow") +
-            "Pour : " +
-            h(who(to)) +
-            ' <span class="count">' +
-            list.length +
-            '</span><button class="primary section-action" data-question-deck="' +
-            h(to) +
-            '">' +
-            icon("layers") +
-            "Répondre</button></h2><div class=\"cards\">" +
-            list
-              .map(
-                (q) =>
-                  '<button class="tile" data-question-deck="' +
-                  h(to) +
-                  '" data-question="' +
-                  h(q.id) +
-                  '"><h3>' +
-                  refTag(questionRef(q)) +
-                  h(q.title) +
-                  "</h3>" +
-                  (q.body ? "<p>" + plain(q.body) + "</p>" : "") +
-                  questionChips(q) +
-                  "</button>",
-              )
-              .join("") +
-            "</div>"
-          );
-        })
-        .join("") || '<p class="empty">Aucune question ouverte pour cette sélection.</p>';
-  else
-    body =
-      '<div class="cards">' +
-      (shown
-        .sort((a, b) => (b.answered_at || b.created).localeCompare(a.answered_at || a.created))
-        .map(
-          (q) =>
-            '<article class="tile"><h3>' +
-            refTag(questionRef(q)) +
-            h(q.title) +
-            "</h3>" +
-            (q.status === "answered" ? rich(q.answer, "answer") : q.body ? "<p>" + plain(q.body) + "</p>" : "") +
-            questionChips(q) +
-            '<div class="meta">' +
-            (q.status === "answered"
-              ? answerState(q)
-              : '<button class="outline" data-question-reopen="' + h(q.id) + '">' + icon("history") + "Rouvrir</button>") +
-            "</div></article>",
-        )
-        .join("") || '<p class="empty">Aucune question pour cette sélection.</p>') +
-      "</div>";
+  const tags = knownTags().filter((t) => t === questionTag || all.some((q) => tagsOf(q).includes(t)));
+  const order =
+    questionTab === "open" ? byQuestionPriority : (a, b) => (b.answered_at || b.created).localeCompare(a.answered_at || a.created);
+  const body =
+    (questionTab === "open" && shown.length ? '<div class="deck-grid">' + recipients(shown).map((to) => recipientDeck(to, shown)).join("") + "</div>" : "") +
+    (shown.length
+      ? questionTable(shown.sort(order))
+      : '<p class="empty">' + (questionTab === "open" ? "Aucune question ouverte pour cette sélection." : "Aucune question pour cette sélection.") + "</p>");
   $("#main").innerHTML =
     hero(
       "Questions",
@@ -177,8 +130,86 @@ export function questionsView() {
     findBox("Rechercher une question") +
     whoSelect("question-from", "Origine", origins, questionFrom) +
     whoSelect("question-to", "Destinataire", targets, questionTo) +
+    (tags.length
+      ? '<select id="question-tag" aria-label="Tag"><option value="">Tag : tous</option>' +
+        tags.map((t) => '<option value="' + h(t) + '"' + (t === questionTag ? " selected" : "") + ">Tag : " + h(t) + "</option>").join("") +
+        "</select>"
+      : "") +
     "</div></div>" +
     body;
+}
+// Pile des questions ouvertes d'un destinataire (sélection en cours).
+function recipientDeck(to, shown) {
+  const list = shown.filter((q) => q.asked_to === to);
+  const top = list.filter((q) => q.priority && priorityRank(q.priority) === 0).length,
+    found = list.filter((q) => q.proposed_source).length,
+    guessed = list.filter((q) => q.ai_hypothesis).length;
+  const facts = [
+    top && top + " en " + data.settings.priorities[0],
+    found && count(found, "réponse trouvée", "réponses trouvées"),
+    guessed && count(guessed, "hypothèse IA", "hypothèses IA"),
+  ].filter(Boolean);
+  return (
+    '<button class="deck-cover question-deck" data-question-deck="' +
+    h(to) +
+    '"><span class="deck-face"><span class="deck-band">' +
+    icon("question") +
+    "<span>" +
+    count(list.length, "question", "questions") +
+    '</span></span><span class="deck-content"><strong>Pour : ' +
+    h(who(to)) +
+    "</strong><small>" +
+    h(facts.join(" · ") || "—") +
+    '</small></span><span class="deck-bottom"><span class="deck-count">' +
+    count(list.length, "ouverte", "ouvertes") +
+    '</span><span class="deck-action">Répondre</span></span></span></button>'
+  );
+}
+// Liste compacte : une ligne par question ; ouverte, elle s'ouvre dans la pile
+// de son destinataire, sinon dans le panneau latéral.
+function questionTable(list) {
+  const open = questionTab === "open";
+  return (
+    '<div class="table-wrap question-table"><table class="wiki-table"><thead><tr><th class="col-ref">Id</th><th class="col-title">Question</th><th>Pour</th><th>Origine</th><th>Priorité</th><th>Tags</th><th>' +
+    (open ? "État" : questionTab === "answered" ? "Réponse" : "Classée") +
+    "</th></tr></thead><tbody>" +
+    list
+      .map((q) => {
+        const target = open ? 'data-question-deck="' + h(q.asked_to) + '" data-question="' + h(q.id) + '"' : 'data-question-sheet="' + h(q.id) + '"';
+        const state = open
+          ? q.proposed_source
+            ? '<span class="chip proposed">' + icon("source", "mini") + "Réponse trouvée</span>"
+            : q.ai_hypothesis
+              ? '<span class="chip">' + icon("spark", "mini") + "Hypothèse</span>"
+              : ""
+          : q.status === "answered"
+            ? h(new Date(q.answered_at).toLocaleDateString("fr-FR"))
+            : "";
+        return (
+          "<tr><td class=\"col-ref\"><span class=\"mono\">" +
+          h(questionRef(q)) +
+          '</span></td><td class="col-title"><button class="row-title" ' +
+          target +
+          ">" +
+          h(q.title) +
+          '</button><span class="row-sub">' +
+          plain(q.status === "answered" ? q.answer : q.body) +
+          "</span></td><td>" +
+          h(who(q.asked_to)) +
+          "</td><td>" +
+          h(who(q.asked_by)) +
+          "</td><td>" +
+          (q.priority ? '<span class="chip priority' + (priorityRank(q.priority) === 0 ? " top" : "") + '">' + h(q.priority) + "</span>" : "—") +
+          "</td><td>" +
+          (tagsOf(q).map((t) => '<span class="chip tag">' + h(t) + "</span>").join(" ") || "—") +
+          "</td><td>" +
+          state +
+          "</td></tr>"
+        );
+      })
+      .join("") +
+    "</tbody></table></div>"
+  );
 }
 // Réponse donnée : où en sont les cartes proposées à partir d'elle.
 function answerState(q) {
@@ -282,7 +313,8 @@ function questionDetail(q, n, total) {
 export function questionPanel(q) {
   if (q.status === "open") return questionBody(q, false) + '<div class="detail-foot">' + questionFoot(q) + "</div>";
   return (
-    questionChips(q) +
+    questionChips(q, false) +
+    questionTags(q) +
     (q.status === "answered"
       ? rich(q.answer, "answer") + '<p class="meta">' + answerState(q) + "</p>"
       : '<p class="meta">Classée sans suite <button class="outline" data-question-reopen="' + h(q.id) + '">' + icon("history") + "Rouvrir</button></p>") +
@@ -317,7 +349,7 @@ const questionFoot = (q) =>
 function questionBody(q, withTitle = true) {
   return (
     '<div class="row">' +
-    questionChips(q) +
+    questionChips(q, false) +
     '<button class="button push" data-question-edit="' +
     h(q.id) +
     '" aria-label="Modifier la question">' +
@@ -326,6 +358,7 @@ function questionBody(q, withTitle = true) {
     (withTitle ? '<h2 class="detail-title">' + refTag(questionRef(q)) + h(q.title).replace(/ ([?!:;»€%])/g, "&nbsp;$1") + "</h2>" : "") +
     (q.body ? rich(q.body, "summary") : "") +
     ficheLink(q) +
+    questionTags(q) +
     (q.source ? excerpt(q) : "") +
     proposedAnswerInfo(q) +
     hypothesisInfo(q) +
@@ -335,6 +368,35 @@ function questionBody(q, withTitle = true) {
     h(answerDrafts.get(q.id) || "") +
     "</textarea></label>"
   );
+}
+// Tags d'une question, modifiables quel que soit son état.
+const questionTags = (q) =>
+  '<form class="props question-tags" data-question-tags="' +
+  h(q.id) +
+  '"><div class="prop"><span class="prop-label">' +
+  icon("tag", "mini") +
+  "Tags</span>" +
+  tagEditor(tagsOf(q)) +
+  "</div></form>";
+// Enregistrements des tags d'une question, l'un après l'autre (chacun part de
+// la révision laissée par le précédent).
+let tagSaves = Promise.resolve();
+export function saveQuestionTags(form) {
+  const id = form.dataset.questionTags,
+    tags = readProps(form).tags,
+    typing = document.activeElement?.matches("[data-tag-input]");
+  tagSaves = tagSaves
+    .then(async () => {
+      const q = data.questions.find((x) => x.id === id);
+      if (!q || JSON.stringify(tagsOf(q)) === JSON.stringify(tags)) return;
+      await api("/api/questions/tags", { id, rev: q.rev, tags });
+      await load();
+      if (typing) $('[data-question-tags="' + id + '"] [data-tag-input]')?.focus();
+    })
+    .catch(async (err) => {
+      warn(err);
+      await load();
+    });
 }
 // Nouvelle question, ou question modifiée (id).
 function questionModal(id, entry = "") {
@@ -380,7 +442,10 @@ function questionModal(id, entry = "") {
             "</option>",
         )
         .join("") +
-      '</select></label><div class="actions"><button class="primary" data-question-save="' +
+      "</select></label>" +
+      // Tags d'une question existante : modifiés dans la question même.
+      (id ? "" : '<form class="props"><div class="prop"><span class="prop-label">' + icon("tag", "mini") + "Tags</span>" + tagEditor([]) + "</div></form>") +
+      '<div class="actions"><button class="primary" data-question-save="' +
       h(id || "") +
       '">' +
       icon("save") +
@@ -470,7 +535,7 @@ onAction({
     };
     if (q) await api("/api/questions/update", { id: q.id, rev: q.rev, ...fields });
     else {
-      const r = await api("/api/questions/open", fields);
+      const r = await api("/api/questions/open", { ...fields, tags: readProps($("#dialog form.props")).tags });
       questionDeck?.ids.push(r.id);
     }
     await load();

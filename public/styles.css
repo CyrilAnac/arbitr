@@ -2581,3 +2581,21 @@ dialog.full .modal-body {
     max-height: none;
   }
 }
+.bulk-actions {
+  display: flex;
+  gap: 8px;
+}
+.bulk-summary {
+  margin: 0 0 14px;
+  padding-left: 1.2em;
+  line-height: 1.7;
+}
+.deck-grid + .question-table {
+  margin-top: 28px;
+}
+.question-table .chip {
+  white-space: nowrap;
+}
+.question-tags {
+  margin: 14px 0;
+}

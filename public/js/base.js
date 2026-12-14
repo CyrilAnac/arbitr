@@ -142,10 +142,11 @@ export const parties = stakeholdersOf;
 // Tags : thèmes libres, pour tous les types. Écrits comme le serveur les enregistre.
 export const tagsOf = (x) => (Array.isArray(x.tags) ? x.tags : JSON.parse(x.tags || "[]"));
 const normalTag = (t) => t.replace(/\s+/g, " ").trim().replace(/^#+\s*/, "").toLocaleLowerCase("fr").slice(0, 40);
-// Tags des fiches publiées, du plus au moins utilisé.
+// Tags des fiches publiées et des questions (hors sans suite), du plus au moins utilisé.
 export function knownTags() {
   const n = new Map();
-  for (const x of data.entries) if (x.published) for (const t of tagsOf(x)) n.set(t, (n.get(t) || 0) + 1);
+  for (const x of [...data.entries.filter((e) => e.published), ...data.questions.filter((q) => q.status !== "dropped")])
+    for (const t of tagsOf(x)) n.set(t, (n.get(t) || 0) + 1);
   return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "fr")).map(([t]) => t);
 }
 const tagToggle = (v, on = true) =>

@@ -484,6 +484,7 @@ export function renderQuestion(q) {
   if (q.asked_by) lines.push("origine: " + yaml(q.asked_by));
   if (q.asked_to) lines.push("destinataire: " + yaml(q.asked_to));
   if (q.priority) lines.push("priorite: " + yaml(q.priority));
+  if (tagsOf(q.tags).length) lines.push("tags: " + JSON.stringify(tagsOf(q.tags)));
   if (q.entry) lines.push("fiche: " + yaml(q.entry));
   if (q.source_title) lines.push("source: " + yaml(q.source_title));
   if (q.source_url) lines.push("lien: " + yaml(q.source_url));
@@ -520,6 +521,7 @@ export function parseQuestion(text) {
     asked_by: meta.origine || "",
     asked_to: meta.destinataire || "",
     priority: meta.priorite || "",
+    tags: normalTags(Array.isArray(meta.tags) ? meta.tags : typeof meta.tags === "string" ? meta.tags.split(",") : []),
     entry: meta.fiche || null,
     source: meta.source || "",
     url: meta.lien || "",
@@ -536,6 +538,7 @@ const sameQuestion = (q, f) =>
   (q.asked_by || "") === f.asked_by &&
   (q.asked_to || "") === f.asked_to &&
   (q.priority || "") === f.priority &&
+  JSON.stringify(tagsOf(q.tags)) === JSON.stringify(f.tags) &&
   questionStatus[q.status] === f.status &&
   (q.status !== "answered" || ((q.answer || "") === f.answer && (q.answered_at || "") === f.answered_at)) &&
   (q.entry || null) === f.entry &&

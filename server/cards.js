@@ -415,6 +415,33 @@ export async function review(db, b, env = {}) {
   await numberEntries(db);
   return { status };
 }
+// Même sortie pour plusieurs cartes d'une pile (wiki ou écartées), chacune
+// tranchée comme seule (b.cards : ce que l'interface affiche, brouillons
+// compris). Une carte refusée (changée entre-temps, fiche archivée) est passée
+// et nommée ; les autres sont tranchées.
+export async function reviewBatch(db, b, env = {}) {
+  const outcome = option(b.outcome, ["wiki", "rejected"], "sortie");
+  requireThat(Array.isArray(b.cards) && b.cards.length && b.cards.length <= 1000, "cards : liste de cartes attendue (1 000 au plus).");
+  let done = 0;
+  const skipped = [];
+  for (const card of b.cards) {
+    requireThat(card && typeof card === "object" && typeof card.id === "string", "Carte incorrecte.");
+    const item = await first(db, "SELECT status,title FROM proposals WHERE id=?", card.id);
+    requireThat(item, "Proposition introuvable.", 404);
+    if (item.status !== "pending") {
+      skipped.push({ id: card.id, title: item.title, reason: "déjà tranchée" });
+      continue;
+    }
+    try {
+      await review(db, { ...card, outcome, add_comment: "" }, env);
+      done++;
+    } catch (e) {
+      if (!(e instanceof Problem)) throw e;
+      skipped.push({ id: card.id, title: item.title, reason: e.message });
+    }
+  }
+  return { done, skipped };
+}
 // Outils MCP des agents : définition et appel (db, arguments, env).
 export const tools = [
   {
@@ -529,4 +556,5 @@ export const tools = [
 export const routes = {
   "/api/import": ingest,
   "/api/review": review,
+  "/api/review/batch": reviewBatch,
 };

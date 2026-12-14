@@ -32,7 +32,7 @@ export async function repoState(db) {
   // l'hypothèse IA ni la réponse proposée, travail local).
   const questions = await rows(
     db,
-    `SELECT q.id,q.ref,q.rev AS revision,q.synced_rev,q.title,q.body,q.asked_by,q.asked_to,q.priority,q.status,q.answer,
+    `SELECT q.id,q.ref,q.rev AS revision,q.synced_rev,q.title,q.body,q.asked_by,q.asked_to,q.priority,q.tags,q.status,q.answer,
     q.created,q.answered_at,q.quote,q.entry,e.ref AS entry_ref,ep.title AS entry_title,s.title AS source_title,s.url AS source_url
     FROM questions q LEFT JOIN sources s ON s.id=q.source LEFT JOIN entries e ON e.id=q.entry
     LEFT JOIN proposals ep ON ep.id=e.proposal ORDER BY q.created,q.rowid`,
@@ -153,6 +153,7 @@ function questionFile(f) {
     asked_by: label(f.asked_by, "origine"),
     asked_to: label(f.asked_to, "destinataire"),
     priority: label(f.priority, "priorité"),
+    tags: JSON.stringify(tagList(f.tags, false)),
     status,
     answer: status === "answered" ? str(f.answer, "réponse", 12000) : "",
     answered_at: status === "answered" ? text(f.answered_at, "date de réponse", 40) || now() : null,
@@ -309,10 +310,10 @@ const repoOps = {
     ).run();
     await sql(
       db,
-      `INSERT INTO questions(id,title,body,asked_by,asked_to,priority,source,quote,created,rev,synced_rev,status,
-      answer,answered_at,entry,ref) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      `INSERT INTO questions(id,title,body,asked_by,asked_to,priority,tags,source,quote,created,rev,synced_rev,status,
+      answer,answered_at,entry,ref) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET title=excluded.title,body=excluded.body,asked_by=excluded.asked_by,
-      asked_to=excluded.asked_to,priority=excluded.priority,source=excluded.source,quote=excluded.quote,
+      asked_to=excluded.asked_to,priority=excluded.priority,tags=excluded.tags,source=excluded.source,quote=excluded.quote,
       created=excluded.created,rev=excluded.rev,synced_rev=excluded.synced_rev,status=excluded.status,
       answer=excluded.answer,answered_at=excluded.answered_at,entry=excluded.entry,ref=COALESCE(excluded.ref,questions.ref),
       answer_source=CASE WHEN excluded.status='answered' AND questions.status='answered' THEN questions.answer_source END,
@@ -328,6 +329,7 @@ const repoOps = {
       f.asked_by,
       f.asked_to,
       f.priority,
+      f.tags,
       source,
       f.quote,
       f.created,
