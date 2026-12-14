@@ -306,6 +306,15 @@ test("migrations : livraison, « Non inclus », un ticket part d'une fiche, « P
     [{ id: "b", entry: entries[1].id, proposal: "b", created: "2026-01-03" }],
   );
   assert.equal(db.prepare("SELECT wiki FROM proposals WHERE id='b'").first().wiki, 1);
+  // Identifiants : fiches publiées numérotées (WIKI-<n>), hors questions ; questions Q-<n>.
+  assert.deepEqual(
+    db.prepare("SELECT proposal,ref FROM entries ORDER BY proposal").all().results.map((r) => [r.proposal, r.ref]),
+    [["a", 1], ["b", 2], ["f", null]],
+  );
+  assert.deepEqual(
+    db.prepare("SELECT title,ref FROM questions ORDER BY title").all().results.map((r) => [r.title, r.ref]),
+    [["C", 1], ["F", 2]],
+  );
   db.close();
 });
 

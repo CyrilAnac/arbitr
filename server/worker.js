@@ -160,7 +160,7 @@ async function project(db, p) {
   );
 }
 const bookQuery =
-  "SELECT p.*, e.id AS entry_id,e.rev AS entry_rev,e.wiki AS published,e.external_ticket,s.title AS source_title,s.url AS source_url FROM entries e JOIN proposals p ON p.id=e.proposal JOIN sources s ON s.id=p.source WHERE e.project=?";
+  "SELECT p.*, e.id AS entry_id,e.rev AS entry_rev,e.ref AS ref,e.wiki AS published,e.external_ticket,s.title AS source_title,s.url AS source_url FROM entries e JOIN proposals p ON p.id=e.proposal JOIN sources s ON s.id=p.source WHERE e.project=?";
 async function state(db, p, env = {}) {
   await project(db, p);
   const [project_, sources, proposals, entries, tickets, revisions, name, sourceJobs, questions] = await Promise.all([
@@ -315,6 +315,12 @@ async function ingest(db, p, b, env = {}, { empty = false } = {}) {
   let conflicts = 0;
   for (const x of items) {
     if (!x.target) continue;
+    // Fiche désignée par son identifiant court (WIKI-12).
+    const short = /^WIKI-(\d{1,9})$/i.exec(x.target);
+    if (short) {
+      const found = await first(db, "SELECT id FROM entries WHERE project=? AND ref=?", p, +short[1]);
+      if (found) x.target = found.id;
+    }
     const t =
       destinations.get(x.target) ??
       (await first(
@@ -328,7 +334,7 @@ async function ingest(db, p, b, env = {}, { empty = false } = {}) {
         label(x, x.index) +
           " : target « " +
           x.target.slice(0, 120) +
-          " » n'est l'id d'aucune fiche du wiki. target sert uniquement à réviser une fiche existante : son id dans read_wiki, ou son champ arbitr: dans le fichier Markdown. Pour une nouvelle carte, ne pas renseigner target.",
+          " » n'est l'id d'aucune fiche du wiki. target sert uniquement à réviser une fiche existante : son id ou son identifiant WIKI-<n> (id et ref dans read_wiki, arbitr: et ref: dans le fichier Markdown). Pour une nouvelle carte, ne pas renseigner target.",
       );
     else if (t.rev !== x.base_rev) {
       conflicts++;
@@ -1164,7 +1170,37 @@ async function review(db, p, b, env = {}) {
     "La proposition ou la fiche a changé. Recharge les données avant de poursuivre.",
     409,
   );
+  await numberEntries(db, p);
   return { status };
+}
+// Identifiants courts : WIKI-<ref> pour une fiche du wiki, Q-<ref> pour une question.
+const wikiRef = (n) => (n ? "WIKI-" + n : "");
+const questionRef = (n) => (n ? "Q-" + n : "");
+// Une fiche reçoit son numéro en entrant dans le wiki, sauf au glossaire (le
+// terme suffit) ; il ne change plus, même si la fiche change de type ou sort
+// du wiki. Deux fiches au même numéro (publiées en parallèle puis réunies par
+// git) : celle au plus petit id le garde, l'autre en reçoit un nouveau ; la
+// règle donne le même résultat sur chaque poste. Rend le nombre de fiches
+// (re)numérotées.
+async function numberEntries(db, p) {
+  const taken = await rows(
+    db,
+    `SELECT e.id FROM entries e WHERE e.project=? AND e.ref IS NOT NULL
+    AND EXISTS(SELECT 1 FROM entries o WHERE o.project=e.project AND o.ref=e.ref AND o.id<e.id)`,
+    p,
+  );
+  const todo = await rows(
+    db,
+    `SELECT e.id FROM entries e JOIN proposals pr ON pr.id=e.proposal
+    WHERE e.project=? AND e.wiki=1 AND pr.category<>'Glossaire' AND (e.ref IS NULL OR e.id IN (SELECT value FROM json_each(?)))
+    ORDER BY (SELECT MIN(r.at) FROM revisions r WHERE r.entry=e.id), e.rowid`,
+    p,
+    JSON.stringify(taken.map((r) => r.id)),
+  );
+  if (!todo.length) return 0;
+  let { last } = await first(db, "SELECT COALESCE(MAX(ref),0) AS last FROM entries WHERE project=?", p);
+  await db.batch(todo.map((r) => sql(db, "UPDATE entries SET ref=? WHERE id=? AND project=?", ++last, r.id, p)));
+  return todo.length;
 }
 // Révision publiée d'une fiche : celle dont la carte vient de devenir la
 // version courante (sans effet si l'écriture de la fiche a échoué).
@@ -1225,7 +1261,7 @@ function ticketRows(db, projectId, onlyOpen = false) {
   const time = now();
   return rows(
     db,
-    `SELECT t.id,t.project,t.entry AS entry_id,e.rev AS entry_rev,t.created,
+    `SELECT t.id,t.project,t.entry AS entry_id,e.rev AS entry_rev,e.ref,t.created,
     p.title,p.body,p.category,p.delivery,p.scope,p.maturity,p.priority,p.stakeholders,
     p.comment,p.rev,p.wiki,p.source,p.decided_at,
     s.title AS source_title,s.url AS source_url,p.quote,t.exported_at,t.external_tool,t.external_ref,t.external_url,
@@ -1533,6 +1569,7 @@ async function reviseFiche(db, p, b, env) {
   }
   const result = await db.batch(batch);
   requireThat(result[0].meta.changes === 1, "La fiche a changé. Recharge les données avant de poursuivre.", 409);
+  await numberEntries(db, p);
   return { entry: item.entry_id, rev: item.entry_rev + 1 };
 }
 const dayFormat = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric" });
@@ -1626,6 +1663,7 @@ async function createFiche(db, p, b, env) {
     batch.push(newTicket(db, p, entry, proposal, time));
   }
   await db.batch(batch);
+  await numberEntries(db, p);
   return { entry, proposal, source };
 }
 // Historique d'une fiche : les révisions enregistrées ici, complétées par les
@@ -1870,8 +1908,8 @@ async function openQuestions(db, p, list, env, { origin, source = null, transcri
     batch.push(
       sql(
         db,
-        `INSERT INTO questions(id,project,title,body,asked_by,asked_to,priority,source,quote,created)
-        VALUES(?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO questions(id,project,title,body,asked_by,asked_to,priority,source,quote,created,ref)
+        VALUES(?,?,?,?,?,?,?,?,?,?,(SELECT COALESCE(MAX(ref),0)+1 FROM questions WHERE project=?))`,
         qid,
         p,
         q.title,
@@ -1882,6 +1920,7 @@ async function openQuestions(db, p, list, env, { origin, source = null, transcri
         source,
         q.quote,
         time,
+        p,
       ),
     );
   }
@@ -1932,7 +1971,7 @@ async function answerQuestion(db, p, b, env) {
     source = id(),
     job = id();
   const transcript = [
-    "Question : " + q.title,
+    "Question " + questionRef(q.ref) + " : " + q.title,
     q.body ? "Contexte : " + q.body : "",
     "Posée par : " + (q.asked_by || "—") + " · Pour : " + (q.asked_to || "—"),
     "",
@@ -1940,7 +1979,7 @@ async function answerQuestion(db, p, b, env) {
   ]
     .filter((l, i) => l || i === 3)
     .join("\n");
-  const title = ("Réponse – " + q.title).slice(0, 250);
+  const title = ("Réponse à " + questionRef(q.ref) + " – " + q.title).slice(0, 250);
   // La source d'abord (la question y renvoie), seulement si la question est
   // toujours ouverte à cette révision.
   const [, closed] = await db.batch([
@@ -2256,7 +2295,7 @@ async function repoState(db, p) {
   await project(db, p);
   const entries = await rows(
     db,
-    `SELECT e.id,e.rev AS revision,e.wiki,e.synced_rev,e.external_ticket,p.title,p.body,p.category,p.maturity,p.priority,
+    `SELECT e.id,e.rev AS revision,e.ref,e.wiki,e.synced_rev,e.external_ticket,p.title,p.body,p.category,p.maturity,p.priority,
     p.stakeholders,p.scope,p.delivery,p.comment,p.quote,s.title AS source_title,s.url AS source_url
     FROM entries e JOIN proposals p ON p.id=e.proposal JOIN sources s ON s.id=p.source WHERE e.project=?`,
     p,
@@ -2345,7 +2384,18 @@ const setRepoTicket = (db, p, entry, ticket) =>
     p,
     JSON.parse(ticket).at,
   ).run();
+// « WIKI-12 » (ou 12) lu dans une fiche du dépôt ; null s'il manque.
+function repoRef(v) {
+  if (v == null || v === "") return null;
+  const m = String(v).match(/^(?:WIKI-)?(\d{1,9})$/i);
+  requireThat(m && +m[1] > 0, "Identifiant de fiche incorrect : " + v);
+  return +m[1];
+}
 const repoOps = {
+  // Numéro de la fiche changé dans le dépôt (doublon renuméroté sur un autre poste).
+  async ref(db, p, o) {
+    await sql(db, "UPDATE entries SET ref=? WHERE id=? AND project=?", repoRef(o.ref), str(o.id, "fiche", 250), p).run();
+  },
   async ticket(db, p, o) {
     await setRepoTicket(db, p, str(o.id, "fiche", 250), repoTicket(o.ticket));
   },
@@ -2383,24 +2433,28 @@ const repoOps = {
       time,
       time,
     ).run();
+    // Numéro porté par le fichier : il fait foi (un doublon est renuméroté ensuite).
+    const ref = repoRef(f.ref);
     const updated = await sql(
       db,
-      "UPDATE entries SET proposal=?,rev=?,wiki=1,synced_rev=? WHERE id=? AND project=?",
+      "UPDATE entries SET proposal=?,rev=?,wiki=1,synced_rev=?,ref=COALESCE(?,ref) WHERE id=? AND project=?",
       proposal,
       rev,
       rev,
+      ref,
       f.id,
       p,
     ).run();
     if (!updated.meta.changes)
       await sql(
         db,
-        "INSERT INTO entries(id,project,proposal,rev,wiki,synced_rev) VALUES(?,?,?,?,1,?)",
+        "INSERT INTO entries(id,project,proposal,rev,wiki,synced_rev,ref) VALUES(?,?,?,?,1,?,?)",
         f.id,
         p,
         proposal,
         rev,
         rev,
+        ref,
       ).run();
     await revision(db, p, proposal, "repo", time).run();
     if (f.ticket) await setRepoTicket(db, p, f.id, repoTicket(f.ticket));
@@ -2479,7 +2533,7 @@ async function repoApply(db, p, ops) {
       errors.push({ op: o?.op, id: o?.id || o?.fiche?.id, error: e.message });
     }
   }
-  return { errors };
+  return { errors, renumbered: await numberEntries(db, p) };
 }
 const toolDefs = [
   {
@@ -2717,7 +2771,7 @@ const toolDefs = [
               target: {
                 type: "string",
                 description:
-                  "Uniquement pour réviser une fiche validée existante : son id (champ id de read_wiki, ou arbitr: dans le fichier Markdown du wiki). Absent pour une nouvelle carte. Ce n'est pas un fichier de code.",
+                  "Uniquement pour réviser une fiche validée existante : son id ou son identifiant WIKI-<n> (champs id et ref de read_wiki, ou arbitr: et ref: dans le fichier Markdown du wiki). Absent pour une nouvelle carte. Ce n'est pas un fichier de code.",
               },
               base_rev: {
                 type: "integer",
@@ -2862,12 +2916,14 @@ async function wiki(db, p, query = "") {
   const q = String(query).toLocaleLowerCase("fr");
   return data
     .filter((r) =>
-      (r.title + " " + r.body + " " + r.category)
-        .toLocaleLowerCase("fr")
-        .includes(q),
+      // « WIKI-12 » : cette fiche seulement (pas WIKI-120).
+      /^wiki-\d+$/.test(q.trim())
+        ? wikiRef(r.ref).toLowerCase() === q.trim()
+        : (wikiRef(r.ref) + " " + r.title + " " + r.body + " " + r.category).toLocaleLowerCase("fr").includes(q),
     )
     .map((r) => ({
       id: r.entry_id,
+      ref: wikiRef(r.ref) || undefined,
       revision: r.entry_rev,
       title: r.title,
       body: r.body,
@@ -2913,7 +2969,8 @@ const agentInstructions = `arbitr tient le registre des décisions du projet, is
 Consulter les décisions
 - Les fiches validées sont publiées en Markdown dans le dossier du wiki (docs/arbitr par défaut) ; read_wiki les interroge aussi, avec query pour filtrer. Consulte-les avant d'implémenter une règle métier.
 - Ne modifie pas ces fichiers : pour corriger une fiche, propose une révision (target et base_rev). Une modification directe est soumise à l'arbitrage.
-- Réponds à partir des fiches : cite le titre, la source et si utile un extrait littéral. Distingue fonctionnalité, règle, décision et définition, et la maturité (réflexion, décidé, implémenté). Une livraison ou un périmètre indéterminé le reste. Signale les lacunes et les contradictions.
+- Chaque fiche a un identifiant court WIKI-<n> (ref dans read_wiki, ref: dans le fichier ; aucun pour le glossaire), chaque question un Q-<n>. Cite-les dans tes réponses, commentaires, commits et tickets.
+- Réponds à partir des fiches : cite l'identifiant, le titre, la source et si utile un extrait littéral. Distingue fonctionnalité, règle, décision et définition, et la maturité (réflexion, décidé, implémenté). Une livraison ou un périmètre indéterminé le reste. Signale les lacunes et les contradictions.
 
 Proposer des cartes (compte rendu, transcription, document client)
 ${cardRules}
@@ -2971,6 +3028,7 @@ async function mcp(db, b, env = {}) {
           .filter((q) => q.status !== "dropped")
           .map((q) => ({
             id: q.id,
+            ref: questionRef(q.ref),
             question: q.title,
             context: q.body,
             asked_by: q.asked_by,
@@ -2995,7 +3053,7 @@ async function mcp(db, b, env = {}) {
         await project(db, a.project);
         result = {
           destination: await requireDestination(db, a.project, env),
-          tickets: await ticketRows(db, a.project, true),
+          tickets: (await ticketRows(db, a.project, true)).map((t) => ({ ...t, ref: wikiRef(t.ref) || undefined })),
         };
       } else if (name === "claim_next_ticket_export")
         result = await claimNextExport(db, a, env);

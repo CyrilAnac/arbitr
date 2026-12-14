@@ -356,6 +356,7 @@ function ticketText(t) {
     t.comment ? "Note d'arbitrage : " + t.comment : "",
     "Source : " + t.source_title + (t.source_url ? " — " + t.source_url : ""),
     t.quote ? "« " + t.quote + " »" : "",
+    t.ref ? "Fiche arbitr : WIKI-" + t.ref : "",
     t.marker,
   ]
     .filter(Boolean)

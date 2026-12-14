@@ -36,11 +36,12 @@ test("réponse : question close, source créée, cartes proposées par le runner
   let s = await state();
   const q = s.questions[0];
   assert.deepEqual([q.status, q.answer, q.answer_source], ["answered", "Le responsable financier, au-delà de 500 €.", r.source]);
-  assert.equal(s.sources[0].title, "Réponse – Qui valide les remboursements ?");
+  assert.equal(q.ref, 1);
+  assert.equal(s.sources[0].title, "Réponse à Q-1 – Qui valide les remboursements ?");
   const text = (await call("/api/source?id=" + r.source)).transcript;
   assert.equal(
     text,
-    "Question : Qui valide les remboursements ?\nPosée par : — · Pour : Client\n\nRéponse : Le responsable financier, au-delà de 500 €.",
+    "Question Q-1 : Qui valide les remboursements ?\nPosée par : — · Pour : Client\n\nRéponse : Le responsable financier, au-delà de 500 €.",
   );
   assert.equal(s.source_jobs[0].source, r.source);
 

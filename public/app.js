@@ -103,6 +103,14 @@ const statuses = {
 const openTicket = (entryId) => data.tickets.find((t) => t.entry_id === entryId && t.status !== "exported");
 // Fiche qui a un ticket, créé ou en cours de création.
 const hasTicket = (e) => !!e.external_ticket || !!openTicket(e.entry_id);
+// Identifiants courts : WIKI-<n> pour une fiche (la sienne, ou celle que la
+// carte met à jour), Q-<n> pour une question.
+function ficheRef(x) {
+  const e = x.entry_id ? x : data.entries.find((r) => r.entry_id === x.target || r.id === x.id);
+  return e?.ref ? "WIKI-" + e.ref : "";
+}
+const questionRef = (q) => (q.ref ? "Q-" + q.ref : "");
+const refTag = (ref) => (ref ? '<span class="ref">' + h(ref) + "</span>" : "");
 const ticketChip = () => '<span class="chip ticket-chip">' + icon("link", "mini") + "Ticket</span>";
 const badge = (cat) =>
   '<span class="badge ' +
@@ -479,7 +487,7 @@ function matches(r) {
   return (
     (!category || r.category === category) &&
     (!search ||
-      (r.title + " " + r.body + " " + r.category + " " + parties(r).join(" ") + " " + sourceName(r.source))
+      (ficheRef(r) + " " + r.title + " " + r.body + " " + r.category + " " + parties(r).join(" ") + " " + sourceName(r.source))
         .toLocaleLowerCase("fr")
         .includes(search.toLocaleLowerCase("fr")))
   );
@@ -758,6 +766,7 @@ function detail(original, n, total) {
         "Modifier</button>"
       : "") +
     '</div><h2 class="detail-title">' +
+    refTag(ficheRef(x)) +
     h(x.title) +
     '</h2><p class="summary">' +
     h(x.body) +
@@ -814,6 +823,7 @@ function wikiView() {
           '">' +
           badge(x.category) +
           "<h3>" +
+          refTag(ficheRef(x)) +
           h(x.title) +
           "</h3><p>" +
           h(x.body) +
@@ -1348,6 +1358,7 @@ function ticketText(x) {
     x.comment ? "Commentaire : " + x.comment : "",
     "Source : " + x.source_title + (x.source_url ? " — " + x.source_url : ""),
     x.quote ? "« " + x.quote + " »" : "",
+    ficheRef(x) ? "Fiche arbitr : " + ficheRef(x) : "",
   ]
     .filter((v) => v !== "")
     .join("\n\n");
@@ -1384,7 +1395,7 @@ function questionMatches(q) {
     (questionFrom === allWho || q.asked_by === questionFrom) &&
     (questionTo === allWho || q.asked_to === questionTo) &&
     (!search ||
-      (q.title + " " + q.body + " " + q.answer).toLocaleLowerCase("fr").includes(search.toLocaleLowerCase("fr")))
+      (questionRef(q) + " " + q.title + " " + q.body + " " + q.answer).toLocaleLowerCase("fr").includes(search.toLocaleLowerCase("fr")))
   );
 }
 // Destinataires dans l'ordre des paramètres, « À définir » en dernier.
@@ -1462,6 +1473,7 @@ function questionsView() {
                   '" data-question="' +
                   h(q.id) +
                   '"><h3>' +
+                  refTag(questionRef(q)) +
                   h(q.title) +
                   "</h3>" +
                   (q.body ? "<p>" + h(q.body) + "</p>" : "") +
@@ -1481,6 +1493,7 @@ function questionsView() {
         .map(
           (q) =>
             '<article class="tile"><h3>' +
+            refTag(questionRef(q)) +
             h(q.title) +
             "</h3>" +
             (q.status === "answered" ? '<p class="answer">' + h(q.answer) + "</p>" : q.body ? "<p>" + h(q.body) + "</p>" : "") +
@@ -1604,6 +1617,7 @@ function questionDetail(q, n, total) {
     '" aria-label="Modifier la question">' +
     icon("edit") +
     'Modifier</button></div><h2 class="detail-title">' +
+    refTag(questionRef(q)) +
     h(q.title).replace(/ ([?!:;»])/g, "&nbsp;$1") +
     "</h2>" +
     (q.body ? '<p class="summary">' + h(q.body) + "</p>" : "") +
@@ -1637,7 +1651,7 @@ function questionModal(id) {
     "</select></label>";
   const parties = data.settings.stakeholders;
   modal(
-    id ? "Modifier la question" : "Nouvelle question",
+    id ? "Modifier la question " + h(questionRef(q)) : "Nouvelle question",
     '<label class="field"><span>Question</span><input id="question-title" class="full" maxlength="500" value="' +
       h(q.title) +
       '"></label><label class="field"><span>Contexte</span><textarea id="question-body" rows="3">' +
@@ -1929,6 +1943,7 @@ function journalEvents() {
           ? { wiki: "Fiche créée dans le wiki", repo: "Fiche reprise du dépôt", arbitrage: "Fiche publiée" }[r.origin]
           : "Révision " + r.rev + (r.origin === "repo" ? " (dépôt)" : r.origin === "direct" ? " (directe)" : ""),
       title: p.title,
+      ref: ficheRef({ target: r.entry }),
       details: before ? changes(before, p) : [],
       open: 'data-entry="' + h(r.entry) + '"',
       live: data.entries.some((e) => e.entry_id === r.entry && e.published),
@@ -1954,6 +1969,7 @@ function journalEvents() {
         symbol: "link",
         label: "Ticket créé",
         title: t.title,
+        ref: t.entry_id ? ficheRef({ target: t.entry_id }) : "",
         details: [t.external_tool + " · " + t.external_ref],
         open: t.entry_id ? 'data-entry="' + h(t.entry_id) + '"' : "",
         live: true,
@@ -1965,6 +1981,7 @@ function journalEvents() {
       symbol: "question",
       label: "Question ouverte",
       title: q.title,
+      ref: questionRef(q),
       details: ["De : " + who(q.asked_by) + " · Pour : " + who(q.asked_to)],
       open: "",
       live: true,
@@ -1976,6 +1993,7 @@ function journalEvents() {
         symbol: "check",
         label: "Question répondue",
         title: q.title,
+        ref: questionRef(q),
         details: [q.answer],
         open: q.answer_source ? 'data-deck="' + h(q.answer_source) + '"' : "",
         live: true,
@@ -1989,7 +2007,7 @@ function journalView() {
   const shown = all.filter(
     (e) =>
       (!journalFilter || e.kind === journalFilter) &&
-      (e.title + " " + e.details.join(" ")).toLocaleLowerCase("fr").includes(search.toLocaleLowerCase("fr")),
+      ((e.ref || "") + " " + e.title + " " + e.details.join(" ")).toLocaleLowerCase("fr").includes(search.toLocaleLowerCase("fr")),
   );
   const day = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   const time = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit" });
@@ -2039,6 +2057,7 @@ function journalView() {
                 '</b><span class="mono">' +
                 time.format(new Date(e.at)) +
                 "</span></span><strong>" +
+                refTag(e.ref) +
                 h(e.title) +
                 "</strong>" +
                 (e.details.length
@@ -2138,6 +2157,7 @@ function boardView(criterion) {
                 icon(kinds[c.kind][0], "mini") +
                 kinds[c.kind][1] +
                 "</span></span><strong>" +
+                refTag(ficheRef(c)) +
                 h(c.title) +
                 "</strong>" +
                 chips(c, [criterion, ...(criterion === "delivery" ? ["scope"] : [])]) +
@@ -2461,7 +2481,7 @@ async function loadHistory() {
 function entryModal(id) {
   const x = data.entries.find((r) => r.entry_id === id);
   modal(
-    h(x.title),
+    refTag(ficheRef(x)) + h(x.title),
     badge(x.category) +
       '<p class="section-title">' +
       h(x.body) +

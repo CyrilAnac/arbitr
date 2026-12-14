@@ -513,6 +513,15 @@ h1 {
   background: #fff1d2;
   border-color: #e5cd95;
 }
+.ref {
+  font-family: ui-monospace, monospace;
+  font-size: 0.78em;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  margin-right: 0.55em;
+  white-space: nowrap;
+}
 .badge .ico {
   width: 13px;
   height: 13px;

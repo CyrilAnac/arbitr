@@ -76,8 +76,8 @@ test("une validation est écrite dans le dépôt, puis le dépôt fait foi", asy
   await r.sync();
   assert.deepEqual(r.files(), ["README.md", "cloture-d-un-dossier.md"]);
   const fiche = r.read("cloture-d-un-dossier.md");
-  assert.match(fiche, /^---\narbitr: .+\nrevision: 1\n/);
-  assert.match(r.read("README.md"), /\[Clôture d'un dossier\]\(cloture-d-un-dossier\.md\)/);
+  assert.match(fiche, /^---\narbitr: .+\nref: WIKI-1\nrevision: 1\n/);
+  assert.match(r.read("README.md"), /^- WIKI-1 · \[Clôture d'un dossier\]\(cloture-d-un-dossier\.md\)$/m);
   assert.equal(await r.sync(), 0);
   const id = fiche.match(/arbitr: (.+)/)[1];
   const entry = async () => (await r.state()).entries.find((e) => e.entry_id === id);
@@ -196,6 +196,60 @@ test("clone et git pull : les fiches du dépôt remplissent le wiki", async (t) 
   await a.sync();
   assert.deepEqual(a.files(), ["README.md", "export-csv-des-dossiers.md"]);
   assert.equal((await a.state()).entries[0].title, "Export CSV des dossiers");
+});
+
+test("identifiants WIKI-<n> : attribués à la publication, stables, doublons réunis par git renumérotés", async (t) => {
+  const a = await setup(t);
+  const refs = async (x) =>
+    Object.fromEntries((await x.state()).entries.filter((e) => e.published).map((e) => [e.title, e.ref]));
+  await a.approve(await a.submit("Clôture", "Seul le responsable clôture."));
+  await a.approve(await a.submit("Relance", "Relance après 7 jours."));
+  // Glossaire : pas d'identifiant.
+  await a.p.call("/api/wiki/create", { title: "Dossier", body: "Demande du client.", category: "Glossaire" });
+  assert.deepEqual(await refs(a), { Clôture: 1, Relance: 2, Dossier: null });
+  await a.sync();
+  assert.match(a.read("relance.md"), /\nref: WIKI-2\n/);
+  assert.doesNotMatch(a.read("dossier.md"), /\nref:/);
+
+  // Changement de type : l'identifiant reste.
+  const relance = (await a.state()).entries.find((e) => e.title === "Relance");
+  await a.p.call("/api/wiki/update", { entry: relance.entry_id, base_rev: 1, changes: { category: "Décision projet" } });
+  assert.equal((await refs(a)).Relance, 2);
+
+  // Recherche exacte et cible d'une mise à jour par identifiant.
+  const found = await a.p.tool("read_wiki", { query: "WIKI-2" });
+  assert.deepEqual(found.map((e) => [e.ref, e.title]), [["WIKI-2", "Relance"]]);
+  await a.p.tool("submit_proposals", {
+    source: { title: "Atelier", transcript: "Relance après 7 jours." },
+    points: [{ title: "Relance hebdomadaire", body: "Relance.", category: "Décision projet", quote: "Relance après 7 jours.", target: "WIKI-2", base_rev: 2 }],
+  });
+  assert.equal((await a.state()).proposals.find((x) => x.title === "Relance hebdomadaire").target, relance.entry_id);
+  await a.sync();
+
+  // Deux postes publient en parallèle : chacun attribue WIKI-3.
+  const clone = repo();
+  cpSync(a.dir, join(clone, "docs/arbitr"), { recursive: true });
+  const b = await setup(t, clone);
+  await b.sync();
+  assert.deepEqual(await refs(b), await refs(a));
+  await a.approve(await a.submit("Export", "Export CSV."));
+  await b.approve(await b.submit("Archivage", "Archivage après un an."));
+  await a.sync();
+  await b.sync();
+  assert.equal((await refs(a)).Export, 3);
+  assert.equal((await refs(b)).Archivage, 3);
+  // git réunit les deux branches : chaque poste aboutit aux mêmes numéros.
+  cpSync(b.dir, a.dir, { recursive: true });
+  await a.sync();
+  cpSync(a.dir, b.dir, { recursive: true });
+  await b.sync();
+  const merged = await refs(a);
+  assert.deepEqual([merged.Export, merged.Archivage].sort(), [3, 4]);
+  assert.deepEqual(await refs(b), merged);
+  for (const f of a.files()) assert.equal(b.read(f), a.read(f), f);
+  assert.match(a.read("README.md"), /^- WIKI-4 · /m);
+  assert.equal(await a.sync(), 0);
+  assert.equal(await b.sync(), 0);
 });
 
 test("la destination des tickets vit dans arbitr.config.json", async (t) => {

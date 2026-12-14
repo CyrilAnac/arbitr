@@ -20,12 +20,16 @@ const parties = (v) => (Array.isArray(v) ? v : JSON.parse(v || "[]"));
 const ticketOf = (v) => (typeof v === "string" ? JSON.parse(v) : v || null);
 const newer = (a, b) => !!a && (!b || a.at > b.at);
 
-// e : { id, revision, title, body, category, maturity, priority, stakeholders,
+// Identifiant court d'une fiche (entries.ref), absent pour le glossaire.
+const wikiRef = (n) => (n ? "WIKI-" + n : "");
+
+// e : { id, ref, revision, title, body, category, maturity, priority, stakeholders,
 //       scope, delivery, comment, external_ticket, source: { title, url, quote } }
 export function render(e) {
   const lines = [
     "---",
     "arbitr: " + e.id,
+    ...(e.ref ? ["ref: " + wikiRef(e.ref)] : []),
     "revision: " + e.revision,
     "categorie: " + yaml(e.category),
   ];
@@ -88,6 +92,7 @@ export function parse(text) {
   if (quoteLines.length > 1 && quoteLines.at(-1).startsWith("— ")) quoteLines.pop();
   const fiche = {
     id: meta.arbitr,
+    ref: /^WIKI-\d+$/i.test(meta.ref || "") ? Number(meta.ref.slice(5)) : undefined,
     revision: Number(meta.revision),
     title: t >= 0 ? lines[t].slice(2).trim() : "",
     body: rest.slice(0, bodyEnd).join("\n").trim(),
@@ -147,7 +152,7 @@ async function json(res) {
   return body;
 }
 
-async function run({ root, config, call }, log = () => {}) {
+async function run({ root, config, call }, log = () => {}, depth = 0) {
   const dir = join(root, config.wiki);
   mkdirSync(dir, { recursive: true });
   const { fiches, names } = readFiches(dir);
@@ -156,10 +161,22 @@ async function run({ root, config, call }, log = () => {}) {
     writes = [],
     removes = [];
   const known = new Set();
+  // Numéro de chaque fiche, celui du fichier s'il en porte un (il fait foi).
+  const refOf = (x) => fiches.get(x.id)?.ref ?? x.ref;
   for (const row of entries) {
     const e = asEntry(row),
       f = fiches.get(e.id);
     known.add(e.id);
+    // Numéro changé dans le dépôt : la base l'adopte, sauf s'il est déjà pris
+    // par une fiche au plus petit id (elle le garde ; le fichier est réécrit).
+    if (
+      f?.ref &&
+      f.ref !== e.ref &&
+      !entries.some((o) => o.id < e.id && refOf(o) === f.ref)
+    ) {
+      ops.push({ op: "ref", id: e.id, ref: f.ref });
+      e.ref = f.ref;
+    }
     // Ticket exporté ailleurs (reçu par git) : le plus récent l'emporte.
     if (f && newer(f.ticket, ticketOf(e.external_ticket))) {
       ops.push({ op: "ticket", id: e.id, ticket: f.ticket });
@@ -211,9 +228,11 @@ async function run({ root, config, call }, log = () => {}) {
   for (const f of fiches.values())
     if (!known.has(f.id)) ops.push({ op: "adopt", fiche: f });
 
+  let renumbered = 0;
   if (ops.length) {
-    const { errors } = await json(await call("/api/repo/apply", { ops }));
-    for (const e of errors) log("Fiche " + (e.id || "?") + " ignorée :", e.error);
+    const r = await json(await call("/api/repo/apply", { ops }));
+    for (const e of r.errors) log("Fiche " + (e.id || "?") + " ignorée :", e.error);
+    renumbered = r.renumbered;
   }
   for (const file of removes) {
     rmSync(join(dir, file), { force: true });
@@ -246,7 +265,7 @@ async function run({ root, config, call }, log = () => {}) {
     const items = listed.filter((x) => x.e.category === cat);
     if (!items.length) continue;
     index.push("## " + cat, "");
-    for (const { file, e } of items) index.push(`- [${e.title}](${file})`);
+    for (const { file, e } of items) index.push("- " + (e.ref ? e.ref + " · " : "") + `[${e.title}](${file})`);
     index.push("");
   }
   const text = index.join("\n");
@@ -255,7 +274,9 @@ async function run({ root, config, call }, log = () => {}) {
     current = readFileSync(join(dir, "README.md"), "utf8");
   } catch {}
   if (current !== text) writeFileSync(join(dir, "README.md"), text);
-  return ops.length + writes.length + removes.length + (current !== text ? 1 : 0);
+  const done = ops.length + writes.length + removes.length + (current !== text ? 1 : 0);
+  // Fiches (re)numérotées par le serveur : un second passage réécrit leurs fichiers.
+  return renumbered && depth < 2 ? done + (await run({ root, config, call }, log, depth + 1)) : done;
 }
 
 // Une synchronisation à la fois par projet.

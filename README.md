@@ -57,6 +57,8 @@ Tant que le travail n’est pas terminé, la source apparaît sous « En cours �
 
 Un point qui reste à éclaircir n’est pas une carte : c’est une question ouverte (voir **Questions**).
 
+Chaque fiche du wiki a un identifiant court, `WIKI-<n>`, sauf au glossaire où le terme suffit ; chaque question a un `Q-<n>`. L’identifiant est attribué à l’entrée dans le wiki et ne change plus, même si la fiche change de type ou sort du wiki. Il se cite dans les échanges, les tickets et les commits, se recherche dans l’interface et dans `read_wiki`, et désigne une fiche à mettre à jour dans `submit_proposals` (`target`). Si deux personnes publient en parallèle et obtiennent le même numéro, la synchronisation qui suit la fusion git renumérote l’une des deux fiches, la même sur chaque poste.
+
 Les propriétés dépendent du type : maturité pour les fonctionnalités, règles métier et décisions projet ; périmètre et livraison pour les fonctionnalités et règles métier ; priorité et parties prenantes pour tous sauf le glossaire. Les autres restent vides, et ne s’écrivent pas dans le fichier de la fiche. Les vues Maturité, Périmètre et Livraison ne montrent que les cartes concernées.
 
 - **Maturité** : réflexion, décidé, implémenté. Un ticket se crée depuis une fiche « Décidé ».
@@ -73,7 +75,7 @@ La **version en cours** du projet est l’une des livraisons. Elle s’affiche s
 
 **Questions** regroupe les points à éclaircir. Une question a une origine (qui la pose : une partie prenante ou l’agent) et un destinataire (à qui elle est posée : une partie prenante), un contexte et éventuellement une priorité. Elle s’ouvre depuis la page, ou par un agent avec `open_questions` : elle arrive alors directement, sans arbitrage, avec l’origine « Agent ». Une question déjà ouverte avec le même texte n’est pas reposée.
 
-Les questions ouvertes sont groupées par destinataire et filtrées par origine, par destinataire ou les deux. « Répondre » ouvre la pile d’un destinataire : une question à la fois, avec son contexte et l’extrait de la source qui l’a soulevée. Une réponse clôt la question et devient une source (« Réponse – … ») ; le runner en propose des cartes, qui arrivent dans le backlog. « Hypothèse IA » demande au runner une idée de réponse tirée du wiki, des documents clés et des réponses déjà données : « Fondée » si le projet dit la réponse, « Probable » si elle s’en déduit, « Sans hypothèse » si rien de pertinent ne permet de répondre. Les fiches et citations sur lesquelles elle s’appuie sont recoupées par le serveur. La réponse proposée peut être reprise dans la réponse, puis modifiée. Une question peut aussi être classée sans suite, puis rouverte. Les agents lisent les questions et leurs réponses avec `list_questions`.
+Les questions ouvertes sont groupées par destinataire et filtrées par origine, par destinataire ou les deux. « Répondre » ouvre la pile d’un destinataire : une question à la fois, avec son contexte et l’extrait de la source qui l’a soulevée. Une réponse clôt la question et devient une source (« Réponse à Q-3 – … ») ; le runner en propose des cartes, qui arrivent dans le backlog. « Hypothèse IA » demande au runner une idée de réponse tirée du wiki, des documents clés et des réponses déjà données : « Fondée » si le projet dit la réponse, « Probable » si elle s’en déduit, « Sans hypothèse » si rien de pertinent ne permet de répondre. Les fiches et citations sur lesquelles elle s’appuie sont recoupées par le serveur. La réponse proposée peut être reprise dans la réponse, puis modifiée. Une question peut aussi être classée sans suite, puis rouverte. Les agents lisent les questions et leurs réponses avec `list_questions`.
 
 ## Arbitrer
 
@@ -106,7 +108,7 @@ L’issue porte un contexte technique : versions d’arbitr et de Node, système
 
 ## Le wiki dans le dépôt
 
-Le travail d’arbitrage (sources, cartes, brouillons, vérifications) reste dans `.arbitr/`, qui n’est pas versionné. Les fiches validées vivent dans `docs/arbitr/`, une par fichier Markdown, avec leurs propriétés en en-tête (`maturite`, `priorite`, `parties`, `perimetre`, `livraison`), leur citation et un index `README.md`. Une fiche écrite par une version antérieure (`version`, « Hors devis ») reste lisible et est réécrite au nouveau format, sans retouche à arbitrer.
+Le travail d’arbitrage (sources, cartes, brouillons, vérifications) reste dans `.arbitr/`, qui n’est pas versionné. Les fiches validées vivent dans `docs/arbitr/`, une par fichier Markdown, avec leur identifiant (`ref`) et leurs propriétés en en-tête (`maturite`, `priorite`, `parties`, `perimetre`, `livraison`), leur citation et un index `README.md`. Une fiche écrite par une version antérieure (`version`, « Hors devis ») reste lisible et est réécrite au nouveau format, sans retouche à arbitrer.
 
 Ce qui est partagé passe par ces fichiers :
 
