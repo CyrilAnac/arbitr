@@ -1029,37 +1029,118 @@ function aiReviewInfo(card) {
           .join("") +
         "</div>"
       : "") +
-    (r.documents.length
-      ? '<div class="ai-group"><div class="label">' +
-        icon("key") +
-        "Documents clés</div>" +
-        [...Map.groupBy(r.documents, (d) => d.id).values()]
-          .map(
-            (group) =>
-              '<div class="ai-ref"><button class="text-link" data-source="' +
-              h(group[0].id) +
-              '">' +
-              h(group[0].title) +
-              "</button>" +
-              group
-                .map(
-                  (d) =>
-                    "<p>" +
-                    h(d.note) +
-                    "</p>" +
-                    (d.quote ? "<blockquote>« " + h(d.quote) + " »</blockquote>" : ""),
-                )
-                .join("") +
-              "</div>",
-          )
-          .join("") +
-        "</div>"
-      : "") +
+    aiDocuments(r.documents) +
     '<div class="code-check-foot"><span class="meta">' +
     h(new Date(card.ai_at).toLocaleString("fr-FR")) +
     "</span>" +
     button("Relancer") +
     "</div></div>"
+  );
+}
+// Documents clés cités par l'IA, regroupés par document.
+function aiDocuments(list) {
+  if (!list.length) return "";
+  return (
+    '<div class="ai-group"><div class="label">' +
+    icon("key") +
+    "Documents clés</div>" +
+    [...Map.groupBy(list, (d) => d.id).values()]
+      .map(
+        (group) =>
+          '<div class="ai-ref"><button class="text-link" data-source="' +
+          h(group[0].id) +
+          '">' +
+          h(group[0].title) +
+          "</button>" +
+          group
+            .map((d) => "<p>" + h(d.note) + "</p>" + (d.quote ? "<blockquote>« " + h(d.quote) + " »</blockquote>" : ""))
+            .join("") +
+          "</div>",
+      )
+      .join("") +
+    "</div>"
+  );
+}
+// Hypothèse IA d'une question ouverte : réponse proposée à partir du wiki,
+// des documents clés et des réponses déjà données, ou absence d'hypothèse.
+function hypothesisState(q) {
+  if (q.ai_hypothesis) return "done";
+  if (q.ai_error) return "failed";
+  if (!q.ai_requested) return "none";
+  if (q.ai_claim && Date.parse(q.ai_claim_until) > Date.now()) return "running";
+  return "queued";
+}
+function hypothesisInfo(q) {
+  const state = hypothesisState(q);
+  const head = (label, cls = state) =>
+    '<div class="excerpt-title">' +
+    icon("spark") +
+    "Hypothèse IA" +
+    (label ? '<span class="check-state ' + cls + '">' + h(label) + "</span>" : "") +
+    "</div>";
+  const button = (label) =>
+    '<button class="outline" data-request-hypothesis="' +
+    h(q.id) +
+    '"' +
+    agentButton() +
+    ">" +
+    icon(label === "Relancer" ? "history" : "spark") +
+    label +
+    "</button>";
+  const box = (inner) => '<div class="excerpt ai-review hypothesis" data-hypothesis="' + h(q.id) + '">' + inner + "</div>";
+  if (state === "none") return box(head("") + button("Proposer") + agentNote());
+  if (state === "failed")
+    return box(
+      head("Échec", "failed") +
+        '<p class="agent-comment">' +
+        h(q.ai_error) +
+        '</p><div class="code-check-foot">' +
+        button("Relancer") +
+        "</div>",
+    );
+  if (state !== "done")
+    return box(
+      head(state === "running" ? "En cours" : waitLabel()) +
+        '<div class="check-progress' +
+        (state === "running" ? " on" : "") +
+        '"></div>' +
+        (state === "running" ? "" : agentNote()),
+    );
+  const r = JSON.parse(q.ai_hypothesis);
+  const tone = { Fondée: "done", Probable: "running" }[r.level] || "";
+  return box(
+    head(r.level, tone) +
+      (r.answer ? '<blockquote class="hypothesis-answer">' + h(r.answer) + "</blockquote>" : "") +
+      '<p class="agent-comment">' +
+      h(r.reasoning) +
+      "</p>" +
+      (r.wiki.length
+        ? '<div class="ai-group"><div class="label">' +
+          icon("book") +
+          "Wiki</div>" +
+          r.wiki
+            .map(
+              (w) =>
+                '<div class="ai-ref"><button class="text-link" data-entry="' +
+                h(w.id) +
+                '">' +
+                h(w.title) +
+                "</button><p>" +
+                h(w.note) +
+                "</p></div>",
+            )
+            .join("") +
+          "</div>"
+        : "") +
+      aiDocuments(r.documents) +
+      '<div class="code-check-foot"><span class="meta">' +
+      h(new Date(q.ai_at).toLocaleString("fr-FR")) +
+      "</span>" +
+      button("Relancer") +
+      (r.answer
+        ? '<button class="outline" data-use-hypothesis="' + h(q.id) + '">' + icon("edit") + "Reprendre dans la réponse</button>"
+        : "") +
+      "</div>",
   );
 }
 const slugClass = (t) =>
@@ -1527,6 +1608,7 @@ function questionDetail(q, n, total) {
     "</h2>" +
     (q.body ? '<p class="summary">' + h(q.body) + "</p>" : "") +
     (q.source ? excerpt(q) : "") +
+    hypothesisInfo(q) +
     '<label class="field answer-field"><span>Réponse</span><textarea id="answer" data-answer="' +
     h(q.id) +
     '" rows="4">' +
@@ -2564,6 +2646,21 @@ document.addEventListener("click", async (e) => {
       poll(1500);
       return;
     }
+    if (d.requestHypothesis) {
+      busy = true;
+      await api("/api/questions/hypothesis", { id: d.requestHypothesis });
+      await load();
+      poll(1500);
+      return;
+    }
+    if (d.useHypothesis) {
+      const q = data.questions.find((x) => x.id === d.useHypothesis);
+      const field = $("#answer");
+      field.value = JSON.parse(q.ai_hypothesis).answer;
+      answerDrafts.set(q.id, field.value);
+      field.focus();
+      return;
+    }
     if (d.requestAi) {
       busy = true;
       await api("/api/ai/request", { id: d.requestAi });
@@ -3252,6 +3349,7 @@ document.addEventListener("keydown", (e) => {
 // Les sources envoyées par un agent et les résultats des vérifications
 // apparaissent sans recharger la page. Pendant une saisie, seul le bloc de
 // vérification de la carte affichée est mis à jour.
+const hypothesisFields = ["ai_requested", "ai_hypothesis", "ai_at", "ai_claim", "ai_claim_until", "ai_error"];
 const liveFields = [
   "check_code", "code_status", "code_comment", "checked_at", "code_claim", "code_claim_until", "code_error",
   "ai_requested", "ai_review", "ai_at", "ai_claim", "ai_claim_until", "ai_error",
@@ -3271,7 +3369,7 @@ function signature(d) {
     !!seen && Date.now() - Date.parse(seen) < 30000,
     d.project.runner_agent,
     d.project.runner_agent_error,
-    d.questions.map((q) => [q.id, q.rev, q.status]),
+    d.questions.map((q) => [q.id, q.rev, q.status, hypothesisState(q), q.ai_at]),
   ]);
 }
 async function refresh() {
@@ -3311,6 +3409,16 @@ async function refresh() {
         ai = $("#detail .ai-review");
       if (code) code.outerHTML = codeCheckInfo(current(shown));
       if (ai) ai.outerHTML = aiReviewInfo(current(shown));
+    }
+    // Hypothèse IA de la question affichée, pendant la saisie de la réponse.
+    const hyp = $("#detail .hypothesis");
+    if (hyp) {
+      const fresh = d.questions.find((q) => q.id === hyp.dataset.hypothesis);
+      const q = data.questions.find((x) => x.id === hyp.dataset.hypothesis);
+      if (fresh && q) {
+        for (const k of hypothesisFields) q[k] = fresh[k];
+        hyp.outerHTML = hypothesisInfo(q);
+      }
     }
     return;
   }

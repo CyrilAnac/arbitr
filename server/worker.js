@@ -881,29 +881,11 @@ async function failAiReview(db, a) {
   return { id: a.id };
 }
 const squash = (t) => String(t).replace(/\s+/g, " ").trim();
-async function reportAiReview(db, a) {
-  const p = str(a.project, "projet", 250),
-    card = str(a.id, "carte", 250),
-    r = a.review || {};
-  // Les références sont recoupées avec le wiki et les documents clés ; une
-  // citation absente du document est retirée.
-  const entries = new Map(
-    (await rows(db, bookQuery + " AND e.wiki=1", p)).map((e) => [e.entry_id, e]),
-  );
-  const docs = new Map(
-    (await rows(db, "SELECT * FROM sources WHERE project=? AND key_document=1", p)).map((d) => [d.id, d]),
-  );
-  const wikiRefs = (Array.isArray(r.wiki) ? r.wiki : [])
-    .filter((w) => entries.has(w?.id) && aiRelations.includes(w.relation))
-    .slice(0, 8)
-    .map((w) => ({
-      id: w.id,
-      title: entries.get(w.id).title,
-      relation: w.relation,
-      note: str(w.note || "-", "note", 2000),
-    }));
+// Documents clés cités par l'IA : document connu seulement ; une citation
+// absente du document est retirée.
+async function keyDocumentRefs(db, docs, list) {
   const documents = [];
-  for (const d of (Array.isArray(r.documents) ? r.documents : []).slice(0, 8)) {
+  for (const d of (Array.isArray(list) ? list : []).slice(0, 8)) {
     const doc = docs.get(d?.id);
     if (!doc) continue;
     const quote = typeof d.quote === "string" ? d.quote.trim() : "";
@@ -915,6 +897,30 @@ async function reportAiReview(db, a) {
       quote: quote && text.includes(squash(quote)) ? quote.slice(0, 1200) : "",
     });
   }
+  return documents;
+}
+const keyDocuments = async (db, p) =>
+  new Map((await rows(db, "SELECT * FROM sources WHERE project=? AND key_document=1", p)).map((d) => [d.id, d]));
+async function reportAiReview(db, a) {
+  const p = str(a.project, "projet", 250),
+    card = str(a.id, "carte", 250),
+    r = a.review || {};
+  // Les références sont recoupées avec le wiki et les documents clés ; une
+  // citation absente du document est retirée.
+  const entries = new Map(
+    (await rows(db, bookQuery + " AND e.wiki=1", p)).map((e) => [e.entry_id, e]),
+  );
+  const docs = await keyDocuments(db, p);
+  const wikiRefs = (Array.isArray(r.wiki) ? r.wiki : [])
+    .filter((w) => entries.has(w?.id) && aiRelations.includes(w.relation))
+    .slice(0, 8)
+    .map((w) => ({
+      id: w.id,
+      title: entries.get(w.id).title,
+      relation: w.relation,
+      note: str(w.note || "-", "note", 2000),
+    }));
+  const documents = await keyDocumentRefs(db, docs, r.documents);
   const review = {
     recommendation: option(r.recommendation, aiRecommendations),
     summary: str(r.summary, "avis", 6000),
@@ -933,6 +939,121 @@ async function reportAiReview(db, a) {
   ).run();
   requireThat(result.meta.changes === 1, "Commentaire annulé ou repris ailleurs.", 409);
   return review;
+}
+// Hypothèse IA d'une question ouverte : idée de réponse tirée du wiki, des
+// documents clés et des questions déjà répondues. File de travaux pour le
+// runner, comme le commentaire IA d'une carte.
+const hypothesisLevels = ["Fondée", "Probable", "Sans hypothèse"];
+const hypothesisGone = "Hypothèse annulée ou reprise ailleurs.";
+async function requestQuestionHypothesis(db, p, b) {
+  const r = await sql(
+    db,
+    `UPDATE questions SET ai_requested=?,ai_hypothesis=NULL,ai_at=NULL,ai_claim=NULL,ai_claim_until=NULL,ai_error=NULL
+    WHERE id=? AND project=? AND status='open'`,
+    now(),
+    str(b.id, "question", 250),
+    p,
+  ).run();
+  requireThat(r.meta.changes === 1, "Question introuvable ou plus ouverte.", 404);
+  return { id: b.id };
+}
+async function claimNextQuestionHypothesis(db, a) {
+  const p = str(a.project, "projet", 250),
+    key = str(a.operation_id, "operation_id", 160);
+  await project(db, p);
+  await runnerSeen(db, p, a.runner);
+  const time = now();
+  const candidates = await rows(
+    db,
+    `SELECT q.id,q.title,q.body,q.asked_by,q.asked_to,q.priority,q.quote,s.title AS source_title
+    FROM questions q LEFT JOIN sources s ON s.id=q.source
+    WHERE q.project=? AND q.status='open' AND q.ai_requested IS NOT NULL AND q.ai_hypothesis IS NULL AND q.ai_error IS NULL
+    AND (q.ai_claim IS NULL OR q.ai_claim_until<=?)
+    ORDER BY q.ai_requested LIMIT 5`,
+    p,
+    time,
+  );
+  for (const job of candidates) {
+    const result = await sql(
+      db,
+      `UPDATE questions SET ai_claim=?,ai_claim_until=? WHERE id=? AND project=? AND status='open'
+      AND ai_hypothesis IS NULL AND ai_error IS NULL AND (ai_claim IS NULL OR ai_claim_until<=?)`,
+      key,
+      new Date(Date.now() + aiLease).toISOString(),
+      job.id,
+      p,
+      time,
+    ).run();
+    if (result.meta.changes !== 1) continue;
+    const key_documents = [];
+    for (const d of (await keyDocuments(db, p)).values())
+      key_documents.push({ id: d.id, title: d.title, url: d.url, text: await sourceText(db, d) });
+    const answered = (
+      await rows(
+        db,
+        "SELECT title,body,answer,asked_to FROM questions WHERE project=? AND status='answered' ORDER BY answered_at DESC LIMIT 200",
+        p,
+      )
+    ).map((q) => ({ question: q.title, context: q.body, asked_to: q.asked_to, answer: q.answer }));
+    return { job, key_documents, answered, operation_id: key };
+  }
+  return { job: null };
+}
+async function renewQuestionHypothesis(db, a) {
+  const p = str(a.project, "projet", 250);
+  await runnerSeen(db, p, a.runner);
+  const r = await sql(
+    db,
+    "UPDATE questions SET ai_claim_until=? WHERE id=? AND project=? AND ai_claim=? AND ai_hypothesis IS NULL AND ai_error IS NULL",
+    new Date(Date.now() + aiLease).toISOString(),
+    str(a.id, "question", 250),
+    p,
+    str(a.operation_id, "operation_id", 160),
+  ).run();
+  requireThat(r.meta.changes === 1, hypothesisGone, 409);
+  return { id: a.id };
+}
+async function failQuestionHypothesis(db, a) {
+  const r = await sql(
+    db,
+    "UPDATE questions SET ai_error=?,ai_claim=NULL,ai_claim_until=NULL WHERE id=? AND project=? AND ai_claim=? AND ai_hypothesis IS NULL",
+    str(a.error, "erreur", 4000),
+    str(a.id, "question", 250),
+    str(a.project, "projet", 250),
+    str(a.operation_id, "operation_id", 160),
+  ).run();
+  requireThat(r.meta.changes === 1, hypothesisGone, 409);
+  return { id: a.id };
+}
+// Les fiches et documents cités sont recoupés avec le wiki publié et les
+// documents clés. Sans hypothèse, pas de réponse proposée.
+async function reportQuestionHypothesis(db, a) {
+  const p = str(a.project, "projet", 250),
+    h = a.hypothesis || {};
+  const entries = new Map((await rows(db, bookQuery + " AND e.wiki=1", p)).map((e) => [e.entry_id, e]));
+  const level = option(h.level, hypothesisLevels);
+  const hypothesis = {
+    level,
+    answer: level === "Sans hypothèse" ? "" : str(h.answer, "réponse proposée", 4000),
+    reasoning: str(h.reasoning, "raisonnement", 4000),
+    wiki: (Array.isArray(h.wiki) ? h.wiki : [])
+      .filter((w) => entries.has(w?.id))
+      .slice(0, 8)
+      .map((w) => ({ id: w.id, title: entries.get(w.id).title, note: str(w.note || "-", "note", 2000) })),
+    documents: await keyDocumentRefs(db, await keyDocuments(db, p), h.documents),
+  };
+  const result = await sql(
+    db,
+    `UPDATE questions SET ai_hypothesis=?,ai_at=?,ai_claim=NULL,ai_claim_until=NULL WHERE id=? AND project=?
+    AND ai_claim=? AND ai_hypothesis IS NULL AND ai_error IS NULL`,
+    JSON.stringify(hypothesis),
+    now(),
+    str(a.id, "question", 250),
+    p,
+    str(a.operation_id, "operation_id", 160),
+  ).run();
+  requireThat(result.meta.changes === 1, hypothesisGone, 409);
+  return hypothesis;
 }
 async function review(db, p, b, env = {}) {
   const item = await first(
@@ -1783,7 +1904,11 @@ async function updateQuestion(db, p, b, env) {
   const f = questionFields(b, env, q);
   const r = await sql(
     db,
-    `UPDATE questions SET title=?,body=?,asked_by=?,asked_to=?,priority=?,rev=rev+1
+    `UPDATE questions SET title=?,body=?,asked_by=?,asked_to=?,priority=?,rev=rev+1${
+      f.title !== q.title || f.body !== q.body
+        ? ",ai_requested=NULL,ai_hypothesis=NULL,ai_at=NULL,ai_claim=NULL,ai_claim_until=NULL,ai_error=NULL"
+        : ""
+    }
     WHERE id=? AND project=? AND rev=? AND status='open'`,
     f.title,
     f.body,
@@ -2620,6 +2745,24 @@ const toolDefs = [
       required: ["source", "key_document"],
     },
   },
+  ...["claim_next_question_hypothesis", "renew_question_hypothesis", "fail_question_hypothesis"].map((name) => ({
+    name,
+    description: "Runner arbitr : hypothèse IA d'une question ouverte.",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" }, operation_id: { type: "string" }, runner: { type: "string" }, error: { type: "string" } },
+      required: ["operation_id"],
+    },
+  })),
+  {
+    name: "report_question_hypothesis",
+    description: "Runner arbitr : rendre l'hypothèse IA d'une question ouverte.",
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" }, operation_id: { type: "string" }, hypothesis: { type: "object" } },
+      required: ["id", "operation_id", "hypothesis"],
+    },
+  },
   ...["claim_next_ai_review", "renew_ai_review", "fail_ai_review"].map((name) => ({
     name,
     description: "Runner arbitr : commentaire IA d'une carte.",
@@ -2873,6 +3016,10 @@ async function mcp(db, b, env = {}) {
       else if (name === "renew_ai_review") result = await renewAiReview(db, a);
       else if (name === "fail_ai_review") result = await failAiReview(db, a);
       else if (name === "report_ai_review") result = await reportAiReview(db, a);
+      else if (name === "claim_next_question_hypothesis") result = await claimNextQuestionHypothesis(db, a);
+      else if (name === "renew_question_hypothesis") result = await renewQuestionHypothesis(db, a);
+      else if (name === "fail_question_hypothesis") result = await failQuestionHypothesis(db, a);
+      else if (name === "report_question_hypothesis") result = await reportQuestionHypothesis(db, a);
       else if (name === "claim_next_source_job") result = await claimNextSourceJob(db, a, env);
       else if (name === "renew_source_job") result = await renewSourceJob(db, a);
       else if (name === "fail_source_job") result = await failSourceJob(db, a);
@@ -3011,6 +3158,7 @@ export default {
       if (path === "/api/questions/update") return json(await updateQuestion(db, p, b, env));
       if (path === "/api/questions/answer") return json(await answerQuestion(db, p, b, env));
       if (path === "/api/questions/status") return json(await setQuestionStatus(db, p, b));
+      if (path === "/api/questions/hypothesis") return json(await requestQuestionHypothesis(db, p, b));
       if (path === "/api/feedback") return json(await feedback(db, p, b, env, "ui"));
       if (path === "/api/tickets/remove") return json(await removeTicket(db, p, b));
       if (path === "/api/wiki/create") return json(await createFiche(db, p, b, env));

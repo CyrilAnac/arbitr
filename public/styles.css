@@ -1989,3 +1989,15 @@ kbd {
 .journal-item.question .journal-mark {
   background: #fff1d2;
 }
+
+/* Hypothèse IA : la réponse proposée, avant son raisonnement. */
+.hypothesis-answer {
+  margin: 8px 0;
+  font-weight: 600;
+}
+.hypothesis .code-check-foot {
+  justify-content: flex-end;
+}
+.hypothesis .code-check-foot .meta {
+  margin-right: auto;
+}
