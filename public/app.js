@@ -49,6 +49,7 @@ const paths = {
   flag: "M5 21V4 M5 4h12l-2.5 4L17 12H5",
   megaphone: "M3 10v4 M3 10l12-5v14L3 14 M7 15v4h3v-3 M18 9.5a3 3 0 0 1 0 5",
   arrow: "M5 12h14 M13 6l6 6-6 6",
+  tag: "M3 3h8l10 10-8 8L3 11z M7.5 7.5v.1",
 };
 const icon = (name, cls = "") =>
   '<svg class="ico ' +
@@ -142,6 +143,40 @@ const select = (key, label, values, v) =>
   "</select></label>";
 const parties = (x) =>
   Array.isArray(x.stakeholders) ? x.stakeholders : JSON.parse(x.stakeholders || "[]");
+// Tags : thèmes libres, pour tous les types. Écrits comme le serveur les enregistre.
+const tagsOf = (x) => (Array.isArray(x.tags) ? x.tags : JSON.parse(x.tags || "[]"));
+const normalTag = (t) => t.replace(/\s+/g, " ").trim().replace(/^#+\s*/, "").toLocaleLowerCase("fr").slice(0, 40);
+// Tags des fiches publiées, du plus au moins utilisé.
+function knownTags() {
+  const n = new Map();
+  for (const x of data.entries) if (x.published) for (const t of tagsOf(x)) n.set(t, (n.get(t) || 0) + 1);
+  return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "fr")).map(([t]) => t);
+}
+const tagToggle = (v, on = true) =>
+  '<label><input type="checkbox" name="tags" value="' + h(v) + '"' + (on ? " checked" : "") + "><span>" + h(v) + "</span></label>";
+// Tags d'une carte : ceux qu'elle porte (décochés, ils sont retirés) et un champ
+// pour en ajouter, avec les tags du wiki en suggestion.
+const tagEditor = (mine) =>
+  '<div class="toggles tag-toggles">' +
+  mine.map((v) => tagToggle(v)).join("") +
+  '<input class="tag-input" data-tag-input list="known-tags" maxlength="40" autocomplete="off" aria-label="Nouveau tag" placeholder="Nouveau tag">' +
+  "</div>";
+// Tags saisis (séparés par des virgules) : ajoutés cochés, sans doublon.
+function addTags(input) {
+  const box = input.closest(".tag-toggles"),
+    values = input.value.split(",").map(normalTag).filter(Boolean);
+  input.value = "";
+  let last;
+  for (const v of values) {
+    last = [...box.querySelectorAll('[name="tags"]')].find((i) => i.value === v);
+    if (last) last.checked = true;
+    else {
+      input.insertAdjacentHTML("beforebegin", tagToggle(v));
+      last = input.previousElementSibling.querySelector("input");
+    }
+  }
+  last?.dispatchEvent(new Event("input", { bubbles: true }));
+}
 const maturityClass = (m) => "m" + (maturities.indexOf(m) + 1);
 // Rang d'une priorité dans les paramètres (la première est la plus haute).
 const priorityRank = (p) => {
@@ -160,6 +195,7 @@ function chips(x, skip = []) {
       x.scope && !skip.includes("scope") && chip("scope", x.scope, "target"),
       x.scope === "Inclus" && !skip.includes("delivery") && chip("delivery", x.delivery, "box"),
       ...parties(x).map((v) => chip("party", v, "users")),
+      ...(skip.includes("tags") ? [] : tagsOf(x).map((v) => chip("tag", v, "tag"))),
     ]
       .filter(Boolean)
       .join("") +
@@ -199,7 +235,6 @@ function propsEditor(x) {
   const priorities = withValue(set.priorities, x.priority);
   // Seules les propriétés du type ; une valeur vide (type changé) prend la valeur par défaut.
   const has = (k) => takes(x, k);
-  if (!["maturity", "priority", "scope"].some(has)) return '<form class="props"></form>';
   return (
     '<form class="props">' +
     (has("maturity") ? prop("Maturité", "steps", segmented("maturity", maturities, x.maturity || maturities[0])) : "") +
@@ -235,6 +270,7 @@ function propsEditor(x) {
             "</div>"
         : '<span class="meta">Aucune partie prenante paramétrée</span>',
     ) : "") +
+    prop("Tags", "tag", tagEditor(tagsOf(x))) +
     "</form>"
   );
 }
@@ -246,6 +282,7 @@ function readProps(form) {
     scope: value("scope"),
     delivery: value("delivery") ?? undecided,
     stakeholders: [...form.querySelectorAll('[name="stakeholders"]:checked')].map((i) => i.value),
+    tags: [...form.querySelectorAll('[name="tags"]:checked')].map((i) => i.value),
   };
 }
 const brand = '<img src="/arbitre.svg" alt="" width="50" height="50">',
@@ -460,6 +497,9 @@ function render() {
     '<button class="help-key" data-act="shortcuts" aria-label="Raccourcis clavier" aria-keyshortcuts="?">?</button></div>';
   main();
   if (sheetEntry) showSheet();
+  // Suggestions des champs de tags.
+  const list = $("#known-tags") || document.body.appendChild(Object.assign(document.createElement("datalist"), { id: "known-tags" }));
+  list.innerHTML = knownTags().map((t) => '<option value="' + h(t) + '">').join("");
 }
 // Décompte pour un libellé féminin : « Aucune fiche validée », « 3 fiches validées ».
 const count = (n, one, many) => (n ? n + " " + (n > 1 ? many : one) : "Aucune " + one);
@@ -508,7 +548,7 @@ function matches(r) {
   return (
     (!category || r.category === category) &&
     (!search ||
-      (ficheRef(r) + " " + r.title + " " + r.body + " " + r.category + " " + parties(r).join(" ") + " " + sourceName(r.source))
+      (ficheRef(r) + " " + r.title + " " + r.body + " " + r.category + " " + parties(r).join(" ") + " " + tagsOf(r).join(" ") + " " + sourceName(r.source))
         .toLocaleLowerCase("fr")
         .includes(search.toLocaleLowerCase("fr")))
   );
@@ -854,7 +894,7 @@ const wikiPlural = {
 // Filtres rapides et tri, gardés d'une visite à l'autre sur cette machine.
 const wikiPrefs = JSON.parse(localStorage.getItem("arbitr.wiki") || "{}");
 let wikiQuick = { decided: false, current: false, included: false, ...wikiPrefs.quick },
-  wikiFilter = { maturity: "", priority: "", party: "", delivery: "" },
+  wikiFilter = { maturity: "", priority: "", party: "", delivery: "", tag: "" },
   wikiSort = { key: "", dir: 1 },
   wikiShown = [];
 const saveWikiPrefs = () => localStorage.setItem("arbitr.wiki", JSON.stringify({ quick: wikiQuick }));
@@ -904,6 +944,7 @@ function wikiColumns(type, space) {
     props.includes("scope") && ["scope", "Périmètre"],
     props.includes("delivery") && ["delivery", "Livraison"],
     props.includes("stakeholders") && ["stakeholders", "Parties prenantes"],
+    ["tags", "Tags"],
     type === "archived" && ["archived_at", "Archivée le"],
   ].filter(Boolean);
 }
@@ -936,6 +977,15 @@ function wikiCell(x, key) {
     return '<span class="' + (cur ? "current-delivery" : "") + '">' + h(x.delivery) + "</span>";
   }
   if (key === "stakeholders") return parties(x).map(h).join(", ") || dash;
+  if (key === "tags")
+    return (
+      tagsOf(x)
+        .map(
+          (t) =>
+            '<button class="chip tag' + (wikiFilter.tag === t ? " on" : "") + '" data-wiki-tag="' + h(t) + '" aria-pressed="' + (wikiFilter.tag === t) + '">' + h(t) + "</button>",
+        )
+        .join("") || dash
+    );
   if (key === "archived_at") return h(new Date(x.archived_at).toLocaleDateString("fr-FR"));
   if (key === "questions") {
     const list = ficheQuestions(x);
@@ -1047,8 +1097,9 @@ function wikiView() {
         (!wikiFilter.priority || x.priority === wikiFilter.priority) &&
         (!wikiFilter.party || parties(x).includes(wikiFilter.party)) &&
         (!wikiFilter.delivery || (x.scope === "Inclus" && x.delivery === wikiFilter.delivery)) &&
+        (!wikiFilter.tag || tagsOf(x).includes(wikiFilter.tag)) &&
         (!q ||
-          (ficheRef(x) + " " + x.title + " " + x.body + " " + x.category + " " + parties(x).join(" "))
+          (ficheRef(x) + " " + x.title + " " + x.body + " " + x.category + " " + parties(x).join(" ") + " " + tagsOf(x).join(" "))
             .toLocaleLowerCase("fr")
             .includes(q)),
     )
@@ -1098,6 +1149,9 @@ function wikiView() {
     (props.includes("stakeholders")
       ? select("party", "Partie prenante", [...new Set([...data.settings.stakeholders, ...base.flatMap(parties)])])
       : "") +
+    (base.some((x) => tagsOf(x).length) || wikiFilter.tag
+      ? select("tag", "Tag", knownTags().filter((t) => t === wikiFilter.tag || base.some((x) => tagsOf(x).includes(t))))
+      : "") +
     (filtered ? '<button class="button" data-act="wiki-reset">' + icon("close") + "Réinitialiser</button>" : "") +
     "</div>" +
     (rows.length
@@ -1143,7 +1197,7 @@ function newFicheModal(maturity = decided) {
   modal(
     "Nouvelle fiche",
     editForm({ title: "", body: "", category: "Fonctionnalité" }) +
-      propsEditor({ category: "Fonctionnalité", maturity, scope: scopes[0], delivery: undecided, priority: "", stakeholders: [] }) +
+      propsEditor({ category: "Fonctionnalité", maturity, scope: scopes[0], delivery: undecided, priority: "", stakeholders: [], tags: [] }) +
       '<label class="field"><span>Source</span><select id="fiche-source"><option value="">Nouvelle source : ' +
       h(fresh) +
       "</option>" +
@@ -2176,11 +2230,12 @@ const fieldNames = {
   stakeholders: "Parties prenantes",
   scope: "Périmètre",
   delivery: "Livraison",
+  tags: "Tags",
   comment: "Note d’arbitrage",
 };
 function changes(before, after) {
   const text = (x, k) =>
-    k === "stakeholders" ? parties(x).join(", ") : k === "delivery" && x.scope !== "Inclus" ? "" : x[k] || "";
+    k === "stakeholders" ? parties(x).join(", ") : k === "tags" ? tagsOf(x).join(", ") : k === "delivery" && x.scope !== "Inclus" ? "" : x[k] || "";
   return Object.keys(fieldNames)
     .filter((k) => text(before, k) !== text(after, k))
     .map((k) =>
@@ -2902,7 +2957,16 @@ function showSheet() {
     '<p class="section-title">' +
     h(x.body) +
     "</p>" +
-    chips(x) +
+    chips(x, archived ? [] : ["tags"]) +
+    (archived
+      ? ""
+      : '<form class="props sheet-tags" data-sheet-tags="' +
+        h(id) +
+        '"><div class="prop"><span class="prop-label">' +
+        icon("tag", "mini") +
+        "Tags</span>" +
+        tagEditor(tagsOf(x)) +
+        "</div></form>") +
     excerpt(x) +
     (x.comment
       ? '<div class="label">Note d’arbitrage</div><p>' + h(x.comment) + "</p>"
@@ -2988,6 +3052,7 @@ async function reviewCard(kind) {
   await api("/api/review", {
     ...x,
     stakeholders: parties(x),
+    tags: tagsOf(x),
     status: { wiki: "approved", ticket: "approved" }[kind] || kind,
     wiki: kind === "pending" ? !!x.wiki : kind === "wiki" || kind === "ticket",
     ticket: kind === "pending" ? !!x.ticket : kind === "ticket",
@@ -3031,10 +3096,13 @@ document.addEventListener("input", (e) => {
     if (field) field.hidden = t.value !== "Inclus";
   }
   if (t.dataset.answer) answerDrafts.set(t.dataset.answer, t.value);
+  if (t.matches("[data-tag-input]") && t.value.includes(",")) addTags(t);
+  // Tags d'une fiche publiée : enregistrés aussitôt (nouvelle révision).
+  if (t.name === "tags" && t.closest("[data-sheet-tags]")) saveSheetTags(t.closest("[data-sheet-tags]"));
   if (t.closest("#detail") && t.name) {
     changeDraft(
       t.name,
-      t.name === "stakeholders" ? readProps(t.form).stakeholders : t.type === "checkbox" ? t.checked : t.value,
+      t.name === "stakeholders" || t.name === "tags" ? readProps(t.form)[t.name] : t.type === "checkbox" ? t.checked : t.value,
     );
     // La sortie suit la maturité choisie.
     const foot = $("#detail .detail-foot"),
@@ -3044,6 +3112,32 @@ document.addEventListener("input", (e) => {
 });
 // Les formulaires de propriétés ne s'envoient jamais (Entrée dans un champ).
 document.addEventListener("submit", (e) => e.preventDefault());
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || !e.target.matches?.("[data-tag-input]")) return;
+  e.preventDefault();
+  e.stopPropagation();
+  addTags(e.target);
+});
+// Enregistrements des tags d'une fiche, l'un après l'autre (chacun part de la
+// révision laissée par le précédent).
+let tagSaves = Promise.resolve();
+function saveSheetTags(form) {
+  const id = form.dataset.sheetTags,
+    tags = readProps(form).tags,
+    typing = document.activeElement?.matches("[data-tag-input]");
+  tagSaves = tagSaves
+    .then(async () => {
+      const x = data.entries.find((r) => r.entry_id === id);
+      if (!x || JSON.stringify(tagsOf(x)) === JSON.stringify(tags)) return;
+      await api("/api/wiki/update", { entry: id, base_rev: x.entry_rev, changes: { tags } });
+      await load();
+      if (typing) $("#sheet [data-tag-input]")?.focus();
+    })
+    .catch(async (err) => {
+      warn(err);
+      await load();
+    });
+}
 document.addEventListener("change", async (e) => {
   const t = e.target;
   try {
@@ -3081,11 +3175,12 @@ document.addEventListener("change", async (e) => {
       toast(t.value ? "Version en cours : " + t.value + "." : "Aucune version en cours.");
     }
     if (t.id === "fiche-source") $("#fiche-quote").hidden = !t.value;
+    if (t.matches("[data-tag-input]")) addTags(t);
     // Nouvelle fiche : les propriétés suivent le type choisi.
     if (t.name === "edit-category" && $("#dialog form.props")) {
       const form = $("#dialog form.props");
       const kept = Object.fromEntries(Object.entries(readProps(form)).filter(([, v]) => v !== undefined));
-      form.outerHTML = propsEditor({ maturity: decided, scope: scopes[0], delivery: undecided, priority: "", stakeholders: [], ...kept, category: t.value });
+      form.outerHTML = propsEditor({ maturity: decided, scope: scopes[0], delivery: undecided, priority: "", stakeholders: [], tags: [], ...kept, category: t.value });
     }
     if (t.id === "source-kind") {
       await api("/api/sources/kind", { source: t.dataset.kindSource, kind: t.value });
@@ -3305,6 +3400,11 @@ document.addEventListener("click", async (e) => {
     }
     if (d.wikiType !== undefined) {
       go(view === "reflection" ? "reflection" : "wiki", d.wikiType);
+      return;
+    }
+    if (d.wikiTag !== undefined) {
+      wikiFilter.tag = wikiFilter.tag === d.wikiTag ? "" : d.wikiTag;
+      main();
       return;
     }
     if (d.wikiQuick) {
@@ -3563,7 +3663,7 @@ document.addEventListener("click", async (e) => {
         break;
       case "wiki-reset":
         wikiQuick = { decided: false, current: false, included: false };
-        wikiFilter = { maturity: "", priority: "", party: "", delivery: "" };
+        wikiFilter = { maturity: "", priority: "", party: "", delivery: "", tag: "" };
         search = "";
         saveWikiPrefs();
         main();

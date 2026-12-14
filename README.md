@@ -68,6 +68,9 @@ Les propriétés dépendent du type : maturité pour les fonctionnalités, règl
 - **Parties prenantes** : une ou plusieurs.
 - **Périmètre** : inclus, non inclus ou à préciser.
 - **Livraison** : V1, V2, V3 par défaut, seulement pour un périmètre inclus.
+- **Tags** : thèmes libres (module, domaine, parcours : « paiement », « espace client »), pour tous les types, glossaire compris. Ils regroupent les fiches d’un même sujet, quel que soit leur type. Écrits en minuscules, sans « # », dix au plus par carte.
+
+L’agent propose les tags de chaque carte, en reprenant d’abord ceux du wiki : le schéma de `submit_proposals` et l’analyse d’une source par le runner lui donnent la liste des tags déjà utilisés. L’arbitre les ajuste avant de trancher. Sur une fiche publiée, les tags se changent directement dans sa fenêtre, ce qui crée une révision. Le tableau du wiki les affiche, se filtre par tag (liste ou clic sur un tag), et la recherche les inclut. Dans le fichier de la fiche, ils s’écrivent en en-tête (`tags: ["paiement","relances"]`), seulement s’il y en a ; `read_wiki` les renvoie et accepte `tag` pour ne rendre que les fiches d’un thème.
 
 Les priorités, livraisons, parties prenantes et catégories de sources se règlent dans **Paramètres**. Leur ordre se change par glisser-déposer. Elles sont enregistrées dans `arbitr.config.json` (`priorities`, `deliveries`, `stakeholders`, `sourceKinds`) et partagées avec l’équipe par git. Une valeur retirée des paramètres reste sur les cartes qui la portent. Le schéma de `submit_proposals` propose aux agents les valeurs des paramètres, et le serveur refuse les autres.
 

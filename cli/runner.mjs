@@ -95,12 +95,14 @@ const hypothesisSchema = {
 // Propriétés d'une carte, sur une ligne.
 export function facts(c) {
   const parties = JSON.parse(c.stakeholders || "[]");
+  const tags = Array.isArray(c.tags) ? c.tags : JSON.parse(c.tags || "[]");
   return [
     "Type : " + c.category,
     c.maturity ? "Maturité : " + c.maturity : "",
     c.priority ? "Priorité : " + c.priority : "",
     parties.length ? "Parties prenantes : " + parties.join(", ") : "",
     c.scope ? "Périmètre : " + c.scope + (c.scope === "Inclus" ? " · Livraison : " + c.delivery : "") : "",
+    tags.length ? "Tags : " + tags.join(", ") : "",
   ]
     .filter(Boolean)
     .join(" · ");

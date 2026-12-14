@@ -30,6 +30,8 @@ const frenchDay = (iso) => day(iso).split("-").reverse().join("/");
 
 const sourceLabel = "**Source :** ";
 const parties = (v) => (Array.isArray(v) ? v : JSON.parse(v || "[]"));
+// Tags : liste JSON en base ; dans le fichier, la ligne n'est écrite que s'il y en a.
+const tagsOf = (v) => (Array.isArray(v) ? v : typeof v === "string" && v.startsWith("[") ? JSON.parse(v) : []);
 // Dernier ticket exporté : { tool, ref, url, at } en base, clés françaises dans le fichier.
 const ticketOf = (v) => (typeof v === "string" ? JSON.parse(v) : v || null);
 const newer = (a, b) => !!a && (!b || a.at > b.at);
@@ -38,7 +40,7 @@ const newer = (a, b) => !!a && (!b || a.at > b.at);
 const wikiRef = (n) => (n ? "WIKI-" + n : "");
 
 // e : { id, ref, revision, title, body, category, maturity, priority, stakeholders,
-//       scope, delivery, comment, archived_at, archive_reason, external_ticket,
+//       tags, scope, delivery, comment, archived_at, archive_reason, external_ticket,
 //       source: { title, url, quote } }
 export function render(e) {
   const lines = [
@@ -59,6 +61,7 @@ export function render(e) {
     lines.push("priorite: " + yaml(e.priority), "parties: " + JSON.stringify(parties(e.stakeholders)));
   if (e.scope) lines.push("perimetre: " + yaml(e.scope));
   if (e.scope === "Inclus") lines.push("livraison: " + yaml(e.delivery));
+  if (tagsOf(e.tags).length) lines.push("tags: " + JSON.stringify(tagsOf(e.tags)));
   lines.push("source: " + yaml(e.source.title));
   if (e.source.url) lines.push("lien: " + yaml(e.source.url));
   const t = ticketOf(e.external_ticket);
@@ -91,6 +94,16 @@ const unused = {
   "Décision projet": ["scope", "delivery"],
   Glossaire: ["maturity", "priority", "stakeholders", "scope", "delivery"],
 };
+// Tags lus dans un fichier, écrits comme le serveur les enregistre (tagList
+// dans server/worker.js) : minuscules, espaces réduits, sans « # », sans doublon.
+const normalTags = (list) => [
+  ...new Set(
+    list
+      .filter((t) => typeof t === "string")
+      .map((t) => t.replace(/\s+/g, " ").trim().replace(/^#+\s*/, "").toLocaleLowerCase("fr").slice(0, 40))
+      .filter(Boolean),
+  ),
+].slice(0, 10);
 // Lecture tolérante : une fiche retouchée à la main reste lisible.
 export function parse(text) {
   const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
@@ -131,6 +144,8 @@ export function parse(text) {
     maturity: meta.maturite === "Prêt à implémenter" ? "Décidé" : meta.maturite,
     priority: meta.priorite,
     stakeholders: meta.parties === undefined ? undefined : parties(meta.parties),
+    // Absents : aucun tag. Une ligne « tags: a, b » écrite à la main se lit aussi.
+    tags: normalTags(Array.isArray(meta.tags) ? meta.tags : typeof meta.tags === "string" ? meta.tags.split(",") : []),
     scope: meta.perimetre === "Hors devis" ? "Non inclus" : meta.perimetre,
     delivery: meta.livraison ?? meta.version,
     source: meta.source,
@@ -158,6 +173,7 @@ const sameFields = (a, b) =>
   (b.scope !== "Inclus" || b.delivery === undefined || a.delivery === b.delivery) &&
   (b.stakeholders === undefined ||
     JSON.stringify(parties(a.stakeholders)) === JSON.stringify(b.stakeholders)) &&
+  JSON.stringify(tagsOf(a.tags)) === JSON.stringify(tagsOf(b.tags)) &&
   !!a.archived_at === !!b.archived_at &&
   (!a.archived_at || (a.archive_reason || "") === (b.archive_reason || ""));
 const asEntry = (r) => ({

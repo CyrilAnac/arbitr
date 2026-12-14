@@ -1446,6 +1446,25 @@ aside {
 .chip.party {
   background: transparent;
 }
+.chip.tag {
+  background: #eef3f8;
+  border-color: #c6d3e0;
+  color: #284f7a;
+}
+button.chip.tag {
+  margin: 1px 4px 1px 0;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+button.chip.tag:hover,
+button.chip.tag.on {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+button.chip.tag.on {
+  background: var(--lime);
+}
 
 /* Éditeur des propriétés */
 .props {
@@ -1512,6 +1531,27 @@ aside {
   border-color: #819e35;
   color: var(--ink);
   font-weight: 600;
+}
+/* Tags : champ d'ajout à la suite des tags de la carte. */
+.toggles .tag-input {
+  position: static;
+  opacity: 1;
+  pointer-events: auto;
+  width: 150px;
+  padding: 5px 8px;
+  border: 1px dashed #b8c2ce;
+  background: white;
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+}
+.toggles .tag-input:focus {
+  border-style: solid;
+  border-color: var(--ink);
+  outline: none;
+}
+.sheet-tags {
+  margin: 14px 0 0;
 }
 .segmented input:focus-visible + span,
 .toggles input:focus-visible + span {
