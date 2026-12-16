@@ -11,12 +11,13 @@ import { ficheTicket, ticketState } from "./tickets.js";
 // apparaissent sans recharger la page. Pendant une saisie, seul le bloc de
 // vérification de la carte affichée est mis à jour.
 const hypothesisFields = ["ai_hypothesis", "ai_at", "hypothesis_job"];
-const liveFields = ["code_status", "code_comment", "checked_at", "check_job", "ai_review", "ai_at", "review_job"];
+const liveFields = ["code_status", "code_comment", "checked_at", "code_rev", "check_job", "ai_review", "ai_at", "ai_rev", "review_job"];
 function signature(d) {
   const seen = d.project.runner_seen;
   return JSON.stringify([
     d.sources.map((s) => s.id),
-    d.proposals.map((p) => [p.id, p.status, p.rev, p.code_status, checkState(p), aiState(p), p.check_job?.error]),
+    // Une relance garde l'ancien résultat : la date dit qu'il a changé.
+    d.proposals.map((p) => [p.id, p.status, p.rev, p.checked_at, checkState(p), p.ai_at, aiState(p), p.check_job?.error]),
     d.sources.map((s) => s.key_document),
     d.tickets.map((t) => [t.id, t.status, t.rev, t.external_ref, ticketState(t)]),
     d.revisions.length,

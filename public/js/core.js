@@ -62,10 +62,11 @@ export async function api(url, body) {
   return result;
 }
 // Travaux du runner (d.jobs) rattachés à leur cible : check_job et review_job
-// d'une carte, hypothesis_job d'une question, job d'un dépôt de source.
+// d'une carte ou de la version courante d'une fiche, hypothesis_job d'une
+// question, job d'un dépôt de source.
 function withJobs(d) {
   const of = new Map(d.jobs.map((j) => [j.kind + ":" + j.target, j]));
-  for (const p of d.proposals) {
+  for (const p of [...d.proposals, ...d.entries]) {
     p.check_job = of.get("check:" + p.id) ?? null;
     p.review_job = of.get("review:" + p.id) ?? null;
   }

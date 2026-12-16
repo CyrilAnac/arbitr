@@ -40,6 +40,10 @@ export const citesOwnRef = (text, prefix, n) => {
 export const reflection = "Réflexion";
 export const ficheStatus = (r) => (r.archived_at ? "archivée" : r.maturity === reflection ? "en réflexion" : "en vigueur");
 export const ficheRank = (r) => ["en vigueur", "en réflexion", "archivée"].indexOf(ficheStatus(r));
+// Vérification du code ou commentaire IA d'une fiche : a ({ at, rev }) est
+// plus à jour que b s'il porte sur une révision plus récente, ou sur la même
+// mais fait plus tard. Sert à fusionner ceux de deux postes (git).
+export const newerAnalysis = (a, b) => a.rev > b.rev || (a.rev === b.rev && a.at > b.at);
 // Parties prenantes d'une carte (JSON en base, liste dans l'interface).
 export const stakeholdersOf = (x) => (Array.isArray(x.stakeholders) ? x.stakeholders : JSON.parse(x.stakeholders || "[]"));
 // Ce qui attend une décision d'une partie prenante : les questions ouvertes

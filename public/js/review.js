@@ -402,9 +402,10 @@ async function reviewCard(kind) {
   if (kind === "ticket") poll(1500);
 }
 // Actions groupées : sur les cartes affichées de la pile (onglet, recherche
-// comprise). Vérification du code et commentaire IA : cartes sans résultat ni
+// comprise). Vérification du code et commentaire IA : cartes sans résultat à
+// jour (aucun, en échec, ou fait sur une révision antérieure de la fiche) ni
 // demande en cours ; valider et écarter : onglet À trancher, brouillons compris.
-const noResult = (state) => state === "none" || state === "failed";
+const toRedo = (state, rev) => state === "none" || state === "failed" || (state === "done" && !!rev);
 const bulkKinds = {
   check: {
     label: "Tout vérifier dans le code",
@@ -413,18 +414,18 @@ const bulkKinds = {
     takes: (p) =>
       !p.archived_at &&
       (p.status === "pending" || (p.status === "approved" && p.maturity !== "Réflexion")) &&
-      noResult(checkState(p)),
+      toRedo(checkState(p), p.code_rev),
     done: ["vérification du code demandée", "vérifications du code demandées"],
-    left: "déjà vérifiée, en cours ou fiche en réflexion",
+    left: "vérification à jour, en cours ou fiche en réflexion",
     confirm: "Vérifier",
   },
   ai: {
     label: "Tout commenter par IA",
     icon: "spark",
     agent: true,
-    takes: (p) => (p.status === "pending" || p.status === "approved") && noResult(aiState(p)),
+    takes: (p) => (p.status === "pending" || p.status === "approved") && toRedo(aiState(p), p.ai_rev),
     done: ["commentaire IA demandé", "commentaires IA demandés"],
-    left: "déjà commentée ou en cours",
+    left: "commentaire à jour ou en cours",
     confirm: "Commenter",
   },
   rejected: {

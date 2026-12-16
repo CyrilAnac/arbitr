@@ -1,5 +1,7 @@
 // Synchronisation avec les fichiers du dépôt (docs/arbitr), appliquée par cli/wiki-files.mjs.
-import { decided, maturities, scopes, typeProps, undecided } from "../shared/model.js";
+import { decided, maturities, newerAnalysis, scopes, typeProps, undecided } from "../shared/model.js";
+import { sharedAiReview } from "./ai.js";
+import { codeStatuses } from "./checks.js";
 import { commentText } from "./comments.js";
 import { first, id, now, option, Problem, requireThat, rows, sql, str } from "./core.js";
 import { numberEntries, revision } from "./fiches.js";
@@ -12,7 +14,8 @@ export async function repoState(db) {
   const entries = await rows(
     db,
     `SELECT e.id,e.rev AS revision,e.ref,e.wiki,e.synced_rev,e.external_ticket,p.title,p.body,p.category,p.maturity,p.priority,
-    p.stakeholders,p.tags,p.scope,p.delivery,p.quote,p.archived_at,p.archive_reason,s.title AS source_title,s.url AS source_url
+    p.stakeholders,p.tags,p.scope,p.delivery,p.quote,p.archived_at,p.archive_reason,s.title AS source_title,s.url AS source_url,
+    p.code_status,p.code_comment,p.checked_at,p.code_rev,p.ai_review,p.ai_at,p.ai_rev
     FROM entries e JOIN proposals p ON p.id=e.proposal JOIN sources s ON s.id=p.source`,
   );
   const edits = await rows(
@@ -265,6 +268,43 @@ const repoOps = {
       entry.rev,
       now(),
     ).run();
+  },
+  // Vérification du code ou commentaire IA lu dans le fichier d'une fiche
+  // (fait sur un autre poste, reçu par git) : il remplace celui de la base
+  // s'il porte sur une révision plus récente, ou sur la même mais plus tard.
+  async analysis(db, o) {
+    const entry = str(o.id, "fiche", 250),
+      kind = option(o.kind, ["code", "ai"], "analyse"),
+      at = str(o.at, "date de l'analyse", 40);
+    requireThat(o.rev == null || (Number.isInteger(o.rev) && o.rev > 0), "Révision de l'analyse incorrecte.");
+    const cur = await first(
+      db,
+      "SELECT e.rev,p.id,p.checked_at,p.code_rev,p.ai_at,p.ai_rev FROM entries e JOIN proposals p ON p.id=e.proposal WHERE e.id=?",
+      entry,
+    );
+    requireThat(cur, "Fiche inconnue.", 404);
+    const rev = o.rev && o.rev < cur.rev ? o.rev : null;
+    const [mineAt, mineRev] = kind === "code" ? [cur.checked_at, cur.code_rev] : [cur.ai_at, cur.ai_rev];
+    if (mineAt && !newerAnalysis({ at, rev: rev ?? cur.rev }, { at: mineAt, rev: mineRev ?? cur.rev })) return;
+    if (kind === "code")
+      await sql(
+        db,
+        "UPDATE proposals SET code_status=?,code_comment=?,checked_at=?,code_rev=? WHERE id=?",
+        option(o.status, codeStatuses, "constat"),
+        str(o.comment, "commentaire de vérification", 12000),
+        at,
+        rev,
+        cur.id,
+      ).run();
+    else
+      await sql(
+        db,
+        "UPDATE proposals SET ai_review=?,ai_at=?,ai_rev=? WHERE id=?",
+        JSON.stringify(await sharedAiReview(db, o.review)),
+        at,
+        rev,
+        cur.id,
+      ).run();
   },
   // Commentaires lus dans le fichier d'une fiche (écrits sur un autre poste,
   // reçus par git) : le fichier fait foi pour chacun.

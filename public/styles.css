@@ -1311,6 +1311,25 @@ pre {
 .ai-group {
   margin-top: 14px;
 }
+/* Analyse faite sur une révision antérieure, ou résultat précédent d'une relance. */
+.code-check-foot .meta:has(.stale) {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.code-check-foot .stale {
+  color: #8a5a12;
+}
+.previous-analysis {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+  opacity: 0.8;
+}
+.previous-analysis .label {
+  font-size: 13px;
+  color: var(--muted);
+}
 .ai-ref {
   margin: 8px 0 0;
   padding: 8px 0 0;

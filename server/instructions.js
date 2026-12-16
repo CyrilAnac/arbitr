@@ -51,6 +51,7 @@ Sources
 - list_sources liste les sources déposées (key_document à true pour les seuls documents clés) ; read_source en lit le texte, par tranches (offset, next_offset). Pour vérifier ce que dit le devis, retrouver le contexte d'une fiche (source.id dans read_wiki) ou citer un document, lis la source plutôt que de supposer. Avant de déposer un document, vérifie qu'il n'y est pas déjà.
 
 Vérifier le code
+- Le dernier constat d'une fiche est daté (code_check de read_wiki, section « Analyses » de son fichier dans docs/arbitr, avec le commentaire IA) : une analyse, pas une décision. S'il porte sur une révision antérieure (revision, « modifiée depuis »), il peut ne plus valoir.
 - Les vérifications demandées dans l'interface sont traitées automatiquement. Sur demande explicite, list_pending_code_checks liste la file et report_code_check enregistre un constat, en lecture seule.
 - status : « Pas implémenté », « Partiellement », « Déjà fait » ou « Écart » (préciser l'attendu et l'observé). Dans comment, justifie avec des fichiers sous la forme chemin:ligne et la révision examinée. Si tu ne peux pas conclure, ne rapporte rien et dis ce qui manque.
 

@@ -14,10 +14,8 @@ export async function requestAiReview(db, cardId) {
     "Carte introuvable ou écartée.",
     404,
   );
-  await db.batch([
-    sql(db, "UPDATE proposals SET ai_review=NULL,ai_at=NULL WHERE id=?", cardId),
-    requestJob(db, "review", cardId),
-  ]);
+  // Le commentaire précédent reste affiché jusqu'au nouveau.
+  await requestJob(db, "review", cardId).run();
   return { id: cardId };
 }
 const keyDocumentTexts = async (db) => {
@@ -32,7 +30,7 @@ jobKind("review", async (db, target) => {
     `SELECT p.id,p.title,p.body,p.category,p.maturity,p.priority,p.stakeholders,p.tags,p.scope,p.delivery,${threadOf("p")} AS comments,p.status,p.target,
     p.quote,p.code_status,p.code_comment,p.checked_at,s.id AS source_id,s.title AS source_title
     FROM proposals p JOIN sources s ON s.id=p.source
-    WHERE p.id=? AND p.ai_review IS NULL AND p.status IN ('pending','approved')`,
+    WHERE p.id=? AND p.status IN ('pending','approved')`,
     target,
   );
   return job && { job, key_documents: await keyDocumentTexts(db) };
@@ -54,6 +52,31 @@ async function keyDocumentRefs(db, docs, list) {
     });
   }
   return documents;
+}
+// Commentaire IA lu dans le fichier d'une fiche (écrit sur un autre poste) :
+// fiches citées recoupées avec celles connues ici ; documents clés gardés tels
+// quels (un document local à l'autre poste n'a pas d'équivalent ici).
+export async function sharedAiReview(db, r) {
+  requireThat(r && typeof r === "object", "Commentaire IA incorrect.");
+  const known = new Set((await rows(db, "SELECT id FROM entries")).map((e) => e.id));
+  const text = (v, label, max) => str(typeof v === "string" && v.trim() ? v : "-", label, max);
+  return {
+    recommendation: option(r.recommendation, aiRecommendations),
+    summary: str(r.summary, "avis", 6000),
+    wiki: (Array.isArray(r.wiki) ? r.wiki : [])
+      .filter((w) => known.has(w?.id) && aiRelations.includes(w.relation))
+      .slice(0, 8)
+      .map((w) => ({ id: w.id, title: text(w.title, "titre", 250), relation: w.relation, note: text(w.note, "note", 2000) })),
+    documents: (Array.isArray(r.documents) ? r.documents : [])
+      .filter((d) => d && typeof d.id === "string")
+      .slice(0, 8)
+      .map((d) => ({
+        id: d.id.slice(0, 250),
+        title: text(d.title, "titre", 250),
+        note: text(d.note, "note", 2000),
+        quote: typeof d.quote === "string" ? d.quote.slice(0, 1200) : "",
+      })),
+  };
 }
 const keyDocuments = async (db) =>
   new Map((await rows(db, "SELECT * FROM sources WHERE key_document=1")).map((d) => [d.id, d]));
@@ -86,7 +109,7 @@ export async function reportAiReview(db, a) {
   const [held, ...heldArgs] = heldBy("review", "proposals.id", str(a.operation_id, "operation_id", 160), time);
   const result = await sql(
     db,
-    `UPDATE proposals SET ai_review=?,ai_at=? WHERE id=? AND ai_review IS NULL AND ${held}`,
+    `UPDATE proposals SET ai_review=?,ai_at=?,ai_rev=NULL WHERE id=? AND ${held}`,
     JSON.stringify(review),
     time,
     card,

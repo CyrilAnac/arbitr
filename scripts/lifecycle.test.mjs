@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { testEnv } from "./test-env.mjs";
 
-test("vérification du code : gardée quand seuls des champs secondaires changent", async (t) => {
+test("vérification du code et commentaire IA gardés par la fiche, datés, signalés quand le contenu change", async (t) => {
   const { call, tool, state, seed } = testEnv(t);
   await seed(["approved"]);
   let [e] = (await state()).entries;
@@ -10,22 +10,32 @@ test("vérification du code : gardée quand seuls des champs secondaires changen
   await tool("report_code_check", { id: e.id, status: "Déjà fait", comment: "Voir src/a.js:3." });
   const check = async () => {
     [e] = (await state()).entries;
-    return [e.code_status, e.code_comment];
+    return [e.code_status, e.code_comment, e.code_rev];
   };
   // Tags, priorité, maturité : le constat reste.
   await call("/api/wiki/update", { entry: e.entry_id, base_rev: e.entry_rev, changes: { tags: ["export"], maturity: "Implémenté" } });
-  assert.deepEqual(await check(), ["Déjà fait", "Voir src/a.js:3."]);
+  assert.deepEqual(await check(), ["Déjà fait", "Voir src/a.js:3.", null]);
   // Archivée puis restaurée : même contenu, même constat.
   await call("/api/wiki/archive", { entry: e.entry_id, base_rev: e.entry_rev, archived: true });
   [e] = (await state()).entries;
   await call("/api/wiki/archive", { entry: e.entry_id, base_rev: e.entry_rev, archived: false });
-  assert.deepEqual(await check(), ["Déjà fait", "Voir src/a.js:3."]);
+  assert.deepEqual(await check(), ["Déjà fait", "Voir src/a.js:3.", null]);
   assert.equal((await tool("read_wiki", {}))[0].code_check.status, "Déjà fait");
-  // Contenu changé : le constat ne vaut plus.
+  // Contenu changé : le constat reste, rattaché à la révision vérifiée.
+  const checked = e.entry_rev;
   await call("/api/wiki/update", { entry: e.entry_id, base_rev: e.entry_rev, changes: { body: "Autre règle." } });
-  assert.deepEqual(await check(), [null, null]);
-  assert.equal((await tool("read_wiki", {}))[0].code_check, undefined);
+  assert.deepEqual(await check(), ["Déjà fait", "Voir src/a.js:3.", checked]);
+  assert.equal((await tool("read_wiki", {}))[0].code_check.revision, checked);
+  // Une révision suivante garde la révision vérifiée.
+  await call("/api/wiki/update", { entry: e.entry_id, base_rev: e.entry_rev, changes: { title: "Autre titre" } });
+  assert.deepEqual(await check(), ["Déjà fait", "Voir src/a.js:3.", checked]);
   assert.deepEqual(await tool("list_pending_code_checks"), []);
+  // Relancée : l'ancien constat reste jusqu'au nouveau, qui porte sur la version courante.
+  await call("/api/checks/request", { id: e.id });
+  assert.deepEqual(await check(), ["Déjà fait", "Voir src/a.js:3.", checked]);
+  await tool("report_code_check", { id: e.id, status: "Écart", comment: "Nouveau constat." });
+  assert.deepEqual(await check(), ["Écart", "Nouveau constat.", null]);
+  assert.equal((await tool("read_wiki", {}))[0].code_check.revision, undefined);
 });
 
 test("fiche décidée ou archivée : ses questions ouvertes choisies sont classées sans suite", async (t) => {

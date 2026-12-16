@@ -19,7 +19,7 @@ jobKind("check", async (db, target) => {
   const job = await first(
     db,
     `SELECT ${checkColumns} FROM proposals p JOIN sources s ON s.id=p.source
-    WHERE p.id=? AND ${checkable} AND p.code_status IS NULL`,
+    WHERE p.id=? AND ${checkable}`,
     target,
   );
   return job && { job };
@@ -30,10 +30,8 @@ export async function requestCheck(db, proposalId) {
     "Carte introuvable, écartée, archivée ou fiche en réflexion.",
     404,
   );
-  await db.batch([
-    sql(db, "UPDATE proposals SET code_status=NULL,code_comment=NULL,checked_at=NULL WHERE id=?", proposalId),
-    requestJob(db, "check", proposalId),
-  ]);
+  // Le constat précédent reste affiché jusqu'au nouveau.
+  await requestJob(db, "check", proposalId).run();
   return { id: proposalId };
 }
 // Constat du runner (réservation operation_id) ou d'un agent (sans réservation).
@@ -46,8 +44,8 @@ export async function reportCheck(db, a) {
   const [held, ...heldArgs] = heldBy("check", "proposals.id", key, time);
   const result = await sql(
     db,
-    `UPDATE proposals SET code_status=?,code_comment=?,checked_at=?
-    WHERE id=? AND status IN ('pending','approved') AND code_status IS NULL AND ${held}`,
+    `UPDATE proposals SET code_status=?,code_comment=?,checked_at=?,code_rev=NULL
+    WHERE id=? AND status IN ('pending','approved') AND ${held}`,
     status,
     comment,
     time,

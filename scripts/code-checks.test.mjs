@@ -46,12 +46,12 @@ test("vérification indépendante du wiki et des tickets, résultats MCP isolés
   const updated = (await state()).proposals.find((p) => p.id === old.id);
   assert.equal(updated.code_status, "Écart");
   assert.equal(updated.status, "approved");
-  // Relancer efface le constat et remet la carte dans la file.
+  // Relancer remet la carte dans la file ; le constat reste jusqu'au nouveau.
   await call("/api/checks/request", { id: old.id });
   assert.equal((await queue()).length, 2);
   assert.equal(
     (await state()).proposals.find((p) => p.id === old.id).code_status,
-    null,
+    "Écart",
   );
   await tool("report_code_check", report);
   const rejected = before.proposals.find((p) => p.status === "rejected");

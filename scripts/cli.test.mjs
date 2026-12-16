@@ -491,7 +491,7 @@ test("documents clés et commentaire IA", async (t) => {
 
   // Relance, puis échec.
   await call("/api/ai/request", { id: card.id });
-  assert.equal((await r.state()).proposals.find((x) => x.id === card.id).ai_review, null);
+  assert.equal(JSON.parse((await r.state()).proposals.find((x) => x.id === card.id).ai_review).recommendation, "À préciser");
   await r.p.tool("claim_next_job", { operation_id: "ai-3" });
   await r.p.tool("fail_job", { kind: "review", id: card.id, operation_id: "ai-3", error: "Agent indisponible." });
   assert.equal(r.p.db.get("SELECT error FROM jobs WHERE kind='review' AND target=?", card.id).error, "Agent indisponible.");
@@ -500,6 +500,62 @@ test("documents clés et commentaire IA", async (t) => {
   // Propriété retirée.
   assert.equal(await call("/api/sources/key", { source: doc.source, key_document: false }), 200);
   assert.equal((await r.state()).sources.find((x) => x.id === doc.source).key_document, 0);
+});
+
+test("analyses gardées par écrit dans la fiche : datées, partagées par git, la plus à jour l'emporte", async (t) => {
+  const a = await setup(t);
+  await a.approve(await a.submit("Export CSV", "On prévoit un export CSV."));
+  await a.approve(await a.submit("Import", "On prévoit un import."));
+  let [e, other] = (await a.state()).entries.sort((x, y) => x.title.localeCompare(y.title));
+  await a.p.call("/api/checks/request", { id: e.id });
+  await a.p.tool("report_code_check", { id: e.id, status: "Écart", comment: "Seul le format XLSX existe.\nVoir `src/export.js`." });
+  await a.p.call("/api/ai/request", { id: e.id });
+  await a.p.tool("claim_next_job", { operation_id: "ai-1", runner: "test" });
+  await a.p.tool("report_ai_review", {
+    id: e.id,
+    operation_id: "ai-1",
+    review: { recommendation: "Valider", summary: "Cohérent --> avec le wiki.", wiki: [{ id: other.entry_id, relation: "Complète", note: "Même flux." }], documents: [] },
+  });
+  await a.sync();
+  const file = a.read("export-csv.md");
+  assert.match(file, /\n## Analyses\n\n### Vérification du code\n\n\*\*Écart\*\* · \d\d\/\d\d\/\d{4} <!-- arbitr-analyse code date=\S+ -->\n\nSeul le format XLSX existe\.\nVoir `src\/export\.js`\.\n/);
+  assert.match(file, /### Commentaire IA\n\n\*\*Valider\*\* · \d\d\/\d\d\/\d{4} <!-- arbitr-analyse ia date=\S+ data=\{.*\} -->\n\nCohérent --> avec le wiki\.\n\n- Complète : « Import » — Même flux\.\n/);
+  assert.equal((file.match(/-->/g) || []).length, 3);
+  assert.equal(await a.sync(), 0);
+
+  // Un collègue clone : les analyses entrent dans sa base, sans retouche à arbitrer.
+  const clone = repo();
+  cpSync(a.dir, join(clone, "docs/arbitr"), { recursive: true });
+  const b = await setup(t, clone);
+  await b.sync();
+  let mine = (await b.state()).entries.find((x) => x.title === "Export CSV");
+  assert.equal(mine.code_status, "Écart");
+  assert.equal(mine.code_comment, "Seul le format XLSX existe.\nVoir `src/export.js`.");
+  assert.equal(mine.checked_at, e.checked_at ?? (await a.state()).entries.find((x) => x.id === e.id).checked_at);
+  assert.deepEqual(JSON.parse(mine.ai_review).wiki.map((w) => w.title), ["Import"]);
+  assert.equal(b.read("export-csv.md"), file);
+  assert.equal((await b.state()).proposals.filter((x) => x.status === "pending").length, 0);
+  assert.equal(await b.sync(), 0);
+
+  // B modifie le contenu : les analyses restent, établies sur la révision 1.
+  await b.p.call("/api/wiki/update", { entry: mine.entry_id, base_rev: 1, changes: { body: "Export CSV et XLSX." } });
+  await b.sync();
+  assert.match(b.read("export-csv.md"), /\*\*Écart\*\* · \S+ · sur la révision 1, modifiée depuis <!-- arbitr-analyse code date=\S+ rev=1 -->/);
+  // A relance la vérification sur sa révision 1 : au pull, la révision 2 de B
+  // l'emporte, mais le constat de A, plus récent sur la même révision, aussi.
+  await a.p.call("/api/checks/request", { id: e.id });
+  await a.p.tool("report_code_check", { id: e.id, status: "Partiellement", comment: "XLSX seulement." });
+  writeFileSync(join(a.dir, "export-csv.md"), b.read("export-csv.md"));
+  await a.sync();
+  mine = (await a.state()).entries.find((x) => x.title === "Export CSV");
+  assert.deepEqual([mine.entry_rev, mine.body, mine.code_status, mine.code_rev], [2, "Export CSV et XLSX.", "Partiellement", 1]);
+  assert.match(a.read("export-csv.md"), /\*\*Partiellement\*\* · \S+ · sur la révision 1, modifiée depuis <!-- arbitr-analyse code date=\S+ rev=1 -->\n\nXLSX seulement\./);
+  assert.equal(await a.sync(), 0);
+  // Retour chez B : le constat de A remplace l'ancien.
+  writeFileSync(join(b.dir, "export-csv.md"), a.read("export-csv.md"));
+  await b.sync();
+  assert.equal((await b.state()).entries.find((x) => x.title === "Export CSV").code_comment, "XLSX seulement.");
+  assert.equal(await b.sync(), 0);
 });
 
 test("une base créée avant le schéma actuel est refusée avec un message clair", async () => {

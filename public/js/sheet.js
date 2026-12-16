@@ -1,7 +1,7 @@
 // Panneau d'une fiche : modification, historique, décision, archivage.
 import { decided } from "/shared/model.js";
 import { onAct, onAction } from "./actions.js";
-import { codeCheckInfo } from "./agents.js";
+import { aiReviewInfo, codeCheckInfo } from "./agents.js";
 import { $, badge, cats, chips, ficheRef, h, icon, isReflection, propsEditor, questionRef, readProps, refTag, rich, select, tagEditor, tagsOf } from "./base.js";
 import { commentDrafts, commentThread, entryComments } from "./comments.js";
 import { api, load, openDeck, toast } from "./core.js";
@@ -212,7 +212,9 @@ export function showSheet() {
           : '<button class="outline" data-question-for="' + h(id) + '">' + icon("plus") + "Nouvelle question</button>") +
         "</div>"
       : "") +
-    (archived || reflecting ? "" : codeCheckInfo(x)) +
+    codeCheckInfo(x, { readOnly: archived || reflecting }) +
+    // Commentaire IA : celui de la carte, gardé avec la fiche ; pas de nouvelle demande depuis la fiche.
+    (x.ai_review || x.review_job ? aiReviewInfo(x, { readOnly: archived }) : "") +
     commentThread(entryComments(id), { entry: id }, { draft: commentDrafts.get(id) || "" }) +
     historyZone(id) +
     ((archived || reflecting) && !x.external_ticket ? "" : ficheTicket(x)) +

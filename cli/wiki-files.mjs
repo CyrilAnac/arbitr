@@ -13,7 +13,7 @@
 // dans son sous-dossier reflexion/, avec leur propre index.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { allProps, categories, maxTags, normalTag, reflection, typeProps, wikiRef } from "../shared/model.js";
+import { allProps, categories, maxTags, newerAnalysis, normalTag, reflection, typeProps, wikiRef } from "../shared/model.js";
 import { slug } from "./project.mjs";
 
 const yaml = (v) => JSON.stringify(String(v ?? ""));
@@ -69,14 +69,9 @@ function renderComments(list) {
 }
 // Début de la section des commentaires dans les lignes d'un fichier (-1 sinon) :
 // le titre, suivi d'un commentaire marqué.
-function commentsStart(lines) {
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].trim() !== commentsTitle) continue;
-    const next = lines.slice(i + 1).find((l) => l.trim());
-    if (next && commentMark.test(next)) return i;
-  }
-  return -1;
-}
+const commentsStart = (lines) => sectionStart(lines, commentsTitle, (l) => commentMark.test(l));
+// Section des analyses : son titre, suivi du titre d'une analyse.
+const analysesStart = (lines) => sectionStart(lines, analysesTitle, (l) => l.startsWith("### "));
 function parseComments(lines) {
   const list = [];
   for (const line of lines) {
@@ -104,9 +99,90 @@ function parseComments(lines) {
   return list.map((c) => ({ ...c, body: c.body.join("\n").trim() })).filter((c) => c.body);
 }
 
+// Analyses : vérification du code et commentaire IA de la fiche, gardés par
+// écrit avec leur date, dans la section « ## Analyses » avant les
+// commentaires. Une ligne lisible par analyse porte un marqueur invisible :
+// sorte, date exacte, révision analysée si le contenu a changé depuis, et pour
+// le commentaire IA ses données (fiches et documents cités). Entre deux
+// postes, la plus à jour l'emporte (newerAnalysis).
+const analysesTitle = "## Analyses";
+const analysisMark = /<!-- arbitr-analyse (code|ia) date=(\S+)(?: rev=(\d+))?(?: data=(.*?))? -->\s*$/;
+const aiOf = (v) => (typeof v === "string" ? JSON.parse(v) : v || null);
+const oneLine = (t) => String(t).replace(/\s*\n\s*/g, " ").trim();
+// Données dans un commentaire HTML : « > » échappé, pour ne jamais le fermer.
+const markData = (v) => JSON.stringify(v).replace(/>/g, "\\u003e");
+function renderAnalyses(e) {
+  const lines = [];
+  const since = (rev) => (rev ? " · sur la révision " + rev + ", modifiée depuis" : "");
+  const mark = (kind, at, rev, data) =>
+    " <!-- arbitr-analyse " + kind + " date=" + at + (rev ? " rev=" + rev : "") + (data ? " data=" + markData(data) : "") + " -->";
+  if (e.code_status)
+    lines.push(
+      "### Vérification du code",
+      "",
+      "**" + e.code_status + "** · " + frenchDay(e.checked_at) + since(e.code_rev) + mark("code", e.checked_at, e.code_rev),
+      "",
+      e.code_comment.trim(),
+      "",
+    );
+  const ai = aiOf(e.ai_review);
+  if (ai) {
+    lines.push(
+      "### Commentaire IA",
+      "",
+      "**" + ai.recommendation + "** · " + frenchDay(e.ai_at) + since(e.ai_rev) + mark("ia", e.ai_at, e.ai_rev, ai),
+      "",
+      ai.summary.trim(),
+      "",
+    );
+    const refs = [
+      ...ai.wiki.map((w) => "- " + w.relation + " : « " + oneLine(w.title) + " » — " + oneLine(w.note)),
+      ...ai.documents.map((d) => "- Document clé « " + oneLine(d.title) + " » — " + oneLine(d.note) + (d.quote ? " (« " + oneLine(d.quote) + " »)" : "")),
+    ];
+    if (refs.length) lines.push(...refs, "");
+  }
+  return lines.length ? [analysesTitle, "", ...lines] : [];
+}
+// Analyses lues dans les lignes de leur section : { code, ai }, chacune
+// { at, rev, … } ou null. Le texte lisible n'est pas relu, sauf le constat
+// et le commentaire de la vérification du code.
+function parseAnalyses(lines) {
+  const found = { code: null, ai: null };
+  let open = null;
+  for (const line of lines) {
+    const m = line.match(analysisMark);
+    if (m) {
+      const at = m[2],
+        rev = m[3] ? Number(m[3]) : null;
+      open = null;
+      if (m[1] === "code") {
+        const status = line.match(/^\*\*(.*?)\*\*/)?.[1];
+        if (status) open = found.code = { at, rev, status, comment: [] };
+      } else
+        try {
+          found.ai = { at, rev, review: JSON.parse(m[4]) };
+        } catch {}
+    } else if (line.startsWith("#")) open = null;
+    else if (open) open.comment.push(line);
+  }
+  if (found.code) found.code.comment = found.code.comment.join("\n").trim();
+  if (!found.code?.comment) found.code = null;
+  return found;
+}
+// Début d'une section (titre suivi d'une ligne qui y appartient), -1 sinon.
+function sectionStart(lines, title, belongs) {
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].trim() !== title) continue;
+    const next = lines.slice(i + 1).find((l) => l.trim());
+    if (next && belongs(next)) return i;
+  }
+  return -1;
+}
+
 // e : { id, ref, revision, title, body, category, maturity, priority, stakeholders,
 //       tags, scope, delivery, archived_at, archive_reason, external_ticket,
-//       source: { title, url, quote }, comments: [{ id, author, agent, body, created, rev }] }
+//       source: { title, url, quote }, comments: [{ id, author, agent, body, created, rev }],
+//       code_status, code_comment, checked_at, code_rev, ai_review, ai_at, ai_rev }
 export function render(e) {
   const lines = [
     "---",
@@ -149,7 +225,7 @@ export function render(e) {
       "",
     );
   else lines.push(sourceLabel + e.source.title, "");
-  lines.push(...renderComments(e.comments));
+  lines.push(...renderAnalyses(e), ...renderComments(e.comments));
   return lines.join("\n");
 }
 
@@ -186,11 +262,17 @@ function frontMatter(text) {
 export function parse(text) {
   const meta = frontMatter(text)?.meta;
   if (!meta?.arbitr) return null;
-  // Commentaires : tout ce qui suit leur titre ; head : le fichier sans eux.
+  // Commentaires : tout ce qui suit leur titre ; analyses : leur section,
+  // avant les commentaires ; head : le fichier sans elles.
   const all = text.split("\n"),
-    start = commentsStart(all.map((l) => l.replace(/\r$/, ""))),
-    head = start < 0 ? text : all.slice(0, start).join("\n"),
-    comments = start < 0 ? [] : parseComments(all.slice(start + 1).map((l) => l.replace(/\r$/, "")));
+    clean = all.map((l) => l.replace(/\r$/, "")),
+    start = commentsStart(clean),
+    end = start < 0 ? all.length : start,
+    from = analysesStart(clean.slice(0, end)),
+    cut = from < 0 ? start : from,
+    head = cut < 0 ? text : all.slice(0, cut).join("\n"),
+    comments = start < 0 ? [] : parseComments(clean.slice(start + 1)),
+    analyses = from < 0 ? { code: null, ai: null } : parseAnalyses(clean.slice(from + 1, end));
   const lines = head.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n?([\s\S]*)$/)[1].split(/\r?\n/);
   const t = lines.findIndex((l) => l.startsWith("# "));
   const rest = lines.slice(t + 1).filter((l) => !l.startsWith(archiveLabel) && !l.startsWith(reflectionLabel));
@@ -220,6 +302,7 @@ export function parse(text) {
     url: meta.lien || "",
     quote: quoteLines.join("\n"),
     comments,
+    analyses,
     head,
     // Absent : fiche en vigueur.
     archived_at: meta.archivee || "",
@@ -251,6 +334,25 @@ const sameComment = (a, b) =>
   a.body === b.body &&
   (a.created || "") === (b.created || "") &&
   (a.rev ?? null) === (b.rev ?? null);
+// Analyses du fichier plus à jour que celles de la base : opérations qui les
+// font entrer en base ; e prend leurs valeurs (le fichier n'est pas réécrit
+// pour elles). Renvoie vrai si la base en a une que le fichier n'a pas.
+function analysisPlan(e, f, ops) {
+  const kinds = {
+    code: ["checked_at", "code_rev", (a) => ({ code_status: a.status, code_comment: a.comment })],
+    ai: ["ai_at", "ai_rev", (a) => ({ ai_review: a.review })],
+  };
+  let missing = false;
+  for (const [kind, [atKey, revKey, values]] of Object.entries(kinds)) {
+    const theirs = f.analyses[kind],
+      mine = e[atKey] && { at: e[atKey], rev: e[revKey] ?? e.revision };
+    if (theirs && (!mine || newerAnalysis({ at: theirs.at, rev: theirs.rev ?? f.revision }, mine))) {
+      ops.push({ op: "analysis", id: f.id, kind, ...theirs });
+      Object.assign(e, values(theirs), { [atKey]: theirs.at, [revKey]: theirs.rev });
+    } else if (mine && (!theirs || theirs.at !== mine.at)) missing = true;
+  }
+  return missing;
+}
 const asEntry = (r) => ({
   ...r,
   source: { title: r.source_title, url: r.source_url, quote: r.quote },
@@ -317,6 +419,8 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
       for (const c of f.comments) mine.set(c.id, c);
       missing = [...mine.keys()].some((k) => !f.comments.some((c) => c.id === k));
       e.comments = [...mine.values()];
+      // Analyses : la plus à jour l'emporte ; celle de la base manque au fichier → réécrit.
+      if (analysisPlan(e, f, commentOps)) missing = true;
     }
     // Numéro changé dans le dépôt : la base l'adopte, sauf s'il est déjà pris
     // par une fiche au plus petit id (elle le garde ; le fichier est réécrit).
@@ -359,8 +463,8 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
       continue;
     }
     const open = edits.filter((x) => x.target === e.id && x.status === "pending");
-    // Fiche identique, aux commentaires près (ils ne font pas de révision).
-    if (render({ ...e, comments: [] }) === f.head) {
+    // Fiche identique, aux analyses et commentaires près (ils ne font pas de révision).
+    if (render({ ...e, comments: [], code_status: null, ai_review: null }) === f.head) {
       for (const x of open) ops.push({ op: "cancel", proposal: x.id });
       // Commentaires à écrire, ou fichier rangé dans le mauvais dossier (déplacé
       // à la main) : on le réécrit.
@@ -387,6 +491,7 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
     if (!known.has(f.id)) {
       ops.push({ op: "adopt", fiche: f });
       if (f.comments.length) commentOps.push({ op: "comments", id: f.id, comments: f.comments });
+      analysisPlan({}, f, commentOps);
     }
   ops.push(...commentOps);
   // Questions, après les fiches (une question peut porter sur une fiche adoptée).
@@ -475,7 +580,6 @@ const questionStatus = { open: "ouverte", answered: "répondue", dropped: "sans 
 // Ligne lisible sous le titre (l'en-tête fait foi) et titre de la réponse.
 const ficheLine = "**Fiche concernée :** ";
 const answerTitle = "## Réponse";
-const oneLine = (t) => String(t).replace(/\s*\n\s*/g, " ").trim();
 // q : question de /api/repo/state.
 export function renderQuestion(q) {
   const lines = ["---", "arbitr: " + q.id];

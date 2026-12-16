@@ -46,47 +46,46 @@ export function checkState(card) {
 }
 export const checkInFlight = (card) =>
   ["queued", "running"].includes(checkState(card)) && card.status !== "rejected";
-export function codeCheckInfo(card) {
+// Date d'une analyse, et révision analysée si le contenu a changé depuis.
+const analysisMeta = (at, rev) =>
+  '<span class="meta">' +
+  h(new Date(at).toLocaleString("fr-FR")) +
+  (rev ? '<span class="stale">Sur la révision ' + rev + ", modifiée depuis</span>" : "") +
+  "</span>";
+// Résultat précédent, affiché pendant une relance ou après son échec.
+const previous = (label, body, meta) =>
+  '<div class="previous-analysis"><div class="label">Précédent : ' + h(label) + "</div>" + body + '<div class="code-check-foot">' + meta + "</div></div>";
+const progress = (state) =>
+  '<div class="check-progress' + (state === "running" ? " on" : "") + '"></div>' + (state === "running" ? "" : agentNote());
+// readOnly : fiche archivée ou en réflexion, le résultat se lit sans relance.
+export function codeCheckInfo(card, { readOnly = false } = {}) {
   const state = checkState(card);
-  const relaunch =
-    '<button class="outline" data-request-check="' +
-    h(card.id) +
-    '"' +
-    agentButton() +
-    ">" +
-    icon("history") +
-    "Relancer</button>";
+  const relaunch = readOnly
+    ? ""
+    : '<button class="outline" data-request-check="' + h(card.id) + '"' + agentButton() + ">" + icon("history") + "Relancer</button>";
   if (state === "none")
-    return (
-      '<div class="code-check"><button class="outline" data-request-check="' +
-      h(card.id) +
-      '"' +
-      agentButton() +
-      ">" +
-      icon("code") +
-      "Vérifier dans le code</button>" +
-      agentNote() +
-      "</div>"
-    );
-  const head = (label, extra = "") =>
+    return readOnly
+      ? ""
+      : '<div class="code-check"><button class="outline" data-request-check="' +
+          h(card.id) +
+          '"' +
+          agentButton() +
+          ">" +
+          icon("code") +
+          "Vérifier dans le code</button>" +
+          agentNote() +
+          "</div>";
+  const head = (label) =>
     '<div class="excerpt-title">' +
     icon("code") +
     "Vérification du code" +
     (label ? '<span class="check-state ' + state + '">' + h(label) + "</span>" : "") +
-    extra +
     "</div>";
+  const body = card.code_status ? '<p class="agent-comment">' + codeText(card.code_comment) + "</p>" : "",
+    meta = card.code_status ? analysisMeta(card.checked_at, card.code_rev) : "",
+    before = card.code_status ? previous(card.code_status, body, meta) : "";
   if (state === "done")
-    return (
-      '<div class="excerpt code-check">' +
-      head(card.code_status) +
-      '<p class="agent-comment">' +
-      codeText(card.code_comment) +
-      '</p><div class="code-check-foot"><span class="meta">' +
-      h(new Date(card.checked_at).toLocaleString("fr-FR")) +
-      "</span>" +
-      relaunch +
-      "</div></div>"
-    );
+    return '<div class="excerpt code-check">' + head(card.code_status) + body + '<div class="code-check-foot">' + meta + relaunch + "</div></div>";
   if (state === "failed")
     return (
       '<div class="excerpt code-check">' +
@@ -95,17 +94,11 @@ export function codeCheckInfo(card) {
       h(card.check_job?.error) +
       '</p><div class="code-check-foot">' +
       relaunch +
-      "</div></div>"
+      "</div>" +
+      before +
+      "</div>"
     );
-  return (
-    '<div class="excerpt code-check">' +
-    head(state === "running" ? "En cours" : waitLabel()) +
-    '<div class="check-progress' +
-    (state === "running" ? " on" : "") +
-    '"></div>' +
-    (state === "running" ? "" : agentNote()) +
-    "</div>"
-  );
+  return '<div class="excerpt code-check">' + head(state === "running" ? "En cours" : waitLabel()) + progress(state) + before + "</div>";
 }
 // Commentaire IA : wiki, documents clés et vérification du code.
 export function aiState(card) {
@@ -114,7 +107,7 @@ export function aiState(card) {
 }
 export const aiInFlight = (card) =>
   ["queued", "running"].includes(aiState(card)) && card.status !== "rejected";
-export function aiReviewInfo(card) {
+export function aiReviewInfo(card, { readOnly = false } = {}) {
   const state = aiState(card);
   const head = (label, cls = state) =>
     '<div class="excerpt-title">' +
@@ -123,18 +116,49 @@ export function aiReviewInfo(card) {
     (label ? '<span class="check-state ' + cls + '">' + h(label) + "</span>" : "") +
     "</div>";
   const button = (label) =>
-    '<button class="outline" data-request-ai="' +
-    h(card.id) +
-    '"' +
-    agentButton() +
-    ">" +
-    icon(label === "Relancer" ? "history" : "spark") +
-    label +
-    "</button>";
+    readOnly
+      ? ""
+      : '<button class="outline" data-request-ai="' +
+        h(card.id) +
+        '"' +
+        agentButton() +
+        ">" +
+        icon(label === "Relancer" ? "history" : "spark") +
+        label +
+        "</button>";
   if (state === "none")
-    return (
-      '<div class="excerpt ai-review">' + head("") + button("Générer") + agentNote() + "</div>"
-    );
+    return readOnly ? "" : '<div class="excerpt ai-review">' + head("") + button("Générer") + agentNote() + "</div>";
+  const r = card.ai_review ? JSON.parse(card.ai_review) : null;
+  const body = r
+      ? '<p class="agent-comment">' +
+        h(r.summary) +
+        "</p>" +
+        (r.wiki.length
+          ? '<div class="ai-group"><div class="label">' +
+            icon("book") +
+            "Wiki</div>" +
+            r.wiki
+              .map(
+                (w) =>
+                  '<div class="ai-ref"><span class="ai-relation ' +
+                  h(slugClass(w.relation)) +
+                  '">' +
+                  h(w.relation) +
+                  '</span><button class="text-link" data-entry="' +
+                  h(w.id) +
+                  '">' +
+                  h(w.title) +
+                  "</button><p>" +
+                  h(w.note) +
+                  "</p></div>",
+              )
+              .join("") +
+            "</div>"
+          : "") +
+        aiDocuments(r.documents)
+      : "",
+    meta = r ? analysisMeta(card.ai_at, card.ai_rev) : "",
+    before = r ? previous(r.recommendation, body, meta) : "";
   if (state === "failed")
     return (
       '<div class="excerpt ai-review">' +
@@ -143,55 +167,14 @@ export function aiReviewInfo(card) {
       h(card.review_job?.error) +
       '</p><div class="code-check-foot">' +
       button("Relancer") +
-      "</div></div>"
-    );
-  if (state !== "done")
-    return (
-      '<div class="excerpt ai-review">' +
-      head(state === "running" ? "En cours" : waitLabel()) +
-      '<div class="check-progress' +
-      (state === "running" ? " on" : "") +
-      '"></div>' +
-      (state === "running" ? "" : agentNote()) +
+      "</div>" +
+      before +
       "</div>"
     );
-  const r = JSON.parse(card.ai_review);
+  if (state !== "done")
+    return '<div class="excerpt ai-review">' + head(state === "running" ? "En cours" : waitLabel()) + progress(state) + before + "</div>";
   const tone = { Valider: "done", "À préciser": "running", Écarter: "failed" }[r.recommendation] || "";
-  return (
-    '<div class="excerpt ai-review">' +
-    head(r.recommendation, tone) +
-    '<p class="agent-comment">' +
-    h(r.summary) +
-    "</p>" +
-    (r.wiki.length
-      ? '<div class="ai-group"><div class="label">' +
-        icon("book") +
-        "Wiki</div>" +
-        r.wiki
-          .map(
-            (w) =>
-              '<div class="ai-ref"><span class="ai-relation ' +
-              h(slugClass(w.relation)) +
-              '">' +
-              h(w.relation) +
-              '</span><button class="text-link" data-entry="' +
-              h(w.id) +
-              '">' +
-              h(w.title) +
-              "</button><p>" +
-              h(w.note) +
-              "</p></div>",
-          )
-          .join("") +
-        "</div>"
-      : "") +
-    aiDocuments(r.documents) +
-    '<div class="code-check-foot"><span class="meta">' +
-    h(new Date(card.ai_at).toLocaleString("fr-FR")) +
-    "</span>" +
-    button("Relancer") +
-    "</div></div>"
-  );
+  return '<div class="excerpt ai-review">' + head(r.recommendation, tone) + body + '<div class="code-check-foot">' + meta + button("Relancer") + "</div></div>";
 }
 // Documents clés cités par l'IA, regroupés par document.
 function aiDocuments(list) {
@@ -203,11 +186,11 @@ function aiDocuments(list) {
     [...Map.groupBy(list, (d) => d.id).values()]
       .map(
         (group) =>
-          '<div class="ai-ref"><button class="text-link" data-source="' +
-          h(group[0].id) +
-          '">' +
-          h(group[0].title) +
-          "</button>" +
+          '<div class="ai-ref">' +
+          // Document cité sur un autre poste (reçu par git) : pas de source ici.
+          (data.sources.some((x) => x.id === group[0].id)
+            ? '<button class="text-link" data-source="' + h(group[0].id) + '">' + h(group[0].title) + "</button>"
+            : "<strong>" + h(group[0].title) + "</strong>") +
           group
             .map((d) => "<p>" + h(d.note) + "</p>" + (d.quote ? "<blockquote>« " + h(d.quote) + " »</blockquote>" : ""))
             .join("") +

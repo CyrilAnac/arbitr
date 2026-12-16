@@ -79,9 +79,9 @@ export async function archiveFiche(db, b) {
     sql(
       db,
       `INSERT INTO proposals(id,source,title,body,category,quote,delivery,scope,maturity,priority,stakeholders,tags,
-      status,target,base_rev,created,decided_at,origin,archived_at,archive_reason,${keptCheck.columns})
+      status,target,base_rev,created,decided_at,origin,archived_at,archive_reason)
       SELECT ?,source,title,body,category,quote,delivery,scope,maturity,priority,stakeholders,tags,
-      'approved',?,?,?,?,?,?,?,${keptCheck.values(1)}
+      'approved',?,?,?,?,?,?,?
       FROM proposals WHERE id=? AND EXISTS(SELECT 1 FROM entries WHERE id=? AND rev=? AND proposal=?)`,
       proposal,
       item.entry_id,
@@ -137,15 +137,6 @@ export async function archiveFiche(db, b) {
 // une vue) : nouvelle révision, décidée par l'humain qui la modifie. Une mise à
 // jour en attente sur cette fiche suit les propriétés changées et reste applicable.
 const revisable = ["title", "body", "category", "maturity", "priority", "stakeholders", "scope", "delivery", "tags"];
-// Champs examinés par la vérification du code : si l'un d'eux change, son constat
-// ne vaut plus. Sinon, la nouvelle version reprend le constat terminé.
-const checkedFields = ["title", "body", "category"];
-const keptCheck = {
-  columns: "code_status,code_comment,checked_at",
-  values: (keep) =>
-    `CASE WHEN ${keep} THEN code_status END,` +
-    `CASE WHEN ${keep} AND code_status IS NOT NULL THEN code_comment END,CASE WHEN ${keep} AND code_status IS NOT NULL THEN checked_at END`,
-};
 const followed = ["maturity", "priority", "stakeholders", "scope", "delivery", "tags"];
 export async function reviseFiche(db, b, env) {
   const item = await first(
@@ -169,16 +160,14 @@ export async function reviseFiche(db, b, env) {
     };
   const changed = revisable.filter((k) => String(fields[k] ?? "") !== String(item[k] ?? ""));
   if (!changed.length) return { entry: item.entry_id, rev: item.entry_rev };
-  // Le constat de vérification du code vaut tant que le contenu ne change pas.
-  const keep = !changed.some((k) => checkedFields.includes(k));
   const proposal = id(),
     time = now();
   const batch = [
     sql(
       db,
       `INSERT INTO proposals(id,source,title,body,category,quote,delivery,scope,maturity,priority,stakeholders,tags,
-      status,target,base_rev,created,decided_at,origin,${keptCheck.columns})
-      SELECT ?,source,?,?,?,quote,?,?,?,?,?,?,'approved',?,?,?,?,'direct',${keptCheck.values(+keep)}
+      status,target,base_rev,created,decided_at,origin)
+      SELECT ?,source,?,?,?,quote,?,?,?,?,?,?,'approved',?,?,?,?,'direct'
       FROM proposals WHERE id=? AND EXISTS(SELECT 1 FROM entries WHERE id=? AND rev=? AND proposal=?)`,
       proposal,
       fields.title,
@@ -442,6 +431,8 @@ export async function wiki(db, query = "", tag = "") {
               status: r.code_status,
               comment: r.code_comment,
               checked_at: r.checked_at,
+              // Contenu changé depuis : révision sur laquelle porte le constat.
+              ...(r.code_rev ? { revision: r.code_rev } : {}),
             },
           }
         : {}),
@@ -458,7 +449,7 @@ export const tools = [
   {
     name: "read_wiki",
     description:
-      "Consulter les fiches validées et leurs sources. status : « en vigueur » (décidée ou implémentée, fait foi), « en réflexion » (rien n'est décidé : ne pas implémenter ; open_questions donne les questions qui la débloquent) ou « archivée » (plus en vigueur, consultable).",
+      "Consulter les fiches validées et leurs sources. status : « en vigueur » (décidée ou implémentée, fait foi), « en réflexion » (rien n'est décidé : ne pas implémenter ; open_questions donne les questions qui la débloquent) ou « archivée » (plus en vigueur, consultable). code_check : dernière vérification du code, datée (checked_at) ; revision s'il porte sur une révision antérieure dont le contenu a changé.",
     inputSchema: {
       type: "object",
       properties: {
