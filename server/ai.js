@@ -2,7 +2,7 @@
 import { threadOf } from "./comments.js";
 import { first, now, option, requireThat, rows, sql, squash, str } from "./core.js";
 import { bookQuery } from "./fiches.js";
-import { gone, heldBy, jobKind, requestJob } from "./jobs.js";
+import { gone, heldBy, jobKind, requestEach, requestJob } from "./jobs.js";
 import { sourceText } from "./sources.js";
 
 // Commentaire IA d'une carte : travail du runner (jobs, sorte review).
@@ -166,5 +166,6 @@ export const runnerTools = {
 // Routes POST de l'interface : (db, corps, env).
 export const routes = {
   "/api/ai/request": (db, b) => requestAiReview(db, str(b.id, "carte", 250)),
+  "/api/ai/batch": (db, b) => requestEach(db, b.ids, requestAiReview),
   "/api/questions/hypothesis": requestQuestionHypothesis,
 };

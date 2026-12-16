@@ -3,7 +3,7 @@
 // dans la table du domaine (déclencheurs de la migration 0019) ou avec sa
 // cible. Chaque domaine déclare sa sorte de travail (jobKind) : ce que
 // reçoit le runner et la durée de réservation.
-import { id, now, requireThat, rows, sql, str } from "./core.js";
+import { id, now, Problem, requireThat, rows, sql, str } from "./core.js";
 import { runnerSeen } from "./runner.js";
 
 // Ordre de priorité du runner.
@@ -29,6 +29,24 @@ export const requestJob = (db, kind, target, time = now()) =>
     target,
     time,
   );
+// Même demande pour plusieurs cartes (interface seulement) : chacune comme
+// seule ; une carte refusée (écartée, archivée…) est passée et nommée.
+export async function requestEach(db, ids, request) {
+  requireThat(Array.isArray(ids) && ids.length && ids.length <= 1000, "ids : liste de cartes attendue (1 000 au plus).");
+  let done = 0;
+  const skipped = [];
+  for (const raw of ids) {
+    const target = str(raw, "carte", 250);
+    try {
+      await request(db, target);
+      done++;
+    } catch (e) {
+      if (!(e instanceof Problem)) throw e;
+      skipped.push({ id: target, reason: e.message });
+    }
+  }
+  return { done, skipped };
+}
 // Travail en échec relancé.
 export const retryJob = (db, kind, target) =>
   sql(

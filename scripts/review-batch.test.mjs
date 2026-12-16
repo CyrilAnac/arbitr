@@ -47,3 +47,34 @@ test("pile tranchée d'un coup : wiki ou réflexion selon la maturité, brouillo
     ["Carte 2", "Carte 4"],
   );
 });
+
+test("pile vérifiée dans le code ou commentée par IA d'un coup : cartes refusées laissées", async (t) => {
+  const { call, state, seed } = testEnv(t);
+  const s = await seed(["approved", "pending", "pending", "rejected"]);
+  const card = (n) => s.proposals.find((c) => c.title === "Carte " + n);
+  const ids = [0, 1, 2, 3].map((n) => card(n).id);
+  const jobs = async (kind) =>
+    (await state()).jobs
+      .filter((j) => j.kind === kind)
+      .map((j) => j.target)
+      .sort();
+
+  await call("/api/checks/batch", { ids: [] }, 400);
+  await call("/api/ai/batch", { ids: "x" }, 400);
+
+  const checks = await call("/api/checks/batch", { ids });
+  assert.equal(checks.done, 3);
+  assert.deepEqual(
+    checks.skipped.map((x) => x.id),
+    [card(3).id],
+  );
+  assert.deepEqual(await jobs("check"), ids.slice(0, 3).sort());
+
+  const ai = await call("/api/ai/batch", { ids: [...ids, "inconnue"] });
+  assert.equal(ai.done, 3);
+  assert.deepEqual(
+    ai.skipped.map((x) => x.id),
+    [card(3).id, "inconnue"],
+  );
+  assert.deepEqual(await jobs("review"), ids.slice(0, 3).sort());
+});

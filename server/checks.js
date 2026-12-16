@@ -1,7 +1,7 @@
 // Vérification du code d'une carte.
 import { threadOf } from "./comments.js";
 import { first, now, option, requireThat, rows, sql, str, stringTool } from "./core.js";
-import { heldBy, jobKind, requestJob } from "./jobs.js";
+import { heldBy, jobKind, requestEach, requestJob } from "./jobs.js";
 
 export const codeStatuses = ["Pas implémenté", "Partiellement", "Déjà fait", "Écart"];
 const checkColumns = `p.id,p.title,p.body,p.category,p.maturity,p.priority,p.stakeholders,p.tags,p.scope,p.delivery,
@@ -104,4 +104,5 @@ export const tools = [
 // Routes POST de l'interface : (db, corps, env).
 export const routes = {
   "/api/checks/request": (db, b) => requestCheck(db, str(b.id, "carte", 250)),
+  "/api/checks/batch": (db, b) => requestEach(db, b.ids, requestCheck),
 };

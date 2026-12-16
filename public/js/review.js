@@ -1,7 +1,7 @@
 // Arbitrage : piles de cartes par source, carte affichée, brouillons et décision.
 import { decided } from "/shared/model.js";
 import { onAct, onAction } from "./actions.js";
-import { aiReviewInfo, codeCheckInfo } from "./agents.js";
+import { agentButton, aiReviewInfo, aiState, checkState, codeCheckInfo } from "./agents.js";
 import { $, badge, cardState, chips, count, ficheRef, h, hero, icon, isReflection, parties, propsEditor, refTag, rich, statuses, tagsOf } from "./base.js";
 import { commentThread, entryComments } from "./comments.js";
 import { api, drafts, isNew, load, main, newBadge, openDeck, sourceName, toast } from "./core.js";
@@ -158,15 +158,9 @@ export function reviewView() {
       .join("") +
     "</div>" +
     findBox("Rechercher un point") +
-    (status === "pending" && items.length > 1
-      ? '<div class="bulk-actions"><button class="button" data-bulk="rejected">' +
-        icon("close") +
-        "Tout écarter</button>" +
-        '<button class="outline" data-bulk="wiki">' +
-        icon("book") +
-        "Tout valider</button></div>"
-      : "") +
-    '</div><div class="stack-zone"><div class="stack" data-under="' +
+    "</div>" +
+    bulkSection(items) +
+    '<div class="stack-zone"><div class="stack" data-under="' +
     under +
     '">' +
     (shown
@@ -407,11 +401,72 @@ async function reviewCard(kind) {
   );
   if (kind === "ticket") poll(1500);
 }
-// Même sortie pour toutes les cartes affichées de la pile (onglet À trancher,
-// recherche comprise), brouillons compris.
+// Actions groupées : sur les cartes affichées de la pile (onglet, recherche
+// comprise). Vérification du code et commentaire IA : cartes sans résultat ni
+// demande en cours ; valider et écarter : onglet À trancher, brouillons compris.
+const noResult = (state) => state === "none" || state === "failed";
+const bulkKinds = {
+  check: {
+    label: "Tout vérifier dans le code",
+    icon: "code",
+    agent: true,
+    takes: (p) =>
+      !p.archived_at &&
+      (p.status === "pending" || (p.status === "approved" && p.maturity !== "Réflexion")) &&
+      noResult(checkState(p)),
+    done: ["vérification du code demandée", "vérifications du code demandées"],
+    left: "déjà vérifiée, en cours ou fiche en réflexion",
+    confirm: "Vérifier",
+  },
+  ai: {
+    label: "Tout commenter par IA",
+    icon: "spark",
+    agent: true,
+    takes: (p) => (p.status === "pending" || p.status === "approved") && noResult(aiState(p)),
+    done: ["commentaire IA demandé", "commentaires IA demandés"],
+    left: "déjà commentée ou en cours",
+    confirm: "Commenter",
+  },
+  rejected: {
+    label: "Tout écarter",
+    icon: "close",
+    takes: (p) => p.status === "pending",
+    confirm: "Écarter",
+  },
+  wiki: {
+    label: "Tout valider",
+    icon: "book",
+    primary: true,
+    takes: (p) => p.status === "pending",
+    confirm: "Valider",
+  },
+};
+const bulkCards = (kind) => deckItems().items.filter(bulkKinds[kind].takes);
+function bulkSection(items) {
+  if (items.length < 2) return "";
+  const buttons = Object.entries(bulkKinds)
+    .map(([kind, k]) => [kind, k, items.filter(k.takes).length])
+    .filter(([, , n]) => n)
+    .map(
+      ([kind, k, n]) =>
+        '<button class="outline" data-bulk="' +
+        kind +
+        '"' +
+        (k.agent ? agentButton() : "") +
+        ">" +
+        icon(k.icon) +
+        h(k.label) +
+        ' <span class="count">' +
+        n +
+        "</span></button>",
+    );
+  if (!buttons.length) return "";
+  return '<section class="bulk-panel" aria-label="Actions groupées"><h2>Actions groupées</h2><div class="bulk-actions">' + buttons.join("") + "</div></section>";
+}
 function bulkModal(kind) {
-  const { items } = deckItems();
-  const cards = items.map(current);
+  const k = bulkKinds[kind];
+  const cards = bulkCards(kind).map(current);
+  const left = deckItems().items.length - cards.length;
   const reflecting = cards.filter(isReflection).length,
     updates = cards.filter((x) => x.target).length;
   const lines =
@@ -421,10 +476,12 @@ function bulkModal(kind) {
           reflecting && count(reflecting, "carte rangée en réflexion", "cartes rangées en réflexion"),
           updates && count(updates, "mise à jour de fiche", "mises à jour de fiches"),
         ]
-      : [count(cards.length, "carte écartée", "cartes écartées")];
+      : kind === "rejected"
+        ? [count(cards.length, "carte écartée", "cartes écartées")]
+        : [count(cards.length, ...k.done), left && count(left, "carte laissée", "cartes laissées") + " : " + k.left];
   modal(
-    kind === "wiki" ? "Tout valider" : "Tout écarter",
-    "<ul class=\"bulk-summary\">" +
+    k.label,
+    '<ul class="bulk-summary">' +
       lines
         .filter(Boolean)
         .map((l) => "<li>" + h(l) + "</li>")
@@ -432,19 +489,21 @@ function bulkModal(kind) {
       "</ul>" +
       (search ? '<p class="meta">Recherche : « ' + h(search) + " »</p>" : "") +
       '<div class="actions"><button class="' +
-      (kind === "wiki" ? "primary" : "button") +
+      (k.primary ? "primary" : "button") +
       '" data-bulk-confirm="' +
       kind +
       '">' +
-      icon(kind === "wiki" ? "book" : "close") +
-      (kind === "wiki" ? "Valider " : "Écarter ") +
+      icon(k.icon) +
+      k.confirm +
+      " " +
       count(cards.length, "carte", "cartes").toLocaleLowerCase("fr") +
       "</button></div>",
   );
 }
+const leftNote = (r) =>
+  r.skipped.length ? " · " + count(r.skipped.length, "carte laissée", "cartes laissées") + " : " + r.skipped[0].reason : "";
 async function bulkReview(kind) {
-  const { items } = deckItems();
-  const cards = items.map((p) => {
+  const cards = bulkCards(kind).map((p) => {
     const x = current(p);
     return { ...x, stakeholders: parties(x), tags: tagsOf(x) };
   });
@@ -455,9 +514,18 @@ async function bulkReview(kind) {
   await load();
   toast(
     (kind === "wiki" ? count(r.done, "carte validée", "cartes validées") : count(r.done, "carte écartée", "cartes écartées")) +
-      (r.skipped.length ? " · " + count(r.skipped.length, "carte laissée", "cartes laissées") + " : " + r.skipped[0].reason : "") +
+      leftNote(r) +
       ".",
   );
+}
+// Vérifications du code ou commentaires IA demandés au runner.
+async function bulkRequest(kind) {
+  const ids = bulkCards(kind).map((p) => p.id);
+  const r = await api(kind === "check" ? "/api/checks/batch" : "/api/ai/batch", { ids });
+  closeModal();
+  await load();
+  toast(count(r.done, ...bulkKinds[kind].done) + leftNote(r) + ".");
+  poll(1500);
 }
 export function changeDraft(key, value) {
   drafts.set(selected, { ...drafts.get(selected), [key]: value });
@@ -486,7 +554,7 @@ onAction({
   bulkConfirm: async (d, t) => {
     setBusy(true);
     t.disabled = true;
-    await bulkReview(d.bulkConfirm);
+    await (d.bulkConfirm === "check" || d.bulkConfirm === "ai" ? bulkRequest : bulkReview)(d.bulkConfirm);
   },
   review: async (d, t) => {
     // Ticket sans destination : la destination d'abord, puis la carte sort.
