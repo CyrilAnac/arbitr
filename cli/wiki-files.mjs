@@ -259,6 +259,14 @@ function frontMatter(text) {
   }
   return { meta, rest: m[2] };
 }
+// Citation de la source : le dernier bloc de lignes « > », en fin de texte (le
+// contenu peut lui-même contenir des citations) ; -1 sans citation.
+function quoteStart(lines) {
+  let i = lines.findLastIndex((l) => l.startsWith(">"));
+  if (i < 0 || lines.slice(i + 1).some((l) => l.trim())) return -1;
+  while (i > 0 && lines[i - 1].startsWith(">")) i--;
+  return i;
+}
 export function parse(text) {
   const meta = frontMatter(text)?.meta;
   if (!meta?.arbitr) return null;
@@ -276,8 +284,8 @@ export function parse(text) {
   const lines = head.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n?([\s\S]*)$/)[1].split(/\r?\n/);
   const t = lines.findIndex((l) => l.startsWith("# "));
   const rest = lines.slice(t + 1).filter((l) => !l.startsWith(archiveLabel) && !l.startsWith(reflectionLabel));
-  const q = rest.findIndex((l) => l.startsWith(">"));
-  const sl = rest.findIndex((l) => l.startsWith(sourceLabel));
+  const q = quoteStart(rest);
+  const sl = rest.findLastIndex((l) => l.startsWith(sourceLabel));
   const bodyEnd = [q, sl].filter((i) => i >= 0).reduce((a, b) => Math.min(a, b), rest.length);
   const quoteLines = [];
   for (let i = q; q >= 0 && i < rest.length && rest[i].startsWith(">"); i++)
@@ -621,7 +629,7 @@ export function parseQuestion(text) {
   const a = rest.findIndex((l) => l.trim() === answerTitle);
   const answer = a >= 0 ? rest.slice(a + 1).join("\n").trim() : "";
   if (a >= 0) rest = rest.slice(0, a);
-  const q = rest.findIndex((l) => l.startsWith(">"));
+  const q = quoteStart(rest);
   const quote = [];
   for (let i = q; q >= 0 && i < rest.length && rest[i].startsWith(">"); i++) quote.push(rest[i].replace(/^> ?/, ""));
   if (quote.length > 1 && quote.at(-1).startsWith("— ")) quote.pop();
