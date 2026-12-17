@@ -103,7 +103,7 @@ Les questions ouvertes forment une pile par destinataire, comme les piles d’ar
 **Arbitrage** montre le backlog : une pile par source qui a encore des cartes à trancher. Dans une pile, les cartes s’empilent ; les flèches du clavier passent d’une carte à l’autre. Pour chaque carte : vérifier l’extrait, modifier si besoin le contenu et le type, régler les propriétés, puis choisir la sortie. « Enregistrer » garde un brouillon. Une pile peut se regrouper **par type** ou **par tag** en sous-piles (choix gardé dans le navigateur) : on tranche alors une sous-pile à la fois, et la suivante s’ouvre quand elle est vide. Une carte à plusieurs tags est dans la sous-pile de chacun ; celles sans tag forment « Sans tag ». Les **actions groupées**, repliées par défaut derrière le bouton du même nom, portent sur les cartes affichées de la pile (onglet, sous-pile et recherche compris), après confirmation : « Tout vérifier dans le code » et « Tout commenter par IA » demandent au runner la vérification ou le commentaire des cartes qui n’en ont pas encore (ni demande en cours) ; dans « À trancher », « Tout écarter » et « Tout valider » tranchent d’un coup les cartes, avec leurs brouillons : chacune comme si elle était tranchée seule, dans le wiki, en réflexion ou dans les évolutions selon sa maturité et son périmètre. Une carte refusée (changée entre-temps, fiche archivée, en réflexion ou évolution pour la vérification) est laissée et nommée. Les agents n’ont pas ces actions : un humain tranche. Une pile disparaît du backlog quand toutes ses cartes sont traitées ; elle reste consultable depuis Sources.
 
 - **Wiki** : la carte devient une fiche, ou une nouvelle révision d’une fiche existante (carte « Décidé » ou « Implémenté »).
-- **Wiki + ticket** : la même chose, et la création du ticket est demandée ; elle part une quinzaine de secondes plus tard, le temps de pouvoir annuler. Proposé seulement pour une carte « Décidé » incluse au périmètre.
+- **Wiki + ticket** : la même chose, et la création du ticket est demandée ; elle part une quinzaine de secondes plus tard, le temps de pouvoir annuler. Proposé seulement pour une carte « Décidé » incluse au périmètre, une fois la destination des tickets configurée.
 - **En réflexion** : à la place des deux précédentes pour une carte « Réflexion » ; la fiche rejoint les fiches en réflexion.
 - **Évolution** : à la place des deux premières pour une carte décidée ou implémentée hors du périmètre ; la fiche rejoint les évolutions.
 - **Écarter**.
@@ -124,7 +124,7 @@ Une question peut porter sur une fiche (« Fiche concernée », ou `fiche` dans 
 
 Les **évolutions** sont les fiches décidées hors du périmètre facturé : les demandes d’évolution de la plateforme. Elles ont leur page, **Évolutions**, en colonnes : « À préciser », puis un jalon par colonne (paramétrés dans Paramètres). Une fiche se déplace d’un jalon à l’autre par glisser-déposer (ou Alt+← / Alt+→), ce qui crée une révision ; « À trancher » ajoute les cartes en évolution pas encore tranchées. « Nouvelle évolution » crée une fiche directement. Dans le panneau, **« Inclure au périmètre »** la fait entrer dans le wiki, sous le même identifiant. Une évolution n’a ni ticket ni vérification du code. Dans le dépôt, elles sont dans `docs/arbitr/evolutions/`, avec la ligne « **Évolution** · jalon … : hors du périmètre facturé, ne pas implémenter. » sous le titre et un index par jalon ; l’index du wiki y renvoie. Le journal note « Évolution », « Fiche passée en évolution » et « Évolution incluse au périmètre ».
 
-Un ticket part toujours d’une fiche du wiki « Décidé » (jamais d’une évolution), et une fiche a au plus un ticket. Dans la fiche, le bloc « Ticket » montre la destination des tickets du projet, « Créer le ticket » (création par le runner, voir plus bas) et « Lier un ticket » (ticket créé à la main : copier le contenu, puis saisir l’outil, la référence et le lien). Une fois le ticket créé, la fiche garde son lien. En cas d’échec, la raison s’affiche, avec « Relancer », « Lier un ticket » ou « Annuler ».
+Un ticket part toujours d’une fiche du wiki « Décidé » (jamais d’une évolution), et une fiche a au plus un ticket. Dans la fiche, le bloc « Ticket » montre la destination des tickets du projet (ou « Copier la demande pour l’agent » si elle n’est pas configurée), « Créer le ticket » (création par le runner, voir plus bas) et « Lier un ticket » (ticket créé à la main : copier le contenu, puis saisir l’outil, la référence et le lien). Une fois le ticket créé, la fiche garde son lien. En cas d’échec, la raison s’affiche, avec « Relancer », « Copier la demande pour l’agent » (corriger la procédure), « Lier un ticket » ou « Annuler ».
 
 Le **Wiki** s’ouvre sur ses types (fonctionnalités, règles métier, décisions projet, glossaire), avec leurs effectifs ; une recherche porte sur toutes les fiches. Un type s’affiche en tableau, avec les colonnes de ses propriétés : les fiches « Décidé » et de la version en cours viennent en tête, puis par priorité. Les filtres rapides (Décidé, version en cours) restent actifs d’une visite à l’autre sur la machine ; maturité, priorité, livraison et partie prenante se filtrent aussi, et un clic sur un en-tête trie la colonne. Une ligne ouvre la fiche dans le panneau latéral, qui reste ouvert pendant qu’on parcourt le tableau (↑ / ↓ pour la fiche voisine, dans le même onglet).
 
@@ -219,31 +219,36 @@ arbitr recoupe ce que rend l’agent : une fiche, une question ou une source inc
 
 ## Transférer les tickets
 
-La destination des tickets est fixée une fois pour le projet, dans `arbitr.config.json`, et partagée par l’équipe avec le reste du dépôt :
+La destination des tickets et la procédure pour les créer sont fixées une fois pour le projet, par un agent : on lui demande « Configure la destination des tickets d’arbitr ». Il demande où créer les tickets (outil, dépôt, équipe ou projet) et les conventions de l’équipe, vérifie son accès et sait retrouver un ticket par son marqueur, puis enregistre avec `set_ticket_destination` la destination, la procédure d’export qu’il a vérifiée (comment chercher un ticket existant, comment le créer : outil ou commande, champs, labels, assignation, modèle) et les outils dont elle a besoin. arbitr l’écrit dans `arbitr.tickets.md`, à la racine du dépôt, partagé par l’équipe avec git :
 
-```json
-"tickets": {
-  "tool": "GitHub Issues",
-  "target": "acme/portail-client",
-  "instructions": "Label « métier ». Le titre commence par le module concerné."
-}
+```markdown
+---
+outil: "Linear"
+cible: "Équipe PORTAIL"
+outils_agent: ["mcp__linear"]
+---
+
+# Procédure d'export des tickets
+
+1. Chercher le marqueur avec `list_issues` (query : le marqueur)…
+2. Créer avec `create_issue` : équipe PORTAIL, label « métier »…
 ```
 
-Elle se règle depuis une fiche : au premier « Créer le ticket » (ou « Wiki + ticket »), arbitr la demande, pré-remplie avec les issues du dépôt git d’origine s’il est sur GitHub ou GitLab ; ensuite, elle s’affiche dans le bloc « Ticket » de chaque fiche, avec un bouton pour la modifier. Un agent peut aussi l’enregistrer (`set_ticket_destination`), après avoir demandé où envoyer les tickets et vérifié son accès. On peut aussi l’écrire à la main.
+Dans l’interface, la destination s’affiche dans le bloc « Ticket » de chaque fiche, et dans **Paramètres** avec sa procédure ; « Copier la demande pour l’agent » donne le texte à lui transmettre pour la configurer ou la modifier, ou pour corriger la procédure après un échec (avec l’erreur). Sans destination, ni « Créer le ticket » ni « Wiki + ticket » ne sont proposés. Le fichier se relit à chaque appel : modifié par git ou à la main, il vaut aussitôt.
 
 ### Export en un clic
 
-« Créer le ticket » met la demande en file. Le serveur arbitr local lance alors l’agent configuré (`claude -p`) dans le dépôt, avec la destination, ses consignes et le marqueur du ticket. L’agent cherche d’abord le marqueur dans la destination pour ne pas créer de doublon, puis crée le ticket. arbitr enregistre la référence et le lien. En cas d’échec, la raison s’affiche sur le ticket, avec « Relancer ».
+« Créer le ticket » met la demande en file. Le serveur arbitr local lance alors l’agent configuré (`claude -p`) dans le dépôt, avec la destination, sa procédure et le marqueur du ticket. L’agent suit la procédure : il cherche d’abord le marqueur dans la destination pour ne pas créer de doublon, puis crée le ticket. arbitr enregistre la référence et le lien. En cas d’échec, la raison s’affiche sur le ticket, avec « Relancer ».
 
 L’agent n’a accès qu’aux outils de la destination :
 
 - **GitHub Issues** : `gh issue list/view/create`, `gh search issues`, `gh label list`, avec l’authentification `gh` de la machine. arbitr relit ensuite le ticket avec `gh` pour vérifier qu’il porte le marqueur.
 - **GitLab Issues** : la même chose avec `glab`.
-- **Autre outil** : les outils listés dans `tickets.agentTools` (« Outils de l’agent » dans la destination), par exemple `["mcp__linear"]` pour un serveur MCP Linear configuré dans Claude Code, ou `["Bash(jira issue create *)", "Bash(jira issue list *)"]`. Sans eux, l’export échoue sans lancer l’agent.
+- **Autre outil** : les outils de `outils_agent` (`agent_tools` de `set_ticket_destination`), par exemple `["mcp__linear"]` pour un serveur MCP Linear configuré dans Claude Code, ou `["Bash(jira issue create *)", "Bash(jira issue list *)"]`. Sans eux, l’export échoue sans lancer l’agent. Un serveur MCP doit être configuré sur chaque machine qui lance `npx arbitr`.
 
 ### Export par l’agent
 
-Avec un agent connecté à arbitr et au connecteur de l’outil : « Crée les tickets demandés. » L’agent reprend les demandes qui ne sont pas encore traitées, réserve chaque ticket, cherche son marqueur stable (`Arbitr:ID`) dans la destination, le crée si besoin en suivant les consignes, puis enregistre la référence et le lien dans arbitr. Les réservations expirent après 15 minutes.
+Avec un agent connecté à arbitr et au connecteur de l’outil : « Crée les tickets demandés. » L’agent reprend les demandes qui ne sont pas encore traitées, réserve chaque ticket, cherche son marqueur stable (`Arbitr:ID`) dans la destination, le crée si besoin en suivant la procédure, puis enregistre la référence et le lien dans arbitr. Les réservations expirent après 15 minutes.
 
 Le ticket créé garde le contenu de la fiche au moment de sa création.
 

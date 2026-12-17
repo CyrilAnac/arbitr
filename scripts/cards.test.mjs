@@ -82,7 +82,7 @@ test("propriétés d'une carte : valeurs des paramètres, livraison si incluse, 
 });
 
 test("sortie d'une carte : wiki, wiki + ticket ou écartée ; un ticket part d'une fiche « Décidé »", async (t) => {
-  const { call, state, seed } = testEnv(t);
+  const { call, tool, state, seed } = testEnv(t);
   await seed(["pending", "pending", "pending"]);
   const cards = (await state()).proposals;
   const card = (i) => cards.find((c) => c.title === "Carte " + i);
@@ -92,7 +92,7 @@ test("sortie d'une carte : wiki, wiki + ticket ou écartée ; un ticket part d'u
   const wikiTicket = (more, expected) =>
     call("/api/review", { ...card(1), outcome: "ticket", ...more }, expected);
   assert.match((await wikiTicket({ maturity: "Décidé", scope: "Inclus" }, 409)).error, /Destination des tickets/);
-  await call("/api/tickets/destination", { tool: "GitHub Issues", target: "acme/app" });
+  await tool("set_ticket_destination", { tool: "GitHub Issues", target: "acme/app" });
   assert.match((await wikiTicket({}, 409)).error, /« Décidé »/);
   // Une évolution n'est pas facturée : pas de ticket.
   assert.match((await wikiTicket({ maturity: "Décidé", scope: "Évolution" }, 409)).error, /Évolution/);
@@ -412,7 +412,7 @@ test("propriétés selon le type ; anciens types encore acceptés", async (t) =>
   const fiche = (await state()).entries[0];
   assert.deepEqual(props(fiche), ["Fonctionnalité", "Réflexion", "P1", [], "Évolution", "À définir"]);
   // Un glossaire n'a pas de ticket (pas de maturité).
-  await call("/api/tickets/destination", { tool: "GitHub Issues", target: "acme/app" });
+  await tool("set_ticket_destination", { tool: "GitHub Issues", target: "acme/app" });
   await tool("submit_proposals", {
     source: { title: "Lexique", transcript: "Un client est une entreprise." },
     points: [point("Client", "Un client est une entreprise.", { category: "Glossaire" })],

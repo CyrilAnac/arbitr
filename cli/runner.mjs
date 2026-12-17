@@ -556,12 +556,20 @@ function exportPrompt(job, destination) {
   return `Tu exportes un ticket validé lors d'une revue de projet vers l'outil de suivi de l'équipe.
 
 Destination : ${destination.tool} — ${destination.target}
-${destination.instructions ? "Consignes de l'équipe : " + destination.instructions + "\n" : ""}
 Marqueur du ticket : ${job.marker}
-
+${
+  destination.instructions
+    ? `
+Procédure d'export de l'équipe (arbitr.tickets.md), à suivre telle quelle :
+<procedure>
+${destination.instructions}
+</procedure>
+`
+    : ""
+}
 1. Cherche dans la destination un ticket, ouvert ou fermé, dont le contenu contient exactement le marqueur. S'il existe, ne crée rien : rends status « existing » avec sa référence et son URL.
-2. Sinon, crée un seul ticket dans la destination, en respectant les consignes de l'équipe. Titre : le titre de la carte. Contenu : le texte ci-dessous, sans le modifier sur le fond ; il doit se terminer par le marqueur. Rends status « created » avec la référence (par exemple #42 ou PROJ-42) et l'URL du ticket créé.
-3. Si tu ne peux ni trouver ni créer le ticket (accès refusé, destination introuvable, outil indisponible), ne réessaie pas autrement : rends status « failed » avec reference et url vides, et explique la cause dans comment.
+2. Sinon, crée un seul ticket dans la destination, en suivant la procédure. Titre : le titre de la carte. Contenu : le texte ci-dessous, sans le modifier sur le fond ; il doit se terminer par le marqueur. Rends status « created » avec la référence (par exemple #42 ou PROJ-42) et l'URL du ticket créé.
+3. Si tu ne peux ni trouver ni créer le ticket (accès refusé, destination introuvable, outil indisponible, procédure qui ne marche plus), ne réessaie pas autrement : rends status « failed » avec reference et url vides, et explique la cause dans comment, avec la commande ou l'outil en cause.
 
 Passe le titre et le contenu directement en arguments, entre guillemets simples, sans substitution de commande, redirection ni fichier temporaire. N'utilise aucune autre destination.
 
@@ -929,7 +937,7 @@ export function startRunner({ tool, repo, agent = "claude", model, name, log }) 
         throw new Error(
           "Aucun outil connu pour créer des tickets dans « " +
             destination.tool +
-            " » : outils de l'agent à renseigner dans la destination des tickets (tickets.agentTools).",
+            " » : la destination des tickets n'a pas d'outils de l'agent (agent_tools de set_ticket_destination, outils_agent dans arbitr.tickets.md).",
         );
       const answer = await ask(exportPrompt(job, destination), {
         repo,

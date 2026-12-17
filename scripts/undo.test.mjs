@@ -92,9 +92,9 @@ test("décision annulée : carte écartée, nouvelle fiche, mise à jour ; la ca
 });
 
 test("décision annulée : ticket retenu pendant le délai d'annulation, puis plus annulable", async (t) => {
-  const { call, state, seed, runner, job, elapse } = testEnv(t);
+  const { call, tool, state, seed, runner, job, elapse } = testEnv(t);
   await seed(["pending", "pending"]);
-  await call("/api/tickets/destination", { tool: "GitHub Issues", target: "acme/app" });
+  await tool("set_ticket_destination", { tool: "GitHub Issues", target: "acme/app" });
   const [a, b] = (await state()).proposals;
   await call("/api/review", { ...a, outcome: "ticket", maturity: "Décidé", scope: "Inclus" });
   const ticket = (await state()).tickets[0];

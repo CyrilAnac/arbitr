@@ -5,7 +5,7 @@ import { agentButton, agentNote, waitLabel } from "./agents.js";
 import { $, ficheRef, h, icon, openTicket, parties } from "./base.js";
 import { commentAuthor, entryComments } from "./comments.js";
 import { api, load, toast } from "./core.js";
-import { closeModal, modal } from "./dialog.js";
+import { modal } from "./dialog.js";
 import { poll } from "./refresh.js";
 import { entryModal } from "./sheet.js";
 import { data, setBusy } from "./state.js";
@@ -42,16 +42,8 @@ export function ficheTicket(x) {
   const link =
     '<button class="outline" data-ticket-link="' + h(x.entry_id) + '">' + icon("edit") + "Lier un ticket</button>";
   const where = dest
-    ? '<span class="meta ticket-destination">' +
-      h(dest.tool) +
-      " · " +
-      h(dest.target) +
-      '<button class="button" data-destination="' +
-      h(x.entry_id) +
-      '" aria-label="Modifier la destination des tickets">' +
-      icon("edit", "mini") +
-      "</button></span>"
-    : '<span class="meta">Destination non configurée</span>';
+    ? '<span class="meta ticket-destination">' + h(dest.tool) + " · " + h(dest.target) + "</span>"
+    : '<span class="meta">Destination non configurée</span>' + requestButton("configure");
   let body;
   if (linked) {
     const label = linked.tool + " " + linked.ref;
@@ -76,6 +68,7 @@ export function ficheTicket(x) {
       ">" +
       icon("history") +
       "Relancer</button>" +
+      requestButton(t.id) +
       link +
       '<button class="button" data-ticket-remove="' +
       h(t.id) +
@@ -94,39 +87,55 @@ export function ficheTicket(x) {
     body =
       '<div class="code-check-foot">' +
       where +
-      '<button class="primary" data-ticket-create="' +
-      h(x.entry_id) +
-      '"' +
-      agentButton() +
-      ">" +
-      icon("link") +
-      "Créer le ticket</button>" +
+      (dest
+        ? '<button class="primary" data-ticket-create="' +
+          h(x.entry_id) +
+          '"' +
+          agentButton() +
+          ">" +
+          icon("link") +
+          "Créer le ticket</button>"
+        : "") +
       link +
       "</div>" +
-      agentNote();
+      (dest ? agentNote() : "");
   return '<div class="excerpt code-check ticket-zone" data-ticket-entry="' + h(x.entry_id) + '">' + head + body + "</div>";
 }
-// Destination des tickets du projet (arbitr.config.json, partagée par l'équipe).
-// then : action reprise une fois la destination enregistrée.
-let afterDestination = null;
-export function destinationModal(then = null, creating = !!then) {
-  afterDestination = then;
-  const dest = data.ticketDestination || data.ticketSuggestion || {};
-  modal(
-    "Destination des tickets",
-    '<div class="form-grid"><label class="field"><span>Outil</span><input id="dest-tool" class="full" value="' +
-      h(dest.tool) +
-      '" placeholder="GitHub Issues, Linear, Jira…"></label><label class="field"><span>Cible</span><input id="dest-target" class="full" value="' +
-      h(dest.target) +
-      '" placeholder="Dépôt, équipe ou projet"></label></div><label class="field"><span>Consignes</span><textarea id="dest-instructions" rows="2">' +
-      h(dest.instructions) +
-      '</textarea></label><label class="field"><span>Outils de l’agent (facultatif)</span><input id="dest-agent-tools" class="full" value="' +
-      h((dest.agentTools || []).join(", ")) +
-      '" placeholder="mcp__linear"></label><div class="actions"><button class="primary" data-act="save-destination">' +
-      icon("save") +
-      (creating ? "Enregistrer et créer le ticket" : "Enregistrer") +
-      "</button></div>",
+// Destination des tickets et procédure d'export (arbitr.tickets.md) : un
+// agent les enregistre (set_ticket_destination). L'interface donne la demande
+// à lui faire : configurer, modifier, ou corriger après un échec (id du ticket).
+export const requestButton = (what) =>
+  '<button class="button" data-agent-request="' + h(what) + '">' + icon("copy") + "Copier la demande pour l’agent</button>";
+function agentRequest(what) {
+  const dest = data.ticketDestination,
+    hint = data.ticketSuggestion;
+  if (what === "configure")
+    return (
+      "Configure la destination des tickets d’arbitr pour ce projet." +
+      (hint ? " Piste à confirmer : " + hint.tool + ", " + hint.target + " (" + hint.reason + ")." : "")
+    );
+  if (what === "update")
+    return "Modifie la destination des tickets d’arbitr (" + dest.tool + " · " + dest.target + ") ou sa procédure d’export : ";
+  const t = data.tickets.find((x) => x.id === what);
+  return (
+    "La création du ticket de « " + t.title + " »" + (t.ref ? " (WIKI-" + t.ref + ")" : "") +
+    " par arbitr a échoué" + (dest ? " vers " + dest.tool + " · " + dest.target : "") + " : " + t.export_error +
+    "\nTrouve la cause et corrige la destination des tickets d’arbitr ou sa procédure d’export."
   );
+}
+// Copie dans le presse-papiers, sinon texte sélectionné dans une fenêtre.
+async function copyText(text, done) {
+  if (navigator.clipboard?.writeText)
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(done);
+      return;
+    } catch {
+      /* Fenêtre ci-dessous. */
+    }
+  modal("Demande pour l’agent", '<label class="field"><textarea rows="6" readonly id="copy-text">' + h(text) + "</textarea></label>");
+  $("#copy-text").focus();
+  $("#copy-text").select();
 }
 function ticketText(x) {
   return [
@@ -209,18 +218,12 @@ onAction({
     if (entry) entryModal(entry);
     toast("Création du ticket annulée.");
   },
-  destination: async (d) => {
-    const entry = d.destination;
-    destinationModal(() => entryModal(entry), false);
+  agentRequest: async (d) => {
+    await copyText(agentRequest(d.agentRequest), "Demande copiée.");
   },
   ticketCreate: async (d) => {
-    const entry = d.ticketCreate;
-    if (!data.ticketDestination) {
-      destinationModal(() => createTicket(entry));
-      return;
-    }
     setBusy(true);
-    await createTicket(entry);
+    await createTicket(d.ticketCreate);
   },
 });
 onAct({
@@ -238,22 +241,5 @@ onAct({
     field.focus();
     field.select();
     toast("Texte sélectionné. Copie-le avec ⌘C ou Ctrl+C.");
-  },
-  "save-destination": async () => {
-    setBusy(true);
-    await api("/api/tickets/destination", {
-      tool: $("#dest-tool").value,
-      target: $("#dest-target").value,
-      instructions: $("#dest-instructions").value,
-      agent_tools: $("#dest-agent-tools")
-        .value.split(/[,\s]+/)
-        .filter(Boolean),
-    });
-    await load();
-    const then = afterDestination;
-    afterDestination = null;
-    toast("Destination enregistrée.");
-    if (then) await then();
-    else closeModal();
   },
 });

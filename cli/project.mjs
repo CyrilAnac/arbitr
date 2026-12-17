@@ -6,6 +6,9 @@ import { database } from "../server/db.js";
 import { handle, runner } from "../server/index.js";
 
 export const configFile = "arbitr.config.json";
+// Destination des tickets et procédure d'export, écrites par un agent
+// (set_ticket_destination), suivies par le runner ; partagées par git.
+export const ticketsFile = "arbitr.tickets.md";
 
 export function slug(text) {
   return (
@@ -57,6 +60,44 @@ export function suggestDestination(root) {
   return { tool: hosts[m[1]], target: m[2], reason: "dépôt git origin" };
 }
 
+// Fichier des tickets : en-tête (outil, cible, outils de l'agent), puis la
+// procédure en Markdown. null sans fichier, ou sans outil ni cible.
+export function readTickets(root) {
+  let text;
+  try {
+    text = readFileSync(join(root, ticketsFile), "utf8");
+  } catch {
+    return null;
+  }
+  const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  if (!m) return null;
+  const meta = {};
+  for (const line of m[1].split(/\r?\n/)) {
+    const i = line.indexOf(":");
+    if (i < 0) continue;
+    let v = line.slice(i + 1).trim();
+    try {
+      v = JSON.parse(v);
+    } catch {}
+    meta[line.slice(0, i).trim()] = v;
+  }
+  const tool = typeof meta.outil === "string" ? meta.outil.trim() : "",
+    target = typeof meta.cible === "string" ? meta.cible.trim() : "";
+  if (!tool || !target) return null;
+  const destination = { tool, target };
+  const tools = Array.isArray(meta.outils_agent) ? meta.outils_agent.filter((t) => typeof t === "string" && t) : [];
+  if (tools.length) destination.agentTools = tools;
+  const instructions = m[2].replace(/^\s*# Procédure d'export des tickets\s*\n/, "").trim();
+  if (instructions) destination.instructions = instructions;
+  return destination;
+}
+export function writeTickets(root, d) {
+  const lines = ["---", "outil: " + JSON.stringify(d.tool), "cible: " + JSON.stringify(d.target)];
+  if (d.agentTools?.length) lines.push("outils_agent: " + JSON.stringify(d.agentTools));
+  lines.push("---", "", "# Procédure d'export des tickets", "", d.instructions || "", "");
+  writeFileSync(join(root, ticketsFile), lines.join("\n"));
+}
+
 // Nom de la personne d'après git : nom de l'arbitre par défaut.
 function gitUser(root) {
   try {
@@ -88,12 +129,8 @@ export function openProject(root) {
   // La destination des tickets se relit à chaque appel : elle peut changer
   // par git ou à la main.
   const TICKETS = {
-    get: () => readConfig(root).tickets || null,
-    set(destination) {
-      const current = readConfig(root);
-      current.tickets = destination;
-      writeFileSync(join(root, configFile), JSON.stringify(current, null, 2) + "\n");
-    },
+    get: () => readTickets(root),
+    set: (destination) => writeTickets(root, destination),
     suggest: () => suggestDestination(root),
   };
   // Paramètres partagés du projet (parties prenantes, priorités, livraisons,

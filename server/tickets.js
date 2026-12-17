@@ -68,14 +68,17 @@ export function ticketRows(db, onlyOpen = false) {
     ...(onlyOpen ? [time, time] : []),
   );
 }
-// Destination des tickets : arbitr.config.json, lu et écrit par le CLI (env.TICKETS).
+// Destination des tickets et procédure d'export : arbitr.tickets.md, lu et
+// écrit par le CLI (env.TICKETS). Seul un agent l'enregistre, après avoir
+// vérifié son accès ; le runner suit la procédure pour chaque ticket.
 export const ticketDestination = (env) => env.TICKETS?.get() ?? null;
+export const procedureMax = 20000;
 export async function setTicketDestination(db, a, env = {}) {
   const destination = {
     tool: str(a.tool, "outil", 120),
     target: str(a.target, "cible", 500),
   };
-  if (a.instructions) destination.instructions = str(a.instructions, "consignes", 4000);
+  if (a.instructions) destination.instructions = str(a.instructions, "procédure", procedureMax);
   if (a.agent_tools !== undefined) {
     requireThat(
       Array.isArray(a.agent_tools) &&
@@ -94,7 +97,7 @@ export function requireDestination(env) {
   const hint = env.TICKETS?.suggest?.();
   throw new Problem(
     409,
-    "Destination des tickets non configurée. Demande à l'utilisateur où envoyer les tickets (outil, cible, consignes éventuelles), vérifie que tu as accès à cette destination, puis enregistre-la avec set_ticket_destination." +
+    "Destination des tickets non configurée. Demande à l'utilisateur où envoyer les tickets (outil, cible, conventions), vérifie ton accès à cette destination, puis enregistre-la avec set_ticket_destination, avec la procédure d'export que suivra arbitr pour les prochains tickets." +
       (hint
         ? " Suggestion à confirmer avec l'utilisateur : " + hint.tool + ", " + hint.target + " (" + hint.reason + ")."
         : ""),
@@ -307,18 +310,24 @@ export const tools = [
   {
     name: "set_ticket_destination",
     description:
-      "Enregistrer où envoyer les tickets du projet, après accord de l'utilisateur. La destination est partagée par toute l'équipe.",
+      "Enregistrer où et comment créer les tickets du projet, après accord de l'utilisateur et une fois ton accès vérifié. Remplace la destination et la procédure précédentes. Écrit dans arbitr.tickets.md, partagé par toute l'équipe : arbitr suit cette procédure pour chaque ticket demandé depuis l'interface, avec les seuls outils de agent_tools.",
     inputSchema: {
       type: "object",
       properties: {
         tool: { type: "string", description: "Outil de tickets, ex. GitHub Issues, Linear, Jira." },
         target: { type: "string", description: "Où créer les tickets dans cet outil : dépôt, équipe, projet ou tableau." },
-        instructions: { type: "string", description: "Conventions à respecter : labels, modèle, assignation…" },
+        instructions: {
+          type: "string",
+          description:
+            "Procédure d'export, en Markdown, suivie telle quelle par l'agent qu'arbitr lance pour chaque ticket (" +
+            procedureMax +
+            " caractères au plus) : comment chercher un ticket existant par son marqueur, comment créer le ticket (outil ou commande et arguments exacts, champs, labels, assignation, modèle de contenu), comment rendre sa référence et son URL, et les pièges rencontrés. Ce que tu as vérifié qui marche, sans valeur propre à un ticket.",
+        },
         agent_tools: {
           type: "array",
           items: { type: "string" },
           description:
-            "Pour l'export en un clic : outils que l'agent lancé par arbitr peut utiliser pour lire et créer des tickets, ex. mcp__linear ou Bash(jira issue create *). Inutile pour GitHub Issues et GitLab Issues.",
+            "Outils que l'agent lancé par arbitr peut utiliser pour suivre la procédure : outils MCP (mcp__linear ou mcp__linear__create_issue) ou commandes Bash(jira issue create *). Tous ceux dont la procédure a besoin, et rien d'autre. Inutile pour GitHub Issues et GitLab Issues (gh, glab).",
         },
       },
       required: ["tool", "target"],
@@ -351,6 +360,5 @@ export const routes = {
   "/api/tickets/create": createTicket,
   "/api/tickets/link": linkTicket,
   "/api/tickets/remove": removeTicket,
-  "/api/tickets/destination": (db, b, env) => setTicketDestination(db, b, env),
   "/api/tickets/export": (db, b, env) => requestExport(db, b, env),
 };

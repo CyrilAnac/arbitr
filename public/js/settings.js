@@ -1,11 +1,13 @@
 // Paramètres du projet.
 import { onAct, onAction } from "./actions.js";
-import { $, h, hero, icon } from "./base.js";
+import { $, h, hero, icon, rich } from "./base.js";
 import { api, load, projectName, render, toast } from "./core.js";
 import { data, setBusy } from "./state.js";
+import { requestButton } from "./tickets.js";
 
 // Paramètres : listes partagées par l'équipe (arbitr.config.json) et nom de
-// l'arbitre sur cette machine. La destination des tickets se règle depuis une fiche.
+// l'arbitre sur cette machine. Destination des tickets et procédure d'export
+// (arbitr.tickets.md) : affichées, enregistrées par un agent.
 const settingLists = [
   ["stakeholders", "Parties prenantes", "users", "Nouvelle partie prenante"],
   ["priorities", "Priorités", "flag", "Nouvelle priorité"],
@@ -64,7 +66,28 @@ export function settingsView() {
     h(data.me || "…") +
     " – date » · propre à cette machine</p></section>" +
     settingLists.map(list).join("") +
+    ticketsSetting() +
     "</div>";
+}
+function ticketsSetting() {
+  const dest = data.ticketDestination;
+  return (
+    '<section class="setting tickets-setting"><h2 class="section-title">' +
+    icon("link") +
+    "Tickets</h2>" +
+    (dest
+      ? "<p><strong>" +
+        h(dest.tool) +
+        "</strong> · " +
+        h(dest.target) +
+        "</p>" +
+        (dest.agentTools?.length ? '<p class="setting-note">Outils de l’agent : ' + dest.agentTools.map(h).join(", ") + "</p>" : "") +
+        (dest.instructions ? rich(dest.instructions, "ticket-procedure") : '<p class="setting-note">Aucune procédure d’export</p>')
+      : '<p class="setting-note">Destination non configurée</p>') +
+    '<p class="setting-note">arbitr.tickets.md · partagé par git</p>' +
+    requestButton(dest ? "update" : "configure") +
+    "</section>"
+  );
 }
 // Actions des boutons.
 onAction({

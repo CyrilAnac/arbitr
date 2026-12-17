@@ -333,7 +333,7 @@ test("archivage : la fiche reste lisible, marquée, partagée par git, puis rest
   );
 });
 
-test("la destination des tickets vit dans arbitr.config.json", async (t) => {
+test("destination et procédure des tickets : écrites par un agent dans arbitr.tickets.md, relues à chaque appel", async (t) => {
   const r = await setup(t);
   execFileSync("git", ["init", "-q"], { cwd: r.root });
   execFileSync("git", ["remote", "add", "origin", "git@github.com:acme/portail-client.git"], { cwd: r.root });
@@ -343,23 +343,42 @@ test("la destination des tickets vit dans arbitr.config.json", async (t) => {
     reason: "dépôt git origin",
   });
   await assert.rejects(r.p.tool("list_ready_tickets", {}), /acme\/portail-client/);
+  // L'interface ne règle plus la destination : seul un agent l'enregistre.
+  assert.equal((await r.p.call("/api/tickets/destination", { tool: "Linear", target: "PORTAIL" })).status, 404);
+  const procedure = "1. Chercher le marqueur : `linear issue list --search <marqueur>`.\n2. Créer avec le label « métier ».";
   await r.p.tool("set_ticket_destination", {
-    tool: "GitHub Issues",
-    target: "acme/portail-client",
-    instructions: "Label « métier ».",
+    tool: "Linear",
+    target: "Équipe PORTAIL",
+    instructions: procedure,
+    agent_tools: ["mcp__linear", "Bash(linear issue *)"],
   });
-  const config = JSON.parse(readFileSync(join(r.root, "arbitr.config.json"), "utf8"));
-  assert.equal(config.name, "Portail client");
-  assert.deepEqual(config.tickets, {
-    tool: "GitHub Issues",
-    target: "acme/portail-client",
-    instructions: "Label « métier ».",
-  });
+  const file = join(r.root, "arbitr.tickets.md");
+  assert.equal(
+    readFileSync(file, "utf8"),
+    [
+      "---",
+      'outil: "Linear"',
+      'cible: "Équipe PORTAIL"',
+      'outils_agent: ["mcp__linear","Bash(linear issue *)"]',
+      "---",
+      "",
+      "# Procédure d'export des tickets",
+      "",
+      procedure,
+      "",
+    ].join("\n"),
+  );
+  assert.equal(JSON.parse(readFileSync(join(r.root, "arbitr.config.json"), "utf8")).tickets, undefined);
+  const expected = { tool: "Linear", target: "Équipe PORTAIL", agentTools: ["mcp__linear", "Bash(linear issue *)"], instructions: procedure };
+  assert.deepEqual((await r.p.tool("list_ready_tickets", {})).destination, expected);
+  assert.deepEqual((await r.state()).ticketDestination, expected);
+  await assert.rejects(r.p.tool("set_ticket_destination", { tool: "Linear", target: "X", agent_tools: ["rm -rf"] }), /agent_tools/);
   // Modifiée à la main (ou par git) : relue immédiatement.
-  config.tickets.target = "acme/autre";
-  writeFileSync(join(r.root, "arbitr.config.json"), JSON.stringify(config));
-  assert.equal((await r.p.tool("list_ready_tickets", {})).destination.target, "acme/autre");
-  assert.equal((await r.state()).ticketDestination.target, "acme/autre");
+  writeFileSync(file, readFileSync(file, "utf8").replace("Équipe PORTAIL", "Équipe SUPPORT"));
+  assert.equal((await r.p.tool("list_ready_tickets", {})).destination.target, "Équipe SUPPORT");
+  // Sans outil ni cible : pas de destination.
+  writeFileSync(file, "# Notes\n");
+  assert.equal((await r.state()).ticketDestination, null);
 });
 
 test("export en un clic : fiche « Décidé », file, réservation, échec, relance, confirmation", async (t) => {
@@ -684,7 +703,7 @@ test("docs/arbitr est à jour dès la réponse : interface, agent (MCP) et runne
   assert.match(read("questions/qui-cloture-en-son-absence.md"), /^ref: Q-1$/m);
 
   // Runner : ticket créé, puis question ouverte par l'analyse d'une réponse.
-  await post("/api/tickets/destination", { tool: "GitHub Issues", target: "acme/portail-client" });
+  await mcp("set_ticket_destination", { tool: "GitHub Issues", target: "acme/portail-client" });
   await post("/api/tickets/create", { entry: fiche.entry_id });
   const ticket = await p.tool("claim_next_job", { operation_id: "op-t", runner: "test" });
   await p.tool("confirm_ticket_export", { id: ticket.job.id, operation_id: "op-t", tool: "GitHub Issues", reference: "#7", url: "https://github.com/acme/portail-client/issues/7" });

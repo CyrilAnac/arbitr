@@ -9,7 +9,6 @@ import { closeModal, modal } from "./dialog.js";
 import { poll } from "./refresh.js";
 import { editForm, revised } from "./sheet.js";
 import { category, data, deckId, project, search, selected, setBusy, setDeckId, setSelected, setStatus, status } from "./state.js";
-import { destinationModal } from "./tickets.js";
 
 function arbitrationScore(points) {
   const total = points.length;
@@ -419,7 +418,8 @@ const entering = {
 export function reviewFoot(x) {
   const space = spaceOf(x),
     reflecting = space === "reflection",
-    target = x.target && data.entries.find((e) => e.entry_id === x.target && e.published);
+    target = x.target && data.entries.find((e) => e.entry_id === x.target && e.published),
+    withTicket = x.maturity === decided && !!data.ticketDestination;
   const move =
     target && spaceOf(target) !== space
       ? '<p class="exit-note">' +
@@ -440,12 +440,12 @@ export function reviewFoot(x) {
       ? '<button class="primary push" data-review="wiki" aria-keyshortcuts="W">' + icon("idea") + "En réflexion</button>"
       : space === "evolution"
         ? '<button class="primary push" data-review="wiki" aria-keyshortcuts="W">' + icon("evolution") + "Évolution</button>"
-      : // Un ticket part d'une fiche « Décidé » incluse au périmètre.
-        (x.maturity === decided
+      : // Un ticket part d'une fiche « Décidé » incluse au périmètre, vers la destination du projet.
+        (withTicket
           ? '<button class="outline push" data-review="ticket" aria-keyshortcuts="T">' + icon("link") + "Wiki + ticket</button>"
           : "") +
         '<button class="primary' +
-        (x.maturity === decided ? "" : " push") +
+        (withTicket ? "" : " push") +
         '" data-review="wiki" aria-keyshortcuts="W">' +
         icon("book") +
         "Wiki</button>") +
@@ -697,11 +697,6 @@ onAction({
     await (d.bulkConfirm === "check" || d.bulkConfirm === "ai" ? bulkRequest : bulkReview)(d.bulkConfirm);
   },
   review: async (d, t) => {
-    // Ticket sans destination : la destination d'abord, puis la carte sort.
-    if (d.review === "ticket" && !data.ticketDestination) {
-      destinationModal(() => reviewCard("ticket"));
-      return;
-    }
     setBusy(true);
     t.disabled = true;
     await reviewCard(d.review);

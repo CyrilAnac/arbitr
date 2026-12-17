@@ -56,7 +56,7 @@ test("runner : réservation, renouvellement, échec, rapport et relance", async 
 });
 
 test("file des travaux : priorité par sorte, cible supprimée, ticket sans destination", async (t) => {
-  const { env, call, state, seed, runner, job, elapse } = testEnv(t);
+  const { env, call, tool, state, seed, runner, job, elapse } = testEnv(t);
   await seed(["pending", "pending"]);
   const [a, b] = (await state()).proposals;
   // Commentaire IA demandé avant la vérification : la vérification passe d'abord.
@@ -75,7 +75,7 @@ test("file des travaux : priorité par sorte, cible supprimée, ticket sans dest
   assert.equal(job("source", analysis), null);
 
   // Ticket demandé, puis destination retirée : l'export échoue sans agent.
-  await call("/api/tickets/destination", { tool: "GitHub Issues", target: "acme/app" });
+  await tool("set_ticket_destination", { tool: "GitHub Issues", target: "acme/app" });
   const fiche = (await state()).proposals.find((p) => p.id === b.id);
   await call("/api/review", { ...fiche, maturity: "Décidé", scope: "Inclus", outcome: "ticket" });
   const ticket = (await state()).tickets[0];
