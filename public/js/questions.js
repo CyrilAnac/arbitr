@@ -6,8 +6,9 @@ import { api, go, load, main, sourceName, toast } from "./core.js";
 import { closeModal, modal, warn } from "./dialog.js";
 import { poll } from "./refresh.js";
 import { excerpt, findBox, leaveCard } from "./review.js";
+import { closeSheet } from "./sheet.js";
 import { jobInFlight, jobState } from "./sources.js";
-import { data, search, setBusy, view } from "./state.js";
+import { data, search, setBusy, sheetQuestion, view } from "./state.js";
 
 // Questions ouvertes : origine (qui demande) et destinataire (pour qui), une
 // pile par destinataire pour y répondre. Une réponse clôt la question et
@@ -89,7 +90,10 @@ function questionChips(q, withTags = true) {
     "</span>"
   );
 }
+// Questions du tableau affiché, dans l'ordre (↑ / ↓ du panneau latéral).
+export let questionShown = [];
 export function questionsView() {
+  questionShown = [];
   if (questionDeck) return questionDeckView();
   const all = data.questions,
     open = all.filter((q) => q.status === "open");
@@ -165,17 +169,16 @@ function recipientDeck(to, shown) {
     '</span><span class="deck-action">Répondre</span></span></span></button>'
   );
 }
-// Liste compacte : une ligne par question ; ouverte, elle s'ouvre dans la pile
-// de son destinataire, sinon dans le panneau latéral.
+// Liste compacte : une ligne par question, ouverte dans le panneau latéral.
 function questionTable(list) {
   const open = questionTab === "open";
+  questionShown = list.map((q) => "q:" + q.id);
   return (
     '<div class="table-wrap question-table"><table class="wiki-table"><thead><tr><th class="col-ref">Id</th><th class="col-title">Question</th><th>Pour</th><th>Origine</th><th>Priorité</th><th>Tags</th><th>' +
     (open ? "État" : questionTab === "answered" ? "Réponse" : "Classée") +
     "</th></tr></thead><tbody>" +
     list
       .map((q) => {
-        const target = open ? 'data-question-deck="' + h(q.asked_to) + '" data-question="' + h(q.id) + '"' : 'data-question-sheet="' + h(q.id) + '"';
         const state = open
           ? q.proposed_source
             ? '<span class="chip proposed">' + icon("source", "mini") + "Réponse trouvée</span>"
@@ -186,11 +189,15 @@ function questionTable(list) {
             ? h(new Date(q.answered_at).toLocaleDateString("fr-FR"))
             : "";
         return (
-          "<tr><td class=\"col-ref\"><span class=\"mono\">" +
+          '<tr data-question-row="' +
+          h(q.id) +
+          '"' +
+          (q.id === sheetQuestion ? ' class="on"' : "") +
+          '><td class="col-ref"><span class="mono">' +
           h(questionRef(q)) +
-          '</span></td><td class="col-title"><button class="row-title" ' +
-          target +
-          ">" +
+          '</span></td><td class="col-title"><button class="row-title" data-question-sheet="' +
+          h(q.id) +
+          '">' +
           h(q.title) +
           '</button><span class="row-sub">' +
           plain(q.status === "answered" ? q.answer : q.body) +
@@ -247,6 +254,7 @@ function openQuestionDeck(to, first) {
     .filter((q) => q.status === "open" && q.asked_to === to && questionMatches(q))
     .sort(byQuestionPriority)
     .map((q) => q.id);
+  closeSheet();
   questionDeck = { to, ids };
   questionIndex = Math.max(0, ids.indexOf(first));
   main();

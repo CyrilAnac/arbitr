@@ -3,7 +3,7 @@ import { onAct } from "./actions.js";
 import { $, h } from "./base.js";
 import { modal } from "./dialog.js";
 import { moveCard, reorderSetting } from "./drag.js";
-import { questionDeck } from "./questions.js";
+import { questionDeck, questionShown } from "./questions.js";
 import { step } from "./review.js";
 import { closeSheet, entryModal, questionSheet } from "./sheet.js";
 import { busy, data, deckId, sheetEntry, sheetQuestion, view } from "./state.js";
@@ -170,7 +170,7 @@ document.addEventListener("keydown", (e) => {
     }
   }
 });
-// Wiki, partie prenante : une ligne du tableau ouvre sa fiche (ou sa question)
+// Wiki, questions, partie prenante : une ligne du tableau ouvre sa fiche (ou sa question)
 // dans le panneau latéral ; ↑ / ↓ passent à la ligne voisine, Échap ferme le
 // panneau.
 document.addEventListener("click", (e) => {
@@ -186,10 +186,10 @@ document.addEventListener("keydown", (e) => {
     closeSheet();
     return;
   }
-  // Lignes affichées : identifiants de fiches (wiki), « e:… » / « q:… » (partie prenante).
-  const shown = view === "wiki" ? wikiShown : view === "party" ? partyShown : null;
+  // Lignes affichées : identifiants de fiches (wiki), « e:… » / « q:… » (questions, partie prenante).
+  const shown = view === "wiki" ? wikiShown : view === "party" ? partyShown : view === "questions" ? questionShown : null;
   if (typing(e) || !shown || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
-  const at = view === "party" ? (sheetQuestion ? "q:" + sheetQuestion : "e:" + sheetEntry) : sheetEntry;
+  const at = view === "wiki" ? sheetEntry : sheetQuestion ? "q:" + sheetQuestion : "e:" + sheetEntry;
   const i = shown.indexOf(at),
     next = shown[i + (e.key === "ArrowDown" ? 1 : -1)];
   if (i < 0 || !next) return;
