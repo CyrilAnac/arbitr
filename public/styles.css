@@ -2392,6 +2392,78 @@ kbd {
 .sheet[hidden] {
   display: none;
 }
+/* Le panneau ouvert prend sa place à droite de la page, sauf sur un écran étroit. */
+@media (min-width: 1440px) {
+  body.sheet-open .workspace {
+    margin-right: 540px;
+  }
+}
+.sheet-tabs {
+  display: flex;
+  align-items: stretch;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.sheet-tab {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 190px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--line);
+}
+.sheet-tab.on {
+  background: var(--surface);
+  box-shadow: inset 0 -2px 0 var(--ink);
+}
+.sheet-tab [role="tab"] {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  padding: 10px 4px 10px 12px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.sheet-tab.on [role="tab"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+.sheet-tab .ref {
+  margin-right: 0.45em;
+}
+.tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tab-close,
+.sheet-new {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.tab-close {
+  padding: 6px 8px 6px 4px;
+}
+.sheet-new {
+  padding: 0 12px;
+  flex-shrink: 0;
+}
+.tab-close:hover,
+.sheet-new:hover {
+  color: var(--ink);
+}
 .sheet-head {
   display: flex;
   align-items: flex-start;

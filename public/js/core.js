@@ -9,9 +9,9 @@ import { partyView } from "./party.js";
 import { questionsView, setQuestionDeck } from "./questions.js";
 import { reviewView } from "./review.js";
 import { settingsView } from "./settings.js";
-import { closeSheet, showSheet } from "./sheet.js";
+import { showSheet } from "./sheet.js";
 import { sourcesView } from "./sources.js";
-import { data, epoch, project, setCategory, setData, setDeckId, setEpoch, setProject, setSearch, setSelected, setStatus, setTimer, setView, setWikiType, sheetEntry, sheetQuestion, sheetViews, timer, view } from "./state.js";
+import { data, epoch, project, restoreSheetTabs, setCategory, setData, setDeckId, setEpoch, setProject, setSearch, setSelected, setStatus, setTimer, setView, setWikiType, sheetViews, timer, view } from "./state.js";
 import { wikiView } from "./wiki.js";
 
 export function readRoute() {
@@ -84,8 +84,10 @@ export async function load() {
   const seq = setEpoch(epoch + 1);
   const d = await loadState();
   if (seq !== epoch) return;
+  const first = !data;
   setProject(d.project.id);
   setData(d);
+  if (first) restoreSheetTabs();
   render();
 }
 // action : bouton joint au message (HTML), qui laisse le message affiché plus longtemps.
@@ -96,9 +98,6 @@ export function toast(msg, action = "") {
 }
 export function go(v, sourceId = "") {
   document.body.classList.remove("side-open");
-  // Le panneau d'une fiche reste ouvert d'un type du wiki à l'autre, et entre
-  // le wiki et les fiches en réflexion.
-  if (!sheetViews.includes(v) || !sheetViews.includes(view)) closeSheet();
   setView(v);
   setDeckId(v === "review" ? sourceId : "");
   setWikiType(sheetViews.includes(v) ? sourceId : "");
@@ -110,9 +109,7 @@ export function go(v, sourceId = "") {
   render();
 }
 window.addEventListener("hashchange", () => {
-  const before = view;
   readRoute();
-  if (view !== "wiki" || before !== "wiki") closeSheet();
   setSelected("");
   setQuestionDeck(null);
   setSearch("");
@@ -235,7 +232,7 @@ export function render() {
     "Retour</button>" +
     '<button class="help-key" data-act="shortcuts" aria-label="Raccourcis clavier" aria-keyshortcuts="?">?</button></div>';
   main();
-  if (sheetEntry || sheetQuestion) showSheet();
+  showSheet();
   // Suggestions des champs de tags.
   const list = $("#known-tags") || document.body.appendChild(Object.assign(document.createElement("datalist"), { id: "known-tags" }));
   list.innerHTML = knownTags().map((t) => '<option value="' + h(t) + '">').join("");

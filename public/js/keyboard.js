@@ -5,7 +5,7 @@ import { modal, warn } from "./dialog.js";
 import { moveCard, reorderSetting } from "./drag.js";
 import { questionDeck, questionShown } from "./questions.js";
 import { canUndo, step, undoDecision } from "./review.js";
-import { closeSheet, entryModal, questionSheet } from "./sheet.js";
+import { closeTab, entryModal, newTab, questionSheet } from "./sheet.js";
 import { busy, data, deckId, setBusy, sheetEntry, sheetQuestion, view } from "./state.js";
 import { partyShown } from "./party.js";
 import { wikiShown } from "./wiki.js";
@@ -88,7 +88,16 @@ document.addEventListener("keydown", (e) => {
 });
 // Raccourcis clavier, rappelés par « ? ».
 const shortcuts = [
-  ["Partout", [[["?"], "Raccourcis clavier"], [["/"], "Recherche de la page"], [["Échap"], "Fermer la fenêtre"]]],
+  [
+    "Partout",
+    [
+      [["?"], "Raccourcis clavier"],
+      [["/"], "Recherche de la page"],
+      [["Échap"], "Fermer la fenêtre"],
+      [["Maj", "T"], "Nouvel onglet du panneau"],
+      [["Maj", "X"], "Fermer l'onglet du panneau"],
+    ],
+  ],
   [
     "Arbitrage",
     [
@@ -101,11 +110,8 @@ const shortcuts = [
     ],
   ],
   [
-    "Wiki, partie prenante · panneau ouvert",
-    [
-      [["↑", "↓"], "Ligne précédente, suivante"],
-      [["Échap"], "Fermer le panneau"],
-    ],
+    "Wiki, questions, partie prenante · panneau ouvert",
+    [[["↑", "↓"], "Ligne précédente, suivante"]],
   ],
   [
     "Vues · carte sous la souris",
@@ -180,8 +186,8 @@ document.addEventListener("keydown", (e) => {
   }
 });
 // Wiki, questions, partie prenante : une ligne du tableau ouvre sa fiche (ou sa question)
-// dans le panneau latéral ; ↑ / ↓ passent à la ligne voisine, Échap ferme le
-// panneau.
+// dans l'onglet actif du panneau latéral ; ↑ / ↓ passent à la ligne voisine.
+// Partout : Maj+T ouvre un onglet vide, Maj+X ferme l'onglet actif.
 document.addEventListener("click", (e) => {
   const row = e.target.closest?.("tr[data-entry-row], tr[data-question-row]");
   if (!row || e.target.closest("button, a, input, select")) return;
@@ -189,12 +195,14 @@ document.addEventListener("click", (e) => {
   else questionSheet(row.dataset.questionRow);
 });
 document.addEventListener("keydown", (e) => {
-  if ((!sheetEntry && !sheetQuestion) || $("#dialog").open || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-  if (e.key === "Escape") {
+  if ($("#dialog").open || e.altKey || e.ctrlKey || e.metaKey || typing(e)) return;
+  if (e.shiftKey && (e.code === "KeyT" || e.code === "KeyX")) {
     e.preventDefault();
-    closeSheet();
+    if (e.code === "KeyT") newTab();
+    else closeTab();
     return;
   }
+  if ((!sheetEntry && !sheetQuestion) || e.shiftKey) return;
   // Lignes affichées : identifiants de fiches (wiki), « e:… » / « q:… » (questions, partie prenante).
   const shown = view === "wiki" ? wikiShown : view === "party" ? partyShown : view === "questions" ? questionShown : null;
   if (typing(e) || !shown || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;

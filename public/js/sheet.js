@@ -10,7 +10,7 @@ import { changes } from "./journal.js";
 import { typing } from "./keyboard.js";
 import { ficheQuestions, questionPanel, who } from "./questions.js";
 import { excerpt } from "./review.js";
-import { data, setBusy, setSheetEntry, setSheetQuestion, sheetEntry, sheetQuestion } from "./state.js";
+import { data, setBusy, setSheetTabs, sheetActive, sheetTabs } from "./state.js";
 import { ficheTicket } from "./tickets.js";
 
 export function editForm(x) {
@@ -114,19 +114,35 @@ const archivedNote = (x) =>
   h(new Date(x.archived_at).toLocaleDateString("fr-FR")) +
   (x.archive_reason ? " · " + linked(x.archive_reason) : "") +
   "</p>";
-// Fiche du wiki : ouverte dans le panneau latéral, qui reste ouvert pendant
-// qu'on parcourt le tableau (une fenêtre ouverte par-dessus se ferme).
-export function entryModal(id) {
+// Panneau latéral en onglets : une fiche, une question, ou un onglet vide.
+// Ouvert depuis la page, un élément prend la place de l'onglet actif ; depuis
+// le panneau (fresh), il s'ouvre dans un nouvel onglet. Déjà ouvert, son
+// onglet devient actif. Seule la croix d'un onglet (ou Maj+X) le ferme.
+function openTab(tab, fresh) {
   if ($("#dialog").open) closeModal();
-  setSheetQuestion("");
-  setSheetEntry(id);
+  const tabs = [...sheetTabs];
+  let i = tabs.findIndex((t) => t.kind === tab.kind && t.id === tab.id);
+  if (i < 0) {
+    if (fresh || sheetActive < 0) tabs.splice((i = sheetActive + 1), 0, tab);
+    else tabs[(i = sheetActive)] = tab;
+  }
+  setSheetTabs(tabs, i);
   showSheet();
 }
-// Question (vue Partie prenante) : ouverte dans le même panneau.
-export function questionSheet(id) {
-  if ($("#dialog").open) closeModal();
-  setSheetEntry("");
-  setSheetQuestion(id);
+export const entryModal = (id, fresh = false) => openTab({ kind: "entry", id }, fresh);
+export const questionSheet = (id, fresh = false) => openTab({ kind: "question", id }, fresh);
+export function newTab() {
+  const tabs = [...sheetTabs];
+  tabs.splice(sheetActive + 1, 0, { kind: "empty", id: "" });
+  setSheetTabs(tabs, sheetActive + 1);
+  showSheet();
+}
+export function closeTab(i = sheetActive) {
+  if (i < 0 || i >= sheetTabs.length) return;
+  setSheetTabs(
+    sheetTabs.filter((_, k) => k !== i),
+    i < sheetActive ? sheetActive - 1 : i === sheetActive ? Math.min(i, sheetTabs.length - 2) : sheetActive,
+  );
   showSheet();
 }
 // Ligne du tableau dont le panneau est ouvert.
@@ -134,47 +150,93 @@ function markRow(selector) {
   document.querySelectorAll("tr.on:is([data-entry-row], [data-question-row])").forEach((r) => r.classList.remove("on"));
   if (selector) document.querySelector(selector)?.classList.add("on");
 }
-export function closeSheet() {
-  setSheetEntry("");
-  setSheetQuestion("");
-  const el = $("#sheet");
-  if (!el || el.hidden) return;
-  el.hidden = true;
-  el.innerHTML = "";
-  markRow("");
+const tabItem = (t) =>
+  t.kind === "entry" ? data.entries.find((r) => r.entry_id === t.id) : t.kind === "question" ? data.questions.find((q) => q.id === t.id) : null;
+function tabBar() {
+  return (
+    '<div class="sheet-tabs" role="tablist">' +
+    sheetTabs
+      .map((t, i) => {
+        const x = tabItem(t),
+          ref = t.kind === "entry" ? ficheRef(x) : t.kind === "question" ? questionRef(x) : "",
+          title = x ? x.title : "Nouvel onglet";
+        return (
+          '<div class="sheet-tab' +
+          (i === sheetActive ? " on" : "") +
+          '"><button role="tab" aria-selected="' +
+          (i === sheetActive) +
+          '" data-sheet-tab="' +
+          i +
+          '" title="' +
+          h([ref, title].filter(Boolean).join(" · ")) +
+          '">' +
+          (ref ? '<span class="ref">' + h(ref) + "</span>" : "") +
+          '<span class="tab-title">' +
+          h(title) +
+          '</span></button><button class="tab-close" aria-label="Fermer l\'onglet" data-sheet-close="' +
+          i +
+          '"' +
+          (i === sheetActive ? ' aria-keyshortcuts="Shift+X"' : "") +
+          ">" +
+          icon("close", "mini") +
+          "</button></div>"
+        );
+      })
+      .join("") +
+    '<button class="sheet-new" aria-label="Nouvel onglet" aria-keyshortcuts="Shift+T" data-act="new-tab">' +
+    icon("plus", "mini") +
+    "</button></div>"
+  );
 }
-function showQuestion() {
-  const q = data.questions.find((x) => x.id === sheetQuestion);
-  if (!q) return closeSheet();
-  const el = $("#sheet");
-  el.innerHTML =
+function questionView(q) {
+  return (
     '<div class="sheet-head"><h2>' +
     refTag(questionRef(q)) +
     h(q.title) +
-    '</h2><button class="button" aria-label="Fermer la question" data-act="close-sheet">' +
-    icon("close") +
-    '</button></div><div class="sheet-body modal-body question-sheet">' +
+    '</h2></div><div class="sheet-body modal-body question-sheet">' +
     questionPanel(q) +
-    "</div>";
-  el.hidden = false;
-  markRow('tr[data-question-row="' + CSS.escape(q.id) + '"]');
+    "</div>"
+  );
 }
 export function showSheet() {
-  if (sheetQuestion) return showQuestion();
-  const id = sheetEntry,
-    x = data.entries.find((r) => r.entry_id === id);
-  if (!x) return closeSheet();
+  const el = $("#sheet");
+  // Onglet d'un élément disparu (supprimé, retiré par git) : fermé.
+  const kept = sheetTabs.filter((t) => t.kind === "empty" || tabItem(t));
+  if (kept.length < sheetTabs.length) {
+    const active = sheetTabs[sheetActive];
+    setSheetTabs(kept, kept.includes(active) ? kept.indexOf(active) : sheetTabs.slice(0, sheetActive).filter((t) => kept.includes(t)).length);
+  }
+  document.body.classList.toggle("sheet-open", sheetTabs.length > 0);
+  if (!sheetTabs.length) {
+    el.hidden = true;
+    el.innerHTML = "";
+    markRow("");
+    return;
+  }
+  const tab = sheetTabs[sheetActive];
+  el.innerHTML =
+    tabBar() +
+    (tab.kind === "entry" ? entryView(tabItem(tab)) : tab.kind === "question" ? questionView(tabItem(tab)) : '<div class="sheet-body"></div>');
+  el.hidden = false;
+  markRow(
+    tab.kind === "entry"
+      ? 'tr[data-entry-row="' + CSS.escape(tab.id) + '"]'
+      : tab.kind === "question"
+        ? 'tr[data-question-row="' + CSS.escape(tab.id) + '"]'
+        : "",
+  );
+  if (tab.kind === "entry") loadHistory();
+}
+function entryView(x) {
+  const id = x.entry_id;
   const archived = !!x.archived_at,
     reflecting = isReflection(x),
     asked = ficheQuestions(x);
-  const el = $("#sheet");
-  el.innerHTML =
+  return (
     '<div class="sheet-head"><h2>' +
     refTag(ficheRef(x)) +
     h(x.title) +
-    '</h2><button class="button" aria-label="Fermer la fiche" data-act="close-sheet">' +
-    icon("close") +
-    '</button></div><div class="sheet-body modal-body">' +
+    '</h2></div><div class="sheet-body modal-body">' +
     badge(x.category) +
     (archived ? archivedNote(x) : "") +
     rich(x.body, "sheet-text") +
@@ -196,9 +258,7 @@ export function showSheet() {
         asked
           .map(
             (q) =>
-              '<button class="text-link" data-question-deck="' +
-              h(q.asked_to) +
-              '" data-question="' +
+              '<button class="text-link" data-question-sheet="' +
               h(q.id) +
               '">' +
               refTag(questionRef(q)) +
@@ -242,10 +302,8 @@ export function showSheet() {
         '">' +
         icon("box") +
         "Archiver</button>") +
-    "</div></div>";
-  el.hidden = false;
-  markRow('tr[data-entry-row="' + CSS.escape(id) + '"]');
-  loadHistory();
+    "</div></div>"
+  );
 }
 // Questions ouvertes d'une fiche qu'on décide ou qu'on archive : classées
 // sans suite avec elle, sauf celles qu'on décoche.
@@ -332,11 +390,19 @@ export function saveSheetTags(form) {
 }
 // Actions des boutons.
 onAction({
-  entry: async (d) => {
-    entryModal(d.entry);
+  // Depuis le panneau : dans un nouvel onglet.
+  entry: async (d, t) => {
+    entryModal(d.entry, !!t.closest("#sheet"));
   },
-  questionSheet: async (d) => {
-    questionSheet(d.questionSheet);
+  questionSheet: async (d, t) => {
+    questionSheet(d.questionSheet, !!t.closest("#sheet"));
+  },
+  sheetTab: async (d) => {
+    setSheetTabs(sheetTabs, Number(d.sheetTab));
+    showSheet();
+  },
+  sheetClose: async (d) => {
+    closeTab(Number(d.sheetClose));
   },
   revise: async (d) => {
     const x = data.entries.find((r) => r.entry_id === d.revise);
@@ -403,7 +469,6 @@ onAction({
     const x = data.entries.find((r) => r.entry_id === d.deleteFicheConfirm);
     await api("/api/wiki/delete", { entry: x.entry_id, base_rev: x.entry_rev });
     closeModal();
-    closeSheet();
     await load();
     toast((ficheRef(x) || "Fiche") + " supprimée.");
   },
@@ -419,7 +484,7 @@ onAction({
   },
 });
 onAct({
-  "close-sheet": async () => {
-    closeSheet();
+  "new-tab": async () => {
+    newTab();
   },
 });

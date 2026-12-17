@@ -6,7 +6,6 @@ import { api, go, load, main, sourceName, toast } from "./core.js";
 import { closeModal, modal, warn } from "./dialog.js";
 import { poll } from "./refresh.js";
 import { excerpt, findBox, leaveCard } from "./review.js";
-import { closeSheet } from "./sheet.js";
 import { jobInFlight, jobState } from "./sources.js";
 import { data, search, setBusy, sheetQuestion, view } from "./state.js";
 
@@ -254,7 +253,6 @@ function openQuestionDeck(to, first) {
     .filter((q) => q.status === "open" && q.asked_to === to && questionMatches(q))
     .sort(byQuestionPriority)
     .map((q) => q.id);
-  closeSheet();
   questionDeck = { to, ids };
   questionIndex = Math.max(0, ids.indexOf(first));
   main();
@@ -480,6 +478,9 @@ const settleProposedAnswer = async (d) => {
   play();
   toast(confirm ? "Réponse confirmée." : "Réponse proposée écartée.");
 };
+// Champ de réponse à côté du bouton : la même question peut être ouverte dans
+// la pile et dans le panneau latéral.
+const answerField = (t) => t.closest("#sheet, #main").querySelector("[data-answer]");
 const dropOrReopenQuestion = async (d) => {
   setBusy(true);
   const q = data.questions.find((x) => x.id === (d.questionDrop || d.questionReopen));
@@ -498,16 +499,16 @@ onAction({
   },
   proposedConfirm: settleProposedAnswer,
   proposedDiscard: settleProposedAnswer,
-  useProposed: async (d) => {
+  useProposed: async (d, t) => {
     const q = data.questions.find((x) => x.id === d.useProposed);
-    const field = $("#answer");
+    const field = answerField(t);
     field.value = q.proposed_answer;
     answerDrafts.set(q.id, field.value);
     field.focus();
   },
-  useHypothesis: async (d) => {
+  useHypothesis: async (d, t) => {
     const q = data.questions.find((x) => x.id === d.useHypothesis);
-    const field = $("#answer");
+    const field = answerField(t);
     field.value = JSON.parse(q.ai_hypothesis).answer;
     answerDrafts.set(q.id, field.value);
     field.focus();
@@ -558,10 +559,10 @@ onAction({
     closeModal();
     toast(q ? "Question modifiée." : "Question ouverte.");
   },
-  questionAnswer: async (d) => {
+  questionAnswer: async (d, t) => {
     setBusy(true);
     const q = data.questions.find((x) => x.id === d.questionAnswer);
-    const answer = $("#answer").value.trim();
+    const answer = answerField(t).value.trim();
     if (!answer) throw Error("Réponse vide.");
     const play = leaveCard();
     await api("/api/questions/answer", { id: q.id, rev: q.rev, answer });
@@ -590,7 +591,6 @@ onAction({
     const q = data.questions.find((x) => x.id === d.questionDeleteConfirm);
     await api("/api/questions/delete", { id: q.id, rev: q.rev });
     closeModal();
-    closeSheet();
     await load();
     toast(questionRef(q) + " supprimée.");
   },
