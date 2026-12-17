@@ -10,6 +10,15 @@ import { poll } from "./refresh.js";
 import { editForm, revised } from "./sheet.js";
 import { category, data, deckId, project, search, selected, setBusy, setDeckId, setSelected, setStatus, status } from "./state.js";
 
+// Cartes de l'arbitrage : à trancher, écartées par un humain, ou validées par
+// une décision. Pas les versions d'une fiche reçues par git, modifiées
+// directement ou créées dans le wiki, ni une retouche du dépôt annulée seule.
+function arbitrationCards() {
+  const decided = new Set(data.revisions.filter((r) => r.origin === "arbitrage").map((r) => r.proposal));
+  return data.proposals.filter((p) =>
+    p.status === "approved" ? decided.has(p.id) : p.status !== "rejected" || p.origin !== "repo-cancelled",
+  );
+}
 function arbitrationScore(points) {
   const total = points.length;
   const decided = points.filter(
@@ -51,7 +60,7 @@ export function matches(r) {
 }
 function deckLibrary() {
   const bySource = new Map();
-  for (const card of data.proposals) {
+  for (const card of arbitrationCards()) {
     if (!bySource.has(card.source)) bySource.set(card.source, []);
     bySource.get(card.source).push(card);
   }
@@ -82,7 +91,7 @@ function deckLibrary() {
     hero(
       "Backlog",
       count(data.proposals.filter((p) => p.status === "pending").length, "carte à trancher", "cartes à trancher"),
-      arbitrationScore(data.proposals),
+      arbitrationScore(arbitrationCards()),
     ) +
     '<div class="toolbar"><h2 class="section-title deck-heading">Piles à traiter <span class="count">' +
     backlog.length +
@@ -122,7 +131,7 @@ const partName = (k) => (grouping() === "tag" && !k ? "Sans tag" : k);
 // sous-pile ouverte : celle de la carte choisie, sinon la dernière ouverte,
 // sinon la première qui a des cartes.
 function deckItems() {
-  const cards = data.proposals.filter((p) => p.source === deckId);
+  const cards = arbitrationCards().filter((p) => p.source === deckId);
   const shown = cards.filter((p) => cardState(p) === status && matches(p));
   const mode = grouping();
   if (!mode) return { cards, items: shown, parts: [], part: null };
