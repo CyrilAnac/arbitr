@@ -12,14 +12,27 @@ const pkg = JSON.parse(readFileSync(join(here, "..", "package.json"), "utf8"));
 export const repo = (pkg.bugs?.url || "").match(/github\.com\/([^/]+\/[^/]+?)\/issues/)?.[1] || "";
 const ghEnv = { ...process.env, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" };
 
-// Version d'arbitr, et son commit quand le paquet est un dépôt git (dossier
-// d'arbitr lié). Installé par npm (même depuis GitHub), il n'en a pas : le
-// dépôt git qui l'entoure (Homebrew, projet) n'est pas le sien.
+// Version d'arbitr et son commit : celui du dossier d'arbitr lié (dépôt git),
+// sinon celui écrit dans cli/version.json par l'archive GitHub que npm installe
+// (export-subst, .gitattributes).
+// Le dépôt git qui entoure un paquet installé (Homebrew, projet) n'est pas le sien.
 let version = null;
 export function arbitrVersion() {
   if (version) return version;
-  version = pkg.version + (ownCommit(join(here, "..")) ? " · " + ownCommit(join(here, "..")) : "");
+  const dir = join(here, ".."),
+    commit = ownCommit(dir) || builtCommit(dir);
+  version = pkg.version + (commit ? " · " + commit : "");
   return version;
+}
+// Hors d'une archive, les marqueurs « $Format:…$ » restent tels quels.
+export function builtCommit(dir) {
+  try {
+    const { commit, date } = JSON.parse(readFileSync(join(dir, "cli", "version.json"), "utf8"));
+    if (commit.startsWith("$")) return "";
+    return commit + (date && !date.startsWith("$") ? " (" + date.slice(0, 10) + ")" : "");
+  } catch {
+    return "";
+  }
 }
 export function ownCommit(dir) {
   try {

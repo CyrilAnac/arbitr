@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { testEnv } from "./test-env.mjs";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ownCommit, repo } from "../cli/feedback.mjs";
+import { builtCommit, ownCommit, repo } from "../cli/feedback.mjs";
 
 const retour = {
   kind: "Bug",
@@ -83,4 +83,23 @@ test("version dans un retour : le commit d'arbitr, jamais celui d'un dépôt qui
   const installed = join(outer, "lib/node_modules/arbitr");
   mkdirSync(installed, { recursive: true });
   assert.equal(ownCommit(installed), "");
+});
+
+test("version dans un retour : commit écrit par l'archive GitHub installée par npm", () => {
+  const arbitr = new URL("..", import.meta.url).pathname;
+  // Dossier d'arbitr : marqueurs non remplacés.
+  assert.equal(builtCommit(arbitr), "");
+  assert.match(readFileSync(join(arbitr, ".gitattributes"), "utf8"), /^cli\/version\.json export-subst$/m);
+  // git archive (archive de GitHub) remplace les marqueurs.
+  const dir = mkdtempSync(join(tmpdir(), "arbitr-"));
+  mkdirSync(join(dir, "cli"));
+  const git = (...a) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
+  git("init", "-q");
+  writeFileSync(join(dir, ".gitattributes"), readFileSync(join(arbitr, ".gitattributes")));
+  writeFileSync(join(dir, "cli/version.json"), readFileSync(join(arbitr, "cli/version.json")));
+  git("add", "-A");
+  git("commit", "-qm", "x");
+  const out = mkdtempSync(join(tmpdir(), "arbitr-"));
+  execFileSync("sh", ["-c", `git -C "${dir}" archive HEAD | tar -x -C "${out}"`]);
+  assert.equal(builtCommit(out), git("log", "-1", "--format=%h (%cs)").trim());
 });
