@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { refRule } from "../server/instructions.js";
 import { render } from "./wiki-files.mjs";
 import { slug } from "./project.mjs";
 
@@ -135,7 +136,8 @@ Rends :
 - wiki : les fiches liées à la carte (au plus 5), avec relation « Confirme », « Complète », « Contredit » ou « Doublon » et une note d'une phrase, qui précise si la fiche est en réflexion ou archivée. Liste vide si rien n'est lié.
 - documents : ce que disent les documents clés sur ce point (au plus 5), avec une note d'une phrase et quote, une citation exacte et contiguë du document (300 caractères au plus ; vide si aucune). Signale en particulier ce qui est hors devis, contraire au cahier des charges ou non prévu. Liste vide si rien n'est lié.
 - recommendation : « Valider », « À préciser », « Écarter » ou « Sans avis » si les éléments manquent.
-- summary : ton avis en français, 120 mots maximum. Commence par la conclusion, puis justifie avec le wiki, les documents clés et la vérification du code s'il y en a une. Signale les contradictions, doublons, écarts de périmètre ou de livraison, une maturité qui ne correspond pas au contenu, et les questions à poser.`;
+- summary : ton avis en français, 120 mots maximum. Commence par la conclusion, puis justifie avec le wiki, les documents clés et la vérification du code s'il y en a une. Signale les contradictions, doublons, écarts de périmètre ou de livraison, une maturité qui ne correspond pas au contenu, et les questions à poser.
+${refRule}`;
 }
 
 function hypothesisPrompt(job, docs, answered) {
@@ -156,7 +158,8 @@ Rends :
 - answer : la réponse proposée, formulée comme une réponse à la question, 80 mots maximum ; vide si « Sans hypothèse ».
 - reasoning : en français, 100 mots maximum, ce sur quoi elle repose et ce qui reste à confirmer, ou, sans hypothèse, ce qui manque et qui pourrait le savoir.
 - wiki : les fiches sur lesquelles l'hypothèse s'appuie (au plus 5), avec une note d'une phrase. Liste vide si aucune.
-- documents : ce que disent les documents clés sur ce point (au plus 5), avec une note d'une phrase et quote, une citation exacte et contiguë du document (300 caractères au plus ; vide si aucune). Liste vide si rien n'est lié.`;
+- documents : ce que disent les documents clés sur ce point (au plus 5), avec une note d'une phrase et quote, une citation exacte et contiguë du document (300 caractères au plus ; vide si aucune). Liste vide si rien n'est lié.
+${refRule}`;
 }
 
 // Dossier de travail du commentaire IA : wiki publié et documents clés.
@@ -354,7 +357,8 @@ Choisis status parmi :
 - « Écart » : le code applique une règle qui contredit la carte.
 - « Indéterminé » : les éléments accessibles ne suffisent pas pour conclure.
 
-Dans comment, en français et en 120 mots maximum : une première phrase qui donne le constat, puis les éléments qui le justifient, avec les fichiers sous la forme chemin:ligne. Pour un écart, décris le comportement attendu et celui observé. Pour « Indéterminé », dis ce qui manque.`;
+Dans comment, en français et en 120 mots maximum : une première phrase qui donne le constat, puis les éléments qui le justifient, avec les fichiers sous la forme chemin:ligne. Pour un écart, décris le comportement attendu et celui observé. Pour « Indéterminé », dis ce qui manque.
+${refRule}`;
 }
 
 function ticketText(t) {

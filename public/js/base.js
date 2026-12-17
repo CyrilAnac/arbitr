@@ -1,6 +1,6 @@
 // Outils communs de l'interface : DOM, échappement, icônes, propriétés des cartes, petits composants.
 import { maturities, questionRef as questionNumber, reflection, scopes, stakeholdersOf, takes, undecided, wikiRef } from "/shared/model.js";
-import { markdown, plainText } from "/shared/markdown.js";
+import { inline, markdown, plainText } from "/shared/markdown.js";
 import { data } from "./state.js";
 
 export const $ = (s) => document.querySelector(s);
@@ -14,7 +14,32 @@ export const h = (v) =>
   );
 // Texte libre (contenu d'une carte, commentaire, question, source) : markdown
 // léger mis en forme, ou sur une ligne sans marques pour un aperçu.
-export const rich = (text, cls = "") => '<div class="md' + (cls ? " " + cls : "") + '">' + markdown(text) + "</div>";
+// Références @WIKI-<n> et @Q-<n> : un lien vers la fiche ou la question
+// chargée, ouverte dans le panneau latéral ; inconnue, elle reste du texte.
+function refLink(id) {
+  const [key, item] = id.startsWith("Q-")
+    ? ["question-sheet", data.questions.find((q) => questionNumber(q.ref) === id)]
+    : ["entry", data.entries.find((e) => wikiRef(e.ref) === id)];
+  if (!item) return null;
+  return (
+    '<button type="button" class="ref-link" data-' +
+    key +
+    '="' +
+    h(item.entry_id || item.id) +
+    '" title="' +
+    h(item.title) +
+    '">@' +
+    id +
+    "</button>"
+  );
+}
+export const rich = (text, cls = "") => '<div class="md' + (cls ? " " + cls : "") + '">' + markdown(text, 3, refLink) + "</div>";
+// Texte court d'un agent (constat, note) : ses lignes, avec code, liens et références.
+export const linked = (text) =>
+  String(text ?? "")
+    .split("\n")
+    .map((t) => inline(t, refLink))
+    .join("<br>");
 export const plain = (text) => h(plainText(text));
 const paths = {
   inbox: "M3 13 6 5h12l3 8v6H3z M3 13h5l2 3h4l2-3h5",

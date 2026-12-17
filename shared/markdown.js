@@ -3,6 +3,8 @@
 // Paragraphes (ligne vide), retours à la ligne, titres, listes, citations, séparateurs,
 // gras, italique, code, liens [texte](url) et adresses http(s) nues. Tout le
 // reste est échappé : aucun HTML du texte ne passe.
+// Références @WIKI-<n> et @Q-<n> : ref(identifiant) rend leur HTML, ou null
+// pour les laisser en texte (identifiant inconnu, document sans liens).
 
 export const escapeHtml = (v) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -18,8 +20,11 @@ const trimUrl = (url) => {
   return end ? [url.slice(0, -end.length), end] : [url, ""];
 };
 
-// Une ligne : code, liens et adresses mis de côté, puis gras et italique sur le texte échappé.
-export function inline(text) {
+// Référence citée : @ en début de mot, identifiant en majuscules.
+const refMark = /(^|[^\w@])@((?:WIKI|Q)-\d+)\b/gi;
+// Une ligne : code, liens, adresses et références mis de côté, puis gras et
+// italique sur le texte échappé.
+export function inline(text, ref) {
   const kept = [];
   const keep = (html) => "\u0000" + (kept.push(html) - 1) + "\u0000";
   let s = String(text ?? "").replace(/\u0000/g, "");
@@ -29,6 +34,11 @@ export function inline(text) {
     const [url, rest] = trimUrl(raw);
     return keep(link(url, escapeHtml(url))) + escapeHtml(rest);
   });
+  if (ref)
+    s = s.replace(refMark, (all, before, id) => {
+      const html = ref(id.toUpperCase());
+      return html ? before + keep(html) : all;
+    });
   s = escapeHtml(s)
     .replace(/\*\*(?=\S)([^*]*?\S)\*\*/g, "<strong>$1</strong>")
     .replace(/(^|[^\w])__(?=\S)(.*?\S)__(?!\w)/g, "$1<strong>$2</strong>")
@@ -41,12 +51,13 @@ const rule = /^\s*([-*_])(\s*\1){2,}\s*$/;
 const item = /^\s*(?:[-*•]|(\d+)[.)])\s+(.*)$/;
 
 // Texte complet en HTML. heading : niveau du premier titre (# → h<heading>).
-export function markdown(text, heading = 3) {
+export function markdown(text, heading = 3, ref = null) {
+  const span = (t) => inline(t, ref);
   const lines = String(text ?? "").replace(/\r\n?/g, "\n").trim().split("\n");
   const out = [];
   let para = [];
   const flush = () => {
-    if (para.length) out.push("<p>" + para.map(inline).join("<br>") + "</p>");
+    if (para.length) out.push("<p>" + para.map(span).join("<br>") + "</p>");
     para = [];
   };
   for (let i = 0; i < lines.length; i++) {
@@ -64,7 +75,7 @@ export function markdown(text, heading = 3) {
     if (title) {
       flush();
       const n = Math.min(6, heading + title[1].length - 1);
-      out.push("<h" + n + ">" + inline(title[2]) + "</h" + n + ">");
+      out.push("<h" + n + ">" + span(title[2]) + "</h" + n + ">");
       continue;
     }
     if (/^\s*>/.test(line)) {
@@ -72,7 +83,7 @@ export function markdown(text, heading = 3) {
       const quote = [];
       while (i < lines.length && /^\s*>/.test(lines[i])) quote.push(lines[i++].replace(/^\s*>\s?/, ""));
       i--;
-      out.push("<blockquote>" + markdown(quote.join("\n"), heading) + "</blockquote>");
+      out.push("<blockquote>" + markdown(quote.join("\n"), heading, ref) + "</blockquote>");
       continue;
     }
     const first = line.match(item);
@@ -92,7 +103,7 @@ export function markdown(text, heading = 3) {
       i--;
       const start = ordered && first[1] !== "1" ? ' start="' + Number(first[1]) + '"' : "";
       const tag = ordered ? "ol" : "ul";
-      out.push("<" + tag + start + ">" + items.map((x) => "<li>" + x.split("\n").map(inline).join("<br>") + "</li>").join("") + "</" + tag + ">");
+      out.push("<" + tag + start + ">" + items.map((x) => "<li>" + x.split("\n").map(span).join("<br>") + "</li>").join("") + "</" + tag + ">");
       continue;
     }
     para.push(line.trim());

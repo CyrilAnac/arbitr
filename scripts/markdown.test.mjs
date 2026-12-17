@@ -37,3 +37,16 @@ test("markdown : aucun HTML ni lien hors http(s)", () => {
 test("texte sans marques pour les aperçus", () => {
   assert.equal(plainText("**Définition** : [ACD](https://x.io)\n- un\n- `deux`"), "Définition : ACD un deux");
 });
+
+test("markdown : références @WIKI-<n> et @Q-<n>", () => {
+  const known = { "WIKI-3": "fiche 3", "Q-12": "question 12" };
+  const ref = (id) => (known[id] ? "<b>" + known[id] + "</b>" : null);
+  // Connue : lien, minuscules acceptées ; inconnue, collée à un mot ou sans résolveur : texte.
+  assert.equal(
+    markdown("Voir @WIKI-3, @q-12 et @WIKI-99.\n\n- moi@WIKI-3", 3, ref),
+    "<p>Voir <b>fiche 3</b>, <b>question 12</b> et @WIKI-99.</p><ul><li>moi@WIKI-3</li></ul>",
+  );
+  assert.equal(markdown("> **@WIKI-3**", 3, ref), "<blockquote><p><strong><b>fiche 3</b></strong></p></blockquote>");
+  assert.equal(markdown("@WIKI-3 dans `@WIKI-3`"), "<p>@WIKI-3 dans <code>@WIKI-3</code></p>");
+  assert.equal(plainText("Voir @WIKI-3"), "Voir @WIKI-3");
+});

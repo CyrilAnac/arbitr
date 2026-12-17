@@ -1,6 +1,6 @@
 // Travaux du runner vus depuis l'interface : agent, vérification du code, commentaire et hypothèse IA.
 import { onAction } from "./actions.js";
-import { $, h, icon } from "./base.js";
+import { $, h, icon, linked } from "./base.js";
 import { api, load, runState, sourceName, toast } from "./core.js";
 import { poll } from "./refresh.js";
 import { entryModal } from "./sheet.js";
@@ -38,8 +38,6 @@ export function agentStatus() {
     "</span>"
   );
 }
-const codeText = (text) =>
-  h(text).replace(/`([^`\n]+)`/g, "<code>$1</code>");
 export function checkState(card) {
   if (card.check_job) return runState(card.check_job);
   return card.code_status ? "done" : "none";
@@ -81,7 +79,7 @@ export function codeCheckInfo(card, { readOnly = false } = {}) {
     "Vérification du code" +
     (label ? '<span class="check-state ' + state + '">' + h(label) + "</span>" : "") +
     "</div>";
-  const body = card.code_status ? '<p class="agent-comment">' + codeText(card.code_comment) + "</p>" : "",
+  const body = card.code_status ? '<p class="agent-comment">' + linked(card.code_comment) + "</p>" : "",
     meta = card.code_status ? analysisMeta(card.checked_at, card.code_rev) : "",
     before = card.code_status ? previous(card.code_status, body, meta) : "";
   if (state === "done")
@@ -131,7 +129,7 @@ export function aiReviewInfo(card, { readOnly = false } = {}) {
   const r = card.ai_review ? JSON.parse(card.ai_review) : null;
   const body = r
       ? '<p class="agent-comment">' +
-        h(r.summary) +
+        linked(r.summary) +
         "</p>" +
         (r.wiki.length
           ? '<div class="ai-group"><div class="label">' +
@@ -149,7 +147,7 @@ export function aiReviewInfo(card, { readOnly = false } = {}) {
                   '">' +
                   h(w.title) +
                   "</button><p>" +
-                  h(w.note) +
+                  linked(w.note) +
                   "</p></div>",
               )
               .join("") +
@@ -192,7 +190,7 @@ function aiDocuments(list) {
             ? '<button class="text-link" data-source="' + h(group[0].id) + '">' + h(group[0].title) + "</button>"
             : "<strong>" + h(group[0].title) + "</strong>") +
           group
-            .map((d) => "<p>" + h(d.note) + "</p>" + (d.quote ? "<blockquote>« " + h(d.quote) + " »</blockquote>" : ""))
+            .map((d) => "<p>" + linked(d.note) + "</p>" + (d.quote ? "<blockquote>« " + h(d.quote) + " »</blockquote>" : ""))
             .join("") +
           "</div>",
       )
@@ -246,9 +244,9 @@ export function hypothesisInfo(q) {
   const tone = { Fondée: "done", Probable: "running" }[r.level] || "";
   return box(
     head(r.level, tone) +
-      (r.answer ? '<blockquote class="hypothesis-answer">' + h(r.answer) + "</blockquote>" : "") +
+      (r.answer ? '<blockquote class="hypothesis-answer">' + linked(r.answer) + "</blockquote>" : "") +
       '<p class="agent-comment">' +
-      h(r.reasoning) +
+      linked(r.reasoning) +
       "</p>" +
       (r.wiki.length
         ? '<div class="ai-group"><div class="label">' +
@@ -262,7 +260,7 @@ export function hypothesisInfo(q) {
                 '">' +
                 h(w.title) +
                 "</button><p>" +
-                h(w.note) +
+                linked(w.note) +
                 "</p></div>",
             )
             .join("") +
@@ -289,7 +287,7 @@ export function proposedAnswerInfo(q) {
     icon("source") +
     "Réponse trouvée dans une source</div>" +
     '<blockquote class="hypothesis-answer">' +
-    h(q.proposed_answer) +
+    linked(q.proposed_answer) +
     "</blockquote><blockquote>« " +
     h(q.proposed_quote) +
     ' »</blockquote><button class="source-link" data-source="' +

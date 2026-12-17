@@ -9,6 +9,7 @@ import "./js/drag.js";
 import "./js/events.js";
 import "./js/feedback.js";
 import "./js/journal.js";
+import "./js/mentions.js";
 import "./js/keyboard.js";
 import "./js/party.js";
 import "./js/questions.js";

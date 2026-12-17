@@ -1367,6 +1367,46 @@ pre {
   border-color: var(--ink);
   color: white;
 }
+.mention-list {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-height: 280px;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--line);
+  background: #fff;
+  box-shadow: 0 12px 40px #20202030;
+  color: var(--ink);
+  font-size: 13px;
+}
+.mention {
+  padding: 6px 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.mention.on {
+  background: var(--selected);
+}
+.mention.closed {
+  color: var(--muted);
+}
+.ref-link {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: #395474;
+  font: inherit;
+  font-family: ui-monospace, monospace;
+  font-size: 0.9em;
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
 .text-link {
   border: 0;
   padding: 0;

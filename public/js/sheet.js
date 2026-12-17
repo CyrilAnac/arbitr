@@ -2,7 +2,7 @@
 import { decided } from "/shared/model.js";
 import { onAct, onAction } from "./actions.js";
 import { aiReviewInfo, codeCheckInfo } from "./agents.js";
-import { $, badge, cats, chips, ficheRef, h, icon, isReflection, propsEditor, questionRef, readProps, refTag, rich, select, tagEditor, tagsOf } from "./base.js";
+import { $, badge, cats, chips, ficheRef, h, icon, isReflection, linked, propsEditor, questionRef, readProps, refTag, rich, select, tagEditor, tagsOf } from "./base.js";
 import { commentDrafts, commentThread, entryComments } from "./comments.js";
 import { api, load, openDeck, toast } from "./core.js";
 import { closeModal, modal, warn } from "./dialog.js";
@@ -111,7 +111,7 @@ const archivedNote = (x) =>
   icon("box", "mini") +
   "Archivée le " +
   h(new Date(x.archived_at).toLocaleDateString("fr-FR")) +
-  (x.archive_reason ? " · " + h(x.archive_reason) : "") +
+  (x.archive_reason ? " · " + linked(x.archive_reason) : "") +
   "</p>";
 // Fiche du wiki : ouverte dans le panneau latéral, qui reste ouvert pendant
 // qu'on parcourt le tableau (une fenêtre ouverte par-dessus se ferme).
