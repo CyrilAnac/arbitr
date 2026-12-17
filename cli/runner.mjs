@@ -224,8 +224,18 @@ async function writeWiki(tool, dir) {
     return name;
   };
   for (const e of await tool("read_wiki", {}))
-    writeFileSync(join(dir, "wiki", unique(slug(e.title))), render(e));
+    writeFileSync(join(dir, "wiki", unique(slug(e.title))), render(asFiche(e)));
   return unique;
+}
+// Fiche de read_wiki (format des agents) au format du fichier de la fiche :
+// commentaires et vérification du code.
+function asFiche(e) {
+  const check = e.code_check;
+  return {
+    ...e,
+    comments: e.comments.map((c, i) => ({ id: String(i), author: c.author, created: c.at, rev: c.revision, body: c.text })),
+    ...(check ? { code_status: check.status, code_comment: check.comment, checked_at: check.checked_at, code_rev: check.revision } : {}),
+  };
 }
 
 // Sources déposées dans l'interface.
