@@ -48,6 +48,8 @@ Le runner n'utilise pas le serveur MCP : il tourne dans le processus qui sert l'
 
 Exemple : « Ajoute à arbitr le compte rendu de l’atelier d’hier. » L’agent propose une carte par information utile, chacune avec une citation exacte du document et ses propriétés quand la source les indique. Les cartes arrivent dans une nouvelle pile du backlog.
 
+Pour une transcription de réunion, l’agent commence par les passages mal transcrits qui changeraient une carte (nom propre, chiffre, terme métier déformé) : il les pose en une fois, chacun avec sa lecture probable, et n’en tire pas de carte sans réponse. Il ne dépose ensuite que la partie utile de la réunion, mot pour mot : le début et la fin hors sujet (accueil, tour de table, au revoir) sont retirés, un long aparté au milieu est remplacé par « […] », et seuls les mots rectifiés sont corrigés. Un document client, un document clé ou un fichier de réponses se déposent entiers. Les passages hors sujet ne donnent ni carte ni question, avec l’agent comme avec le runner ; le runner, qui ne peut rien demander, écarte un passage douteux ou garde l’incertitude dans la carte.
+
 ## Ajouter une source depuis l’interface
 
 Dans **Sources**, « Ajouter une source » reçoit un fichier, un texte collé ou un lien. Un fichier peut aussi être glissé sur la vue. Formats acceptés : texte, Markdown, sous-titres (`.vtt`, `.srt`), Word (`.docx`) et PDF. On choisit le titre, la catégorie, et si la source est un document clé ou doit donner des cartes.
