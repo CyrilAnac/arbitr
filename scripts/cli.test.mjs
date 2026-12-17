@@ -822,6 +822,53 @@ test("historique d'une fiche lu dans git ; ticket exporté écrit dans la fiche"
   assert.equal((await r.state()).proposals.filter((x) => x.status === "pending").length, 0);
 });
 
+test("ticket lié modifié ou retiré : écrit dans la fiche, partagé par git", async (t) => {
+  const a = await setup(t);
+  await a.approve(await a.submit("Export PDF", "Export PDF des dossiers."));
+  const entry = (await a.state()).entries[0].entry_id;
+  const post = async (r, path, body, status = 200) => {
+    const res = await r.p.call(path, body);
+    assert.equal(res.status, status, JSON.stringify(await res.json()));
+  };
+  const ticket = async (r) => (await r.state()).entries[0].external_ticket;
+  // Sans ticket lié : rien à modifier ni à retirer.
+  await post(a, "/api/tickets/edit", { entry, tool: "Jira", reference: "X-1" }, 409);
+  await post(a, "/api/tickets/unlink", { entry }, 409);
+  await post(a, "/api/tickets/link", { entry, tool: "Jira", reference: "X-1" });
+  await post(a, "/api/tickets/edit", { entry, tool: "Jira", reference: "X-2", url: "javascript:alert(1)" }, 400);
+  await post(a, "/api/tickets/edit", { entry, tool: "Jira", reference: "X-2", url: "https://jira.acme.fr/browse/X-2" });
+  assert.deepEqual(
+    [JSON.parse(await ticket(a)).ref, (await a.state()).tickets.map((x) => x.external_ref)],
+    ["X-2", ["X-2"]],
+  );
+  await a.sync();
+  assert.match(a.read("export-pdf.md"), /^ticket: \{"outil":"Jira","reference":"X-2","lien":"https:\/\/jira\.acme\.fr\/browse\/X-2","date":"[^"]+"\}$/m);
+  // Un collègue reçoit la fiche avec son ticket.
+  const clone = repo();
+  cpSync(a.dir, join(clone, "docs/arbitr"), { recursive: true });
+  const b = await setup(t, clone);
+  await b.sync();
+  assert.equal(JSON.parse(await ticket(b)).ref, "X-2");
+
+  // Retiré : la fiche n'a plus de ticket, le retrait daté reste dans le fichier.
+  await post(a, "/api/tickets/unlink", { entry });
+  assert.equal(await ticket(a), null);
+  await a.sync();
+  assert.match(a.read("export-pdf.md"), /^ticket: \{"retire":true,"date":"[^"]+"\}$/m);
+  assert.equal(await a.sync(), 0);
+  // Reçu par git, le retrait l'emporte sur le ticket plus ancien.
+  cpSync(a.dir, b.dir, { recursive: true });
+  await b.sync();
+  assert.equal(await ticket(b), null);
+  assert.equal(await b.sync(), 0);
+  // Un autre ticket se lie ensuite, et l'emporte à son tour.
+  await post(b, "/api/tickets/link", { entry, tool: "Jira", reference: "X-3" });
+  await b.sync();
+  cpSync(b.dir, a.dir, { recursive: true });
+  await a.sync();
+  assert.equal(JSON.parse(await ticket(a)).ref, "X-3");
+});
+
 test("suppression : fiche archivée et question sans suite, retirées de la base et du dépôt", async (t) => {
   const a = await setup(t);
   await a.approve(await a.submit("Export PDF", "Export PDF des dossiers."));

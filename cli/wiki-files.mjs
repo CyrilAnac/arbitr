@@ -56,7 +56,8 @@ const linkText = (t) => oneLine(t).replace(/[[\]]/g, "");
 const parties = (v) => (Array.isArray(v) ? v : JSON.parse(v || "[]"));
 // Tags : liste JSON en base ; dans le fichier, la ligne n'est écrite que s'il y en a.
 const tagsOf = (v) => (Array.isArray(v) ? v : typeof v === "string" && v.startsWith("[") ? JSON.parse(v) : []);
-// Dernier ticket exporté : { tool, ref, url, at } en base, clés françaises dans le fichier.
+// Dernier ticket exporté : { tool, ref, url, at } en base, clés françaises dans
+// le fichier ; retiré de la fiche : { removed, at } (« retire » dans le fichier).
 const ticketOf = (v) => (typeof v === "string" ? JSON.parse(v) : v || null);
 const newer = (a, b) => !!a && (!b || a.at > b.at);
 
@@ -232,7 +233,8 @@ export function render(e) {
   if (e.source.id) lines.push("source_id: " + yaml(e.source.id));
   if (e.source.url) lines.push("lien: " + yaml(e.source.url));
   const t = ticketOf(e.external_ticket);
-  if (t)
+  if (t?.removed) lines.push("ticket: " + JSON.stringify({ retire: true, date: t.at }));
+  else if (t)
     lines.push("ticket: " + JSON.stringify({ outil: t.tool, reference: t.ref, lien: t.url || "", date: t.at }));
   lines.push("---", "", "# " + e.title, "");
   if (e.archived_at)
@@ -348,9 +350,12 @@ export function parse(text) {
     // Absent : fiche en vigueur.
     archived_at: meta.archivee || "",
     archive_reason: meta.archivee ? meta.motif_archivage || "" : "",
+    // Ticket retiré : { removed, at }, pour que le retrait l'emporte s'il est plus récent.
     ticket:
       meta.ticket && typeof meta.ticket === "object"
-        ? { tool: meta.ticket.outil, ref: meta.ticket.reference, url: meta.ticket.lien || "", at: meta.ticket.date }
+        ? meta.ticket.retire
+          ? { removed: true, at: meta.ticket.date }
+          : { tool: meta.ticket.outil, ref: meta.ticket.reference, url: meta.ticket.lien || "", at: meta.ticket.date }
         : null,
   };
   // Propriété sans objet pour le type (écrite à la main) : ignorée.

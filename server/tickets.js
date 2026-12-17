@@ -12,9 +12,12 @@ const ticketProposal =
   "COALESCE(CASE WHEN t.exported_at IS NOT NULL THEN t.proposal END,(SELECT e.proposal FROM entries e WHERE e.id=t.entry),t.proposal)";
 const currentProposal =
   "COALESCE((SELECT e.proposal FROM entries e WHERE e.id=ticket_exports.entry),ticket_exports.proposal)";
+// Ticket lié à la fiche (entries.external_ticket : { tool, ref, url, at }, ou
+// { removed, at } une fois retiré, pour que le retrait l'emporte entre postes).
+export const linkedTicket = (column) => `json_extract(${column},'$.ref') IS NOT NULL`;
 // Une fiche sans ticket, ni lié ni en cours d'export.
 const ticketFree = (entry) =>
-  `NOT EXISTS(SELECT 1 FROM entries WHERE id=${entry} AND external_ticket IS NOT NULL)
+  `NOT EXISTS(SELECT 1 FROM entries WHERE id=${entry} AND ${linkedTicket("external_ticket")})
   AND NOT EXISTS(SELECT 1 FROM ticket_exports WHERE entry=${entry} AND exported_at IS NULL)`;
 // fiche : propriétés de la fiche (maturity, scope). Une évolution n'est pas
 // facturée : pas de ticket tant qu'elle n'est pas incluse au périmètre.
@@ -251,6 +254,43 @@ export async function linkTicket(db, b) {
   requireThat(inserted.changes === 1, "Cette fiche a déjà un ticket ou un export en cours.", 409);
   return { entry: entry.id, tool, reference: ref, url };
 }
+// Ticket lié corrigé (outil, référence, lien), ou retiré : la fiche n'en a
+// plus, et peut en recevoir un autre. Le ticket reste dans l'outil.
+async function linkedEntry(db, b) {
+  const entry = await first(
+    db,
+    `SELECT id FROM entries WHERE id=? AND ${linkedTicket("external_ticket")}`,
+    str(b.entry, "fiche", 250),
+  );
+  requireThat(entry, "Cette fiche n'a pas de ticket lié.", 409);
+  return entry.id;
+}
+export async function editTicket(db, b) {
+  const entry = await linkedEntry(db, b);
+  const tool = str(b.tool, "outil", 160),
+    ref = str(b.reference, "référence du ticket", 400),
+    url = ticketUrl(b.url),
+    time = now();
+  await db.batch([
+    sql(db, "UPDATE entries SET external_ticket=json_object('tool',?,'ref',?,'url',?,'at',?) WHERE id=?", tool, ref, url, time, entry),
+    // Le dernier ticket de la fiche (journal) suit.
+    sql(
+      db,
+      `UPDATE ticket_exports SET external_tool=?,external_ref=?,external_url=? WHERE id=(
+      SELECT id FROM ticket_exports WHERE entry=? AND exported_at IS NOT NULL ORDER BY exported_at DESC,rowid DESC LIMIT 1)`,
+      tool,
+      ref,
+      url,
+      entry,
+    ),
+  ]);
+  return { entry, tool, reference: ref, url };
+}
+export async function unlinkTicket(db, b) {
+  const entry = await linkedEntry(db, b);
+  await sql(db, "UPDATE entries SET external_ticket=json_object('removed',json('true'),'at',?) WHERE id=?", now(), entry).run();
+  return { entry };
+}
 // Demande d'export abandonnée (en attente ou en échec) : la fiche reste sans ticket.
 export async function removeTicket(db, b) {
   const [idle, ...idleArgs] = notRunning("ticket", "ticket_exports.id", now());
@@ -359,6 +399,8 @@ export const tools = [
 export const routes = {
   "/api/tickets/create": createTicket,
   "/api/tickets/link": linkTicket,
+  "/api/tickets/edit": editTicket,
+  "/api/tickets/unlink": unlinkTicket,
   "/api/tickets/remove": removeTicket,
   "/api/tickets/export": (db, b, env) => requestExport(db, b, env),
 };

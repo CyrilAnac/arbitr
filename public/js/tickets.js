@@ -48,13 +48,21 @@ export function ficheTicket(x) {
   if (linked) {
     const label = linked.tool + " " + linked.ref;
     body =
-      '<p class="meta">' +
+      '<div class="code-check-foot"><span class="meta">' +
       (/^https?:\/\//.test(linked.url || "")
         ? '<a href="' + h(linked.url) + '" target="_blank" rel="noopener noreferrer">' + h(label) + "</a>"
         : h(label)) +
       " · " +
       h(new Date(linked.at).toLocaleDateString("fr-FR")) +
-      "</p>";
+      '</span><button class="button" data-ticket-edit="' +
+      h(x.entry_id) +
+      '">' +
+      icon("edit") +
+      'Modifier</button><button class="button" data-ticket-unlink="' +
+      h(x.entry_id) +
+      '">' +
+      icon("close") +
+      "Retirer le lien</button></div>";
   } else if (state === "failed")
     body =
       '<p class="agent-comment">' +
@@ -162,21 +170,36 @@ function ticketText(x) {
     .filter((v) => v !== "")
     .join("\n\n");
 }
-// Ticket créé à la main dans l'outil : la fiche garde son lien.
-function linkModal(entryId) {
+// Ticket créé à la main dans l'outil : la fiche garde son lien. linked : le
+// ticket déjà lié, à corriger.
+function linkModal(entryId, linked = null) {
   const x = data.entries.find((e) => e.entry_id === entryId),
     dest = data.ticketDestination || {};
   modal(
-    "Lier un ticket",
-    '<label class="field"><span>Contenu du ticket</span><textarea rows="7" readonly id="ticket-text">' +
-      h(ticketText(x)) +
-      '</textarea></label><button class="outline" data-act="copy-ticket">Copier le contenu</button><div class="form-grid"><label class="field"><span>Outil</span><input id="ticket-tool" class="full" value="' +
-      h(dest.tool) +
-      '" placeholder="Ex. Linear"></label><label class="field"><span>Référence</span><input id="ticket-ref" class="full" placeholder="Ex. PROD-42"></label></div><label class="field"><span>Lien du ticket (facultatif)</span><input class="full" id="ticket-url" type="url"></label><div class="actions"><button class="primary" data-link-save="' +
+    linked ? "Modifier le ticket" : "Lier un ticket",
+    (linked
+      ? ""
+      : '<label class="field"><span>Contenu du ticket</span><textarea rows="7" readonly id="ticket-text">' +
+        h(ticketText(x)) +
+        '</textarea></label><button class="outline" data-act="copy-ticket">Copier le contenu</button>') +
+      '<div class="form-grid"><label class="field"><span>Outil</span><input id="ticket-tool" class="full" value="' +
+      h(linked ? linked.tool : dest.tool) +
+      '" placeholder="Ex. Linear"></label><label class="field"><span>Référence</span><input id="ticket-ref" class="full" value="' +
+      h(linked?.ref) +
+      '" placeholder="Ex. PROD-42"></label></div><label class="field"><span>Lien du ticket (facultatif)</span><input class="full" id="ticket-url" type="url" value="' +
+      h(linked?.url) +
+      '"></label><div class="actions"><button class="primary" ' +
+      (linked ? "data-edit-save" : "data-link-save") +
+      '="' +
       h(entryId) +
       '">Enregistrer le lien</button></div>',
   );
 }
+const ticketFields = () => ({
+  tool: $("#ticket-tool").value,
+  reference: $("#ticket-ref").value,
+  url: $("#ticket-url").value,
+});
 async function createTicket(entry) {
   await api("/api/tickets/create", { entry });
   await load();
@@ -191,15 +214,28 @@ onAction({
   },
   linkSave: async (d) => {
     setBusy(true);
-    await api("/api/tickets/link", {
-      entry: d.linkSave,
-      tool: $("#ticket-tool").value,
-      reference: $("#ticket-ref").value,
-      url: $("#ticket-url").value,
-    });
+    await api("/api/tickets/link", { entry: d.linkSave, ...ticketFields() });
     await load();
     entryModal(d.linkSave);
     toast("Lien du ticket enregistré.");
+  },
+  ticketEdit: async (d) => {
+    const x = data.entries.find((e) => e.entry_id === d.ticketEdit);
+    linkModal(d.ticketEdit, JSON.parse(x.external_ticket));
+  },
+  editSave: async (d) => {
+    setBusy(true);
+    await api("/api/tickets/edit", { entry: d.editSave, ...ticketFields() });
+    await load();
+    entryModal(d.editSave);
+    toast("Ticket modifié.");
+  },
+  ticketUnlink: async (d) => {
+    setBusy(true);
+    await api("/api/tickets/unlink", { entry: d.ticketUnlink });
+    await load();
+    entryModal(d.ticketUnlink);
+    toast("Lien du ticket retiré.");
   },
   export: async (d) => {
     setBusy(true);

@@ -155,6 +155,8 @@ function sourceFile(f) {
 }
 function repoTicket(t) {
   requireThat(t && typeof t === "object", "Ticket incorrect.");
+  // Ticket retiré de la fiche : le retrait, daté, l'emporte s'il est plus récent.
+  if (t.removed) return JSON.stringify({ removed: true, at: str(t.at, "date du retrait", 40) });
   return JSON.stringify({
     tool: str(t.tool, "outil du ticket", 160),
     ref: str(t.ref, "référence du ticket", 400),
