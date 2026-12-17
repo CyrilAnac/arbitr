@@ -158,7 +158,8 @@ export function sourceName(id) {
   return data.sources.find((s) => s.id === id)?.title || "Source";
 }
 export const projectName = () => data.project.name;
-function nav(k) {
+// Entrée du menu ; primary : arbitrage et wiki, mis en avant.
+function nav(k, primary = false) {
   const n =
     k === "review"
       ? data.proposals.filter((x) => x.status === "pending").length
@@ -172,8 +173,9 @@ function nav(k) {
             ? freshComments().length
             : 0;
   return (
-    '<button class="nav ' +
-    (view === k ? "active" : "") +
+    '<button class="nav' +
+    (primary ? " nav-primary" : "") +
+    (view === k ? " active" : "") +
     '" data-view="' +
     k +
     '">' +
@@ -212,11 +214,15 @@ export function render() {
     h(projectName()) +
     "</b>" +
     currentDelivery() +
-    '</div></div><div class="navlabel">Espace projet</div>' +
-    ["review", "questions", "reflection", "wiki", "evolutions", "sources", "journal"].map(nav).join("") +
+    '</div></div><div class="nav-main">' +
+    nav("review", true) +
+    nav("wiki", true) +
+    '</div><div class="navlabel">En cours</div>' +
+    ["questions", "reflection", "evolutions"].map((k) => nav(k)).join("") +
     '<div class="navlabel">Vues</div>' +
-    boards.map(nav).join("") +
-    nav("party") +
+    [...boards, "party"].map((k) => nav(k)).join("") +
+    '<div class="navlabel">Projet</div>' +
+    ["sources", "journal"].map((k) => nav(k)).join("") +
     '<div class="nav-foot">' +
     nav("settings") +
     "</div>";
