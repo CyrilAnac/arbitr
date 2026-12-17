@@ -1742,77 +1742,89 @@ button.chip.tag.on {
   color: var(--muted);
 }
 
-/* Journal des modifications */
-.journal-day::first-letter {
+/* Journal des modifications : une ligne par événement, rafales repliées. */
+.journal-table .col-time {
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 13px;
+}
+.journal-table .col-act {
+  white-space: nowrap;
+}
+.journal-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.journal-table .burst-chev {
+  transition: transform 0.15s;
+}
+.journal-table tr[aria-expanded="false"] .burst-chev {
+  transform: rotate(-90deg);
+}
+.journal-table tr.burst .journal-act {
+  font-weight: 650;
+}
+.journal-table tr.burst .row-title {
+  color: var(--muted);
+}
+.journal-table tr.member td {
+  background: #fbfaf6;
+}
+.journal-table tr.member .col-act {
+  padding-left: 30px;
+}
+.journal-table tbody tr.inert,
+.journal-table tbody tr.journal-day {
+  cursor: default;
+}
+.journal-table tbody tr.journal-day:hover {
+  background: none;
+}
+.journal-table .journal-day th {
+  position: static;
+  padding: 16px 12px 6px;
+  background: var(--paper);
+  color: var(--ink);
+}
+.journal-table .journal-day:first-child th {
+  padding-top: 10px;
+}
+.journal-day th::first-letter {
   text-transform: uppercase;
 }
-.journal {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  border-left: 2px solid var(--line);
-  margin-left: 15px;
-}
-.journal li {
-  margin: 0 0 8px;
-}
-.journal-item {
-  display: flex;
-  gap: 12px;
-  width: 100%;
-  text-align: left;
-  color: inherit;
-  background: none;
-  border: 0;
-  padding: 6px 10px 6px 0;
-  margin-left: -16px;
-}
-.journal-item:not(:disabled):hover strong {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.journal-item:disabled {
-  cursor: default;
-  opacity: 0.75;
-}
 .journal-mark {
-  flex: 0 0 30px;
-  height: 30px;
-  display: grid;
+  display: inline-grid;
   place-items: center;
+  flex: 0 0 22px;
+  height: 22px;
   background: var(--surface);
   border: 1px solid var(--line);
 }
-.journal-item.wiki .journal-mark {
+.journal-row.wiki .journal-mark {
   background: var(--lime);
   border-color: #819e35;
 }
-.journal-item.ticket .journal-mark {
+.journal-row.ticket .journal-mark {
   background: #e7edf6;
 }
-.journal-item.rejected .journal-mark {
+.journal-row.rejected .journal-mark {
   background: #f2f0e7;
 }
-.journal-text {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
-  font-size: 14px;
-  line-height: 1.45;
+.journal-row.question .journal-mark {
+  background: #fff1d2;
 }
-.journal-head {
+.journal-row.comment .journal-mark {
+  background: #eef3e0;
+}
+.journal-row.fresh .journal-mark {
+  background: var(--lime);
+  border-color: #819e35;
+}
+.journal-more {
   display: flex;
-  gap: 10px;
-  align-items: baseline;
-  color: var(--muted);
-  font-size: 13px;
-}
-.journal-head b {
-  color: var(--ink);
-}
-.journal-text > span:last-child:not(.journal-head) {
-  color: var(--muted);
-  font-size: 13px;
+  justify-content: center;
+  margin: 16px 0;
 }
 
 /* Paramètres */
@@ -2156,9 +2168,6 @@ kbd {
 .tile .answer {
   border-left: 3px solid var(--line);
   padding-left: 10px;
-}
-.journal-item.question .journal-mark {
-  background: #fff1d2;
 }
 
 /* Hypothèse IA : la réponse proposée, avant son raisonnement. */
@@ -2674,16 +2683,6 @@ body.sheet-resizing {
 .comment-form textarea {
   width: 100%;
   box-sizing: border-box;
-}
-.journal-item.comment .journal-mark {
-  background: #eef3e0;
-}
-.journal-item.fresh .journal-mark {
-  background: var(--lime);
-  border-color: #819e35;
-}
-.journal-item.comment .journal-text > span:last-child {
-  white-space: pre-wrap;
 }
 .tab .new-badge {
   margin: 0 0 0 6px;

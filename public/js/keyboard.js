@@ -9,6 +9,7 @@ import { closeTab, entryModal, foldSheet, newTab, questionSheet, toggleSheet } f
 import { busy, data, deckId, setBusy, sheetEntry, sheetQuestion, view } from "./state.js";
 import { partyShown } from "./party.js";
 import { wikiShown } from "./wiki.js";
+import { journalShown } from "./journal.js";
 
 export const typing = (e) => e.target.closest?.("input, textarea, select, [contenteditable]");
 // Au clavier, comme sur un tableau Trello : les raccourcis visent la carte (ou
@@ -203,7 +204,7 @@ document.addEventListener("keydown", (e) => {
       .finally(() => setBusy(false));
   }
 });
-// Wiki, questions, partie prenante : une ligne du tableau ouvre sa fiche (ou sa question)
+// Wiki, questions, partie prenante, journal : une ligne du tableau ouvre sa fiche (ou sa question)
 // dans un nouvel onglet du panneau latéral ; ↑ / ↓ passent à la ligne voisine,
 // dans le même onglet.
 // Partout : Maj+T ouvre un onglet vide, Maj+X ferme l'onglet actif, Échap
@@ -223,9 +224,9 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if ((!sheetEntry && !sheetQuestion) || e.shiftKey) return;
-  // Lignes affichées : identifiants de fiches (wiki, réflexion), « e:… » / « q:… » (questions, partie prenante).
+  // Lignes affichées : identifiants de fiches (wiki, réflexion), « e:… » / « q:… » (questions, partie prenante, journal).
   const fiches = view === "wiki" || view === "reflection";
-  const shown = fiches ? wikiShown : view === "party" ? partyShown : view === "questions" ? questionShown : null;
+  const shown = fiches ? wikiShown : view === "party" ? partyShown : view === "questions" ? questionShown : view === "journal" ? journalShown : null;
   if (typing(e) || !shown || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
   const at = fiches ? sheetEntry : sheetQuestion ? "q:" + sheetQuestion : "e:" + sheetEntry;
   const i = shown.indexOf(at),
