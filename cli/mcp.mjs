@@ -1,26 +1,24 @@
 // Serveur MCP en stdio pour l'agent du dépôt. Rien d'autre que du JSON-RPC sur stdout.
-// Une seule instance écrit dans la base du dépôt : celle qui sert l'interface.
-// Si l'interface tourne dans un autre processus, les appels lui sont
-// transmis ; sinon ce processus la démarre et les traite lui-même.
+// Il ne démarre pas l'interface. Si elle est ouverte, les appels lui sont
+// transmis (elle seule écrit alors dans la base) ; sinon ce processus les
+// traite lui-même et tient docs/arbitr à jour.
 import { createInterface } from "node:readline";
-import { serve } from "./server.mjs";
+import { findInterface } from "./server.mjs";
+import { syncWiki } from "./wiki-files.mjs";
+
+// Appels qui ne changent rien de partagé : pas d'écriture des fichiers après.
+const quiet = new Set(["read_wiki", "list_questions", "list_sources", "read_source", "list_ready_tickets", "list_pending_code_checks", "party_document"]);
 
 export async function mcp(p) {
   const log = (...m) => console.error("arbitr ·", ...m);
-  let remote = null;
-  async function attach() {
-    try {
-      const { url, hosted } = await serve(p, log);
-      remote = hosted ? null : url;
-      log(hosted ? "Interface : " + url : "Interface déjà ouverte : " + url);
-    } catch (e) {
-      remote = null;
-      log("Interface non démarrée :", e.message);
-    }
-  }
-  let ready = attach();
-  // Réponse de l'instance qui sert l'interface, ou null si elle ne répond plus
-  // (arrêtée, ou port repris par un autre dépôt).
+  const sync = () => syncWiki(p, log).catch((e) => log("Wiki non synchronisé :", e.message));
+  // Base recréée pendant que ce processus tourne : le wiki du dépôt la remplit.
+  p.afterChange = sync;
+  // seen : dernière adresse annoncée dans le journal (undefined : aucune).
+  let remote = null,
+    seen;
+  // Réponse de l'interface, ou null si elle ne répond plus (arrêtée, ou port
+  // repris par un autre dépôt).
   async function forward(msg) {
     try {
       const res = await fetch(remote + "/mcp", {
@@ -39,20 +37,24 @@ export async function mcp(p) {
     }
   }
   async function handle(msg) {
-    await ready;
     if (remote) {
       const res = await forward(msg);
       if (res) return res;
-      log("Interface injoignable : reprise dans ce processus.");
-      ready = attach();
-      await ready;
-      if (remote) {
-        const again = await forward(msg);
-        if (again) return again;
-      }
+      remote = null;
     }
+    const found = await findInterface(p);
+    if (found !== seen) log(found ? "Interface ouverte : " + found : "Interface fermée : appels traités dans ce processus.");
+    remote = seen = found;
+    if (remote) {
+      const res = await forward(msg);
+      if (res) return res;
+      remote = null;
+    }
+    const call = msg.method === "tools/call";
+    // Le dossier a pu changer depuis (git, à la main, autre poste) : relu avant.
+    if (call) await sync();
     const res = await p.call("/mcp", msg);
-    if (msg.method === "tools/call") await p.afterChange?.();
+    if (call && !quiet.has(msg.params?.name)) await sync();
     return res;
   }
   const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\n");

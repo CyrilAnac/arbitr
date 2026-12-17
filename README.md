@@ -9,29 +9,36 @@ Prérequis :
 - Node.js 22.13+ ;
 - [Claude Code](https://claude.com/claude-code), installé et connecté sur la machine qui lance `npx arbitr`, pour les travaux lancés depuis l’interface : vérification du code, commentaire IA et correction proposée d’une carte, hypothèse IA d’une question, transcription d’un PDF, lecture d’un lien et cartes proposées pour une source déposée, export de ticket en un clic. Le reste d’arbitr (arbitrage, wiki, serveur MCP) fonctionne sans.
 
+arbitr n’est pas publié sur npm : il s’installe depuis GitHub, dans le projet ou sur la machine.
+
 ```
-npm install --save-dev arbitr   # prototype : npm install --save-dev ../arbitr
-npx arbitr init
+npm install --save-dev github:CyrilAnac/arbitr   # dans un projet JavaScript, puis npx arbitr …
+npm install -g github:CyrilAnac/arbitr           # sur la machine, puis arbitr … (projet dans un autre langage)
+npx arbitr init                                  # ou arbitr init
 ```
+
+Pour une équipe, viser un commit ou un tag (`github:CyrilAnac/arbitr#<commit>`) donne la même version à tous. Mettre à jour : relancer la même commande, puis relancer l’interface et les sessions des agents (un processus garde le code avec lequel il a démarré).
 
 `init` crée :
 
 - `arbitr.config.json` : nom du projet, dossier du wiki, port et agent ;
 - `.arbitr/` : la base locale, ajoutée au `.gitignore` ;
 - `docs/arbitr/` : le wiki publié ;
-- l’entrée `arbitr` dans `.mcp.json` ;
+- l’entrée `arbitr` dans `.mcp.json` (`npx arbitr mcp` si arbitr est dans les dépendances du projet, sinon `arbitr mcp`) ; à versionner pour que l’agent de chaque développeur ait les outils d’arbitr ;
 - une section dans `AGENTS.md` ou `CLAUDE.md` (qui importe alors `AGENTS.md`).
 
 La commande ne remplace aucun contenu existant et peut être relancée. Un projet qui n’est pas en JavaScript n’a besoin que de Node.js.
 
+Lire le wiki ne demande pas arbitr : `docs/arbitr/` est du Markdown versionné, lisible dans le dépôt et par les agents. arbitr sert à arbitrer : chaque poste a sa propre base (`.arbitr/`), et ce qu’il valide arrive aux autres par git.
+
 ## Lancer arbitr
 
 - `npx arbitr` ouvre l’interface (`--no-open` pour ne pas lancer le navigateur).
-- `npx arbitr mcp` est le serveur MCP de l’agent. Un agent qui lit `.mcp.json`, comme Claude Code, le démarre à l’ouverture du projet, et l’interface démarre avec lui.
+- `npx arbitr mcp` est le serveur MCP de l’agent. Un agent qui lit `.mcp.json`, comme Claude Code, le démarre à l’ouverture du projet ; il ne démarre pas l’interface.
 
 Le serveur local lance aussi le runner, qui exécute les travaux demandés depuis l’interface avec l’agent configuré. Au démarrage, il vérifie que la commande répond (`claude --version`). Sinon, l’en-tête de l’interface indique « Agent indisponible » avec la raison, les actions qui dépendent de l’agent sont désactivées, et le runner refait le test toutes les 30 secondes. Une connexion manquante (`claude` installé mais pas connecté) ne se voit qu’au premier travail, dont l’échec affiche la réponse de l’agent.
 
-Une seule interface tourne par dépôt : un second lancement réutilise la première. Seul le processus qui sert l’interface écrit dans la base : si elle est déjà ouverte, `npx arbitr mcp` lui transmet les appels de l’agent, et reprend la main si elle s’arrête. Si `.arbitr/` est supprimé ou recréé pendant que l’interface tourne, elle rouvre la base et relit le wiki depuis `docs/arbitr/`. Le port vient de la configuration (4173 par défaut) ; s’il est pris par autre chose, arbitr prend le suivant.
+Une seule interface tourne par dépôt : un second lancement réutilise la première. Si l’interface est ouverte, `npx arbitr mcp` lui transmet les appels de l’agent ; sinon il les traite lui-même et relit `docs/arbitr/` avant chaque appel. Sans interface, le runner ne tourne pas : les travaux demandés attendent son ouverture. Si `.arbitr/` est supprimé ou recréé pendant que l’interface tourne, elle rouvre la base et relit le wiki depuis `docs/arbitr/`. Le port vient de la configuration (4173 par défaut) ; s’il est pris par autre chose, arbitr prend le suivant.
 
 ## Travailler avec l’agent
 

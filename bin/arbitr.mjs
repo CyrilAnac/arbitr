@@ -2,7 +2,7 @@
 // arbitr : arbitrage des décisions d'un projet, à côté de son code.
 //   arbitr init        installe arbitr dans le dépôt courant
 //   arbitr             ouvre l'interface (--no-open pour ne pas lancer le navigateur)
-//   arbitr mcp         serveur MCP pour les agents (démarre aussi l'interface)
+//   arbitr mcp         serveur MCP pour les agents (passe par l'interface si elle est ouverte)
 import { spawn } from "node:child_process";
 import { findRoot, openProject } from "../cli/project.mjs";
 
@@ -29,7 +29,7 @@ const usage = `arbitr : arbitrage des décisions d'un projet, à côté de son c
   npx arbitr init        installe arbitr dans le dépôt courant
   npx arbitr             ouvre l'interface
   npx arbitr --no-open   démarre l'interface sans ouvrir le navigateur
-  npx arbitr mcp         serveur MCP pour les agents (démarre aussi l'interface)
+  npx arbitr mcp         serveur MCP pour les agents
   npx arbitr --help      affiche cette aide`;
 
 if (["--help", "-h", "help"].includes(command)) {

@@ -8,15 +8,28 @@ import { handleLocalRequest } from "./local-http.mjs";
 import { startRunner } from "./runner.mjs";
 import { syncWiki } from "./wiki-files.mjs";
 
+// Dépôt servi sur ce port : sa racine, "" pour autre chose, null si le port est libre.
 async function whoIsListening(port) {
   try {
     const res = await fetch(`http://127.0.0.1:${port}/__arbitr`, {
       signal: AbortSignal.timeout(1500),
     });
     return res.ok ? (await res.json()).root : "";
-  } catch {
-    return "";
+  } catch (e) {
+    return e.cause?.code === "ECONNREFUSED" ? null : "";
   }
+}
+
+// Adresse de l'interface ouverte pour ce dépôt, ou null. L'interface prend
+// le premier port libre à partir de celui de la configuration : on s'arrête
+// au premier port libre.
+export async function findInterface(p) {
+  for (let port = Number(p.config.port); port < Number(p.config.port) + 20; port++) {
+    const root = await whoIsListening(port);
+    if (root === null) return null;
+    if (root === p.root) return `http://127.0.0.1:${port}`;
+  }
+  return null;
 }
 
 function listen(server, port) {

@@ -55,16 +55,19 @@ async function setup(t, root = repo()) {
 
 test("init installe arbitr dans un dépôt sans écraser l'existant", async () => {
   const root = repo();
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "@acme/portail-client", devDependencies: { arbitr: "file:../arbitr" } }));
   writeFileSync(join(root, "CLAUDE.md"), "Consignes existantes.\n");
   await init(root, () => {});
   await init(root, () => {});
   const config = JSON.parse(readFileSync(join(root, "arbitr.config.json"), "utf8"));
   assert.equal(config.name, "Portail client");
   assert.equal(readFileSync(join(root, ".gitignore"), "utf8"), ".arbitr/\n");
-  assert.deepEqual(
-    JSON.parse(readFileSync(join(root, ".mcp.json"), "utf8")).mcpServers.arbitr.args,
-    ["arbitr", "mcp"],
-  );
+  const server = (dir) => JSON.parse(readFileSync(join(dir, ".mcp.json"), "utf8")).mcpServers.arbitr;
+  assert.deepEqual(server(root), { command: "npx", args: ["arbitr", "mcp"] });
+  // Sans arbitr dans les dépendances (projet qui n'est pas en JavaScript) : la commande installée.
+  const other = mkdtempSync(join(tmpdir(), "arbitr-"));
+  await init(other, () => {});
+  assert.deepEqual(server(other), { command: "arbitr", args: ["mcp"] });
   const claude = readFileSync(join(root, "CLAUDE.md"), "utf8");
   assert.equal(claude.match(/^## arbitr$/gm).length, 1);
   assert.ok(claude.startsWith("Consignes existantes."));
@@ -660,7 +663,43 @@ test("arbitr mcp transmet ses appels à l'interface déjà ouverte", async (t) =
   const state = await (await fetch("http://127.0.0.1:" + port + "/api/state")).json();
   assert.deepEqual(state.proposals.map((x) => x.title), ["Clôture"]);
   assert.ok(existsSync(join(root, ".arbitr", "arbitr.sqlite")));
-  assert.match(logs, /Interface déjà ouverte/);
+  assert.match(logs, /Interface ouverte : http:\/\/127\.0\.0\.1:/);
+});
+
+test("serveur MCP sans interface : appels traités dans son processus, sans démarrer l'interface", async (t) => {
+  const { spawn } = await import("node:child_process");
+  const { once } = await import("node:events");
+  const root = repo();
+  await init(root, () => {});
+  const port = 5800 + Math.floor(Math.random() * 500);
+  const config = JSON.parse(readFileSync(join(root, "arbitr.config.json"), "utf8"));
+  writeFileSync(join(root, "arbitr.config.json"), JSON.stringify({ ...config, port, agent: "aucun", stakeholders: ["Client"] }));
+  const bin = new URL("../bin/arbitr.mjs", import.meta.url).pathname;
+  const agent = spawn(process.execPath, [bin, "mcp"], { cwd: root, stdio: ["pipe", "pipe", "pipe"] });
+  t.after(() => agent.kill());
+  let replies = "",
+    logs = "";
+  agent.stdout.on("data", (d) => (replies += d));
+  agent.stderr.on("data", (d) => (logs += d));
+  const ask = async (id, name, args) => {
+    agent.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } }) + "\n");
+    while (!replies.includes('"id":' + id + ",")) await once(agent.stdout, "data");
+    const out = JSON.parse(replies.split("\n").find((l) => l.includes('"id":' + id + ",")));
+    assert.ok(!out.result.isError, JSON.stringify(out));
+    return JSON.parse(out.result.content[0].text);
+  };
+  await ask(1, "open_questions", { questions: [{ question: "Qui clôture en son absence ?", context: "Absences.", asked_to: "Client" }] });
+  // docs/arbitr est écrit avant la réponse.
+  assert.match(readFileSync(join(root, "docs/arbitr/questions/README.md"), "utf8"), /Qui clôture en son absence/);
+  // Personne n'écoute sur le port de l'interface.
+  await assert.rejects(fetch("http://127.0.0.1:" + port + "/__arbitr"));
+  assert.match(logs, /Interface fermée/);
+  // Un fichier reçu par git est lu avant l'appel suivant.
+  const [file] = readdirSync(join(root, "docs/arbitr/questions")).filter((f) => f !== "README.md");
+  const path = join(root, "docs/arbitr/questions", file);
+  writeFileSync(path, readFileSync(path, "utf8").replace("Qui clôture en son absence ?", "Qui clôture pendant les congés ?"));
+  const questions = await ask(2, "list_questions", {});
+  assert.deepEqual(questions.map((q) => q.question), ["Qui clôture pendant les congés ?"]);
 });
 
 test("docs/arbitr est à jour dès la réponse : interface, agent (MCP) et runner", async (t) => {

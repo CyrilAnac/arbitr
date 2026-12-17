@@ -11,6 +11,15 @@ const agentNote = (wiki) => `
 Les décisions validées du projet sont publiées par arbitr dans \`${wiki}/\`, une fiche par décision, avec la citation de la réunion ou du document d'origine. Consulte-les avant d'implémenter une règle métier. Ces fichiers sont générés : pour proposer une décision ou une modification, passe par le serveur MCP \`arbitr\`. Une remarque, une suggestion ou un problème sur arbitr lui-même se remonte à son développeur avec \`report_arbitr_feedback\`, après accord de l'utilisateur.
 `;
 
+function dependsOnArbitr(root) {
+  try {
+    const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    return !!(pkg.dependencies?.arbitr || pkg.devDependencies?.arbitr);
+  } catch {
+    return false;
+  }
+}
+
 export function init(root, log) {
   const done = [];
   if (!existsSync(join(root, configFile))) {
@@ -37,9 +46,12 @@ export function init(root, log) {
   const mcpFile = join(root, ".mcp.json");
   const mcp = existsSync(mcpFile) ? JSON.parse(readFileSync(mcpFile, "utf8")) : {};
   if (!mcp.mcpServers?.arbitr) {
+    // arbitr dans les dépendances du projet : npx ; sinon installé sur la
+    // machine (npm install -g), par exemple pour un projet qui n'est pas en
+    // JavaScript.
     mcp.mcpServers = {
       ...mcp.mcpServers,
-      arbitr: { command: "npx", args: ["arbitr", "mcp"] },
+      arbitr: dependsOnArbitr(root) ? { command: "npx", args: ["arbitr", "mcp"] } : { command: "arbitr", args: ["mcp"] },
     };
     writeFileSync(mcpFile, JSON.stringify(mcp, null, 2) + "\n");
     done.push(".mcp.json");
