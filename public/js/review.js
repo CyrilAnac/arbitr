@@ -32,7 +32,7 @@ export function findBox(label) {
   return (
     '<label class="search">' +
     icon("search") +
-    '<input id="search" aria-label="' +
+    '<input id="search" aria-keyshortcuts="/" aria-label="' +
     label +
     '" placeholder="' +
     label +

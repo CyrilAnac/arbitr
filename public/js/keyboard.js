@@ -5,7 +5,7 @@ import { modal, warn } from "./dialog.js";
 import { moveCard, reorderSetting } from "./drag.js";
 import { questionDeck, questionShown } from "./questions.js";
 import { canUndo, step, undoDecision } from "./review.js";
-import { closeTab, entryModal, newTab, questionSheet } from "./sheet.js";
+import { closeTab, entryModal, foldSheet, newTab, questionSheet, toggleSheet } from "./sheet.js";
 import { busy, data, deckId, setBusy, sheetEntry, sheetQuestion, view } from "./state.js";
 import { partyShown } from "./party.js";
 import { wikiShown } from "./wiki.js";
@@ -86,6 +86,22 @@ document.addEventListener("keydown", (e) => {
     if (focused) document.querySelector(selector)?.focus();
   });
 });
+// Raccourci d'un élément (aria-keyshortcuts) rappelé dans son infobulle, au
+// premier survol : son libellé, puis la touche (« Écarter (X) »).
+const keyNames = { Shift: "Maj", Alt: "Alt", Control: "Ctrl", Meta: "⌘", ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓", Escape: "Échap", Enter: "Entrée" };
+const keyLabel = (keys) =>
+  keys
+    .split(" ")
+    .map((k) => k.split("+").map((p) => keyNames[p] || p).join("+"))
+    .join(" ou ");
+document.addEventListener("mouseover", (e) => {
+  const el = e.target.closest?.("[aria-keyshortcuts]");
+  if (!el || el.dataset.keytip === el.getAttribute("aria-keyshortcuts")) return;
+  const label = el.dataset.keytipLabel ?? (el.getAttribute("title") || el.getAttribute("aria-label") || el.textContent.trim());
+  el.dataset.keytipLabel = label;
+  el.dataset.keytip = el.getAttribute("aria-keyshortcuts");
+  el.title = (label ? label + " " : "") + "(" + keyLabel(el.dataset.keytip) + ")";
+});
 // Raccourcis clavier, rappelés par « ? ».
 const shortcuts = [
   [
@@ -96,6 +112,8 @@ const shortcuts = [
       [["Échap"], "Fermer la fenêtre"],
       [["Maj", "T"], "Nouvel onglet du panneau"],
       [["Maj", "X"], "Fermer l'onglet du panneau"],
+      [["Échap"], "Réduire le panneau"],
+      [["Maj", "M"], "Réduire ou rouvrir le panneau"],
     ],
   ],
   [
@@ -188,7 +206,8 @@ document.addEventListener("keydown", (e) => {
 // Wiki, questions, partie prenante : une ligne du tableau ouvre sa fiche (ou sa question)
 // dans un nouvel onglet du panneau latéral ; ↑ / ↓ passent à la ligne voisine,
 // dans le même onglet.
-// Partout : Maj+T ouvre un onglet vide, Maj+X ferme l'onglet actif.
+// Partout : Maj+T ouvre un onglet vide, Maj+X ferme l'onglet actif, Échap
+// réduit le panneau, Maj+M le réduit ou le rouvre.
 document.addEventListener("click", (e) => {
   const row = e.target.closest?.("tr[data-entry-row], tr[data-question-row]");
   if (!row || e.target.closest("button, a, input, select")) return;
@@ -197,10 +216,10 @@ document.addEventListener("click", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   if ($("#dialog").open || e.altKey || e.ctrlKey || e.metaKey || typing(e)) return;
-  if (e.shiftKey && (e.code === "KeyT" || e.code === "KeyX")) {
+  const sheetKey = e.shiftKey ? { KeyT: newTab, KeyX: closeTab, KeyM: toggleSheet }[e.code] : e.key === "Escape" && foldSheet;
+  if (sheetKey) {
     e.preventDefault();
-    if (e.code === "KeyT") newTab();
-    else closeTab();
+    sheetKey();
     return;
   }
   if ((!sheetEntry && !sheetQuestion) || e.shiftKey) return;

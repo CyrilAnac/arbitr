@@ -163,6 +163,9 @@ document.addEventListener(
   },
   true,
 );
+// Maj+M : réduit le panneau, ou le rouvre ; Échap le réduit.
+export const toggleSheet = () => sheetTabs.length && setCollapsed(!layout.collapsed);
+export const foldSheet = () => sheetTabs.length && setCollapsed(true);
 function setCollapsed(collapsed) {
   if (layout.collapsed === collapsed) return;
   setLayout({ collapsed });
@@ -236,7 +239,7 @@ function tabBar() {
           (ref ? '<span class="ref">' + h(ref) + "</span>" : "") +
           '<span class="tab-title">' +
           h(title) +
-          '</span></button><button class="tab-close" aria-label="Fermer l\'onglet" title="Fermer l\'onglet (Maj+X)" data-sheet-close="' +
+          '</span></button><button class="tab-close" aria-label="Fermer l\'onglet" title="Fermer l\'onglet" data-sheet-close="' +
           i +
           '"' +
           (i === sheetActive ? ' aria-keyshortcuts="Shift+X"' : "") +
@@ -246,9 +249,9 @@ function tabBar() {
         );
       })
       .join("") +
-    '<button class="sheet-new" aria-label="Nouvel onglet" title="Nouvel onglet (Maj+T)" aria-keyshortcuts="Shift+T" data-act="new-tab">' +
+    '<button class="sheet-new" aria-label="Nouvel onglet" aria-keyshortcuts="Shift+T" data-act="new-tab">' +
     icon("plus", "mini") +
-    '</button></div><button class="sheet-fold" aria-label="Réduire le panneau" title="Réduire le panneau" data-act="collapse-sheet">' +
+    '</button></div><button class="sheet-fold" aria-label="Réduire le panneau" aria-keyshortcuts="Escape Shift+M" data-act="collapse-sheet">' +
     icon("collapse", "mini") +
     "</button></div>"
   );
@@ -256,7 +259,7 @@ function tabBar() {
 // Panneau réduit : une bande avec ses onglets, chacun le rouvre sur lui.
 function strip() {
   return (
-    '<button class="sheet-unfold" aria-label="Rouvrir le panneau" title="Rouvrir le panneau" data-act="expand-sheet">' +
+    '<button class="sheet-unfold" aria-label="Rouvrir le panneau" aria-keyshortcuts="Shift+M" data-act="expand-sheet">' +
     icon("expand", "mini") +
     "</button>" +
     sheetTabs
