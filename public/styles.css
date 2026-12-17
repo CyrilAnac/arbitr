@@ -2622,6 +2622,12 @@ body.sheet-resizing {
   margin: 14px 0;
   justify-items: start;
 }
+.cited-by {
+  display: grid;
+  gap: 6px;
+  margin: 14px 0;
+  justify-items: start;
+}
 .fiche-questions .meta {
   margin: -4px 0 4px;
   font-size: 13px;

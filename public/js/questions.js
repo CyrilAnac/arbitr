@@ -1,7 +1,7 @@
 // Questions : liste, piles par destinataire, réponse, réponse proposée.
 import { onAct, onAction } from "./actions.js";
 import { hypothesisInfo, proposedAnswerInfo, waitLabel } from "./agents.js";
-import { $, count, ficheRef, h, hero, icon, isEvolution, isReflection, knownTags, plain, priorityRank, questionRef, readProps, refTag, rich, tagEditor, tagsOf } from "./base.js";
+import { $, citedBy, count, ficheRef, h, hero, icon, isEvolution, isReflection, knownTags, plain, priorityRank, questionRef, readProps, refTag, rich, tagEditor, tagsOf } from "./base.js";
 import { api, go, load, main, sourceName, toast } from "./core.js";
 import { closeModal, modal, warn } from "./dialog.js";
 import { poll } from "./refresh.js";
@@ -322,7 +322,8 @@ function questionDetail(q, n, total) {
 // Question dans le panneau latéral (son titre est dans l'en-tête) : ouverte,
 // on y répond ; close, sa réponse ou son classement, et de quoi la rouvrir.
 export function questionPanel(q) {
-  if (q.status === "open") return questionBody(q, false) + '<div class="detail-foot">' + questionFoot(q) + "</div>";
+  if (q.status === "open")
+    return questionBody(q, false) + citedBy(questionRef(q), q) + '<div class="detail-foot">' + questionFoot(q) + "</div>";
   return (
     questionChips(q, false) +
     questionTags(q) +
@@ -338,7 +339,8 @@ export function questionPanel(q) {
         icon("trash") +
         "Supprimer</button></p>") +
     (q.body ? rich(q.body, "summary") : "") +
-    ficheLink(q)
+    ficheLink(q) +
+    citedBy(questionRef(q), q)
   );
 }
 const ficheLink = (q) => {

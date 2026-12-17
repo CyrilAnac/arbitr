@@ -2,7 +2,7 @@
 import { decided, evolution, included, scopes, takes } from "/shared/model.js";
 import { onAct, onAction } from "./actions.js";
 import { aiReviewInfo, codeCheckInfo, fixInfo } from "./agents.js";
-import { $, badge, cats, chips, ficheRef, h, icon, isEvolution, isReflection, linked, propsEditor, questionRef, readProps, refTag, rich, segmented, select, tagEditor, tagsOf } from "./base.js";
+import { $, badge, cats, chips, citedBy, ficheRef, h, icon, isEvolution, isReflection, linked, propsEditor, questionRef, readProps, refTag, rich, segmented, select, tagEditor, tagsOf } from "./base.js";
 import { commentDrafts, commentThread, entryComments } from "./comments.js";
 import { api, load, openDeck, toast } from "./core.js";
 import { closeModal, modal, warn } from "./dialog.js";
@@ -380,6 +380,7 @@ function entryView(x) {
           : '<button class="outline" data-question-for="' + h(id) + '">' + icon("plus") + "Nouvelle question</button>") +
         "</div>"
       : "") +
+    citedBy(ficheRef(x), x) +
     codeCheckInfo(x, { readOnly: archived || reflecting || evolving }) +
     // Commentaire IA : celui de la carte, gardé avec la fiche ; pas de nouvelle demande depuis la fiche.
     (x.ai_review || x.review_job ? aiReviewInfo(x, { readOnly: archived }) : "") +

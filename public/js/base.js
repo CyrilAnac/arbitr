@@ -159,6 +159,35 @@ export function ficheRef(x) {
   return wikiRef(e?.ref);
 }
 export const questionRef = (q) => questionNumber(q.ref);
+// Rétroliens : fiches publiées et questions dont le texte cite id (@WIKI-<n> ou
+// @Q-<n>), hors l'élément lui-même ; liens vers chacune, rien sans citation.
+export function citedBy(id, self) {
+  if (!id) return "";
+  const mark = new RegExp("(^|[^\\w@])@" + id + "(?!\\d)", "i");
+  const cites = (...texts) => texts.some((t) => mark.test(t || ""));
+  const order = (a, b) => (a.ref || Infinity) - (b.ref || Infinity) || a.title.localeCompare(b.title, "fr");
+  const entries = data.entries.filter((e) => e.published && e !== self && cites(e.title, e.body)).sort(order);
+  const questions = data.questions.filter((q) => q !== self && cites(q.title, q.body, q.answer)).sort(order);
+  if (!entries.length && !questions.length) return "";
+  return (
+    '<div class="cited-by"><div class="label">' +
+    icon("link") +
+    "Cité par</div>" +
+    entries
+      .map(
+        (e) =>
+          '<button class="text-link" data-entry="' + h(e.entry_id) + '">' + refTag(ficheRef(e)) + h(e.title) + "</button>",
+      )
+      .join("") +
+    questions
+      .map(
+        (q) =>
+          '<button class="text-link" data-question-sheet="' + h(q.id) + '">' + refTag(questionRef(q)) + h(q.title) + "</button>",
+      )
+      .join("") +
+    "</div>"
+  );
+}
 export const refTag = (ref) => (ref ? '<span class="ref">' + h(ref) + "</span>" : "");
 export const ticketChip = () => '<span class="chip ticket-chip">' + icon("link", "mini") + "Ticket</span>";
 export const badge = (cat) =>
