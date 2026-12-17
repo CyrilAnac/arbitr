@@ -48,7 +48,9 @@ const posts = merge(
 const gets = merge(stateReads, ficheReads, sourceReads, repoReads, partyReads);
 
 // Interface : fichiers de public/ (modules dans public/js/) et modèle commun,
-// relus à chaque demande.
+// lus au démarrage. Le paquet est souvent un lien vers le dossier d'arbitr :
+// relus à chaque demande, ils suivraient le dossier et pourraient ne plus
+// correspondre au code de ce serveur (interface plus récente que son API).
 const modules = new Set(readdirSync(new URL("../public/js/", import.meta.url)));
 const shared = readdirSync(new URL("../shared/", import.meta.url)).filter((f) => f.endsWith(".js"));
 const assets = {
@@ -59,8 +61,9 @@ const assets = {
   ...Object.fromEntries(shared.map((f) => ["/shared/" + f, ["shared/" + f, "text/javascript"]])),
   ...Object.fromEntries([...modules].map((f) => ["/js/" + f, ["public/js/" + f, "text/javascript"]])),
 };
-const asset = ([file, type]) =>
-  new Response(readFileSync(new URL("../" + file, import.meta.url)), {
+for (const path in assets) assets[path] = [readFileSync(new URL("../" + assets[path][0], import.meta.url)), assets[path][1]];
+const asset = ([bytes, type]) =>
+  new Response(bytes, {
     headers: { "Content-Type": type + "; charset=utf-8", "X-Content-Type-Options": "nosniff" },
   });
 
