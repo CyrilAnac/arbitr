@@ -6,6 +6,7 @@ import { $, addTags, propsEditor, readProps } from "./base.js";
 import { boardSets, setBoardParty, setBoardSets } from "./board.js";
 import { api, load, main, render, toast } from "./core.js";
 import { warn } from "./dialog.js";
+import { journalFilters, resetJournalPage } from "./journal.js";
 import { party, partyChange, partyKey, setParty } from "./party.js";
 import { answerDrafts, saveQuestionTags, setQuestionFrom, setQuestionTag, setQuestionTo } from "./questions.js";
 import { changeDraft, current, reviewFoot, setGrouping } from "./review.js";
@@ -78,6 +79,11 @@ document.addEventListener("change", async (e) => {
     if (partyChange(t)) return;
     if (t.dataset.wikiFilter) {
       wikiFilter[t.dataset.wikiFilter] = t.value;
+      main();
+    }
+    if (t.dataset.journalFilter) {
+      journalFilters[t.dataset.journalFilter] = t.value;
+      resetJournalPage();
       main();
     }
     if (t.id === "board-party") {

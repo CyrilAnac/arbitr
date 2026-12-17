@@ -1821,6 +1821,9 @@ button.chip.tag.on {
   background: var(--lime);
   border-color: #819e35;
 }
+.wiki-filters [data-journal-filter="item"] {
+  max-width: 320px;
+}
 .journal-more {
   display: flex;
   justify-content: center;

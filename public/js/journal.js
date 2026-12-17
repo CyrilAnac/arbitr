@@ -1,11 +1,11 @@
 // Journal des modifications.
-import { onAction } from "./actions.js";
+import { onAct, onAction } from "./actions.js";
 import { $, count, ficheRef, h, hero, icon, isReflection, parties, questionRef, refTag, tagsOf } from "./base.js";
 import { commentAuthor } from "./comments.js";
 import { commentsSeenKey, freshComments, lastComment, main, sourceName } from "./core.js";
 import { who } from "./questions.js";
 import { findBox } from "./review.js";
-import { data, search } from "./state.js";
+import { data, search, setSearch } from "./state.js";
 
 // Journal : révisions des fiches, cartes écartées, tickets créés, questions
 // ouvertes et répondues ; du plus récent au plus ancien.
@@ -33,7 +33,9 @@ export function changes(before, after) {
 }
 // Événement : act (sorte d'action, nom au singulier et au pluriel), context
 // (source, origine ou auteur), row (ouverture dans le panneau latéral) ou jump
-// (carte, dans sa pile).
+// (carte, dans sa pile) ; pour les filtres : item (« e:… » fiche, « q:… »
+// question), by (auteur d'un commentaire ou d'une question), tags (ceux de la
+// fiche, de la question ou de la carte).
 const acts = {
   published: ["Fiche publiée", "fiches publiées"],
   reflection: ["Fiche en réflexion", "fiches en réflexion"],
@@ -55,6 +57,7 @@ const revisionOrigins = { arbitrage: "", repo: "dépôt", direct: "modification 
 function journalEvents() {
   const byId = new Map(data.proposals.map((p) => [p.id, p]));
   const entryRow = (id) => (data.entries.some((e) => e.entry_id === id && e.published) ? 'data-entry-row="' + h(id) + '"' : "");
+  const entryTags = (id, fallback) => tagsOf(data.entries.find((e) => e.entry_id === id) || fallback || {});
   const events = [];
   for (const r of data.revisions) {
     const p = byId.get(r.proposal);
@@ -86,6 +89,9 @@ function journalEvents() {
       ref: ficheRef({ target: r.entry }),
       details: r.origin === "archive" ? [p.archive_reason].filter(Boolean) : before ? changes(before, p) : [],
       row: entryRow(r.entry),
+      item: "e:" + r.entry,
+      by: "",
+      tags: entryTags(r.entry, p),
     });
   }
   for (const p of data.proposals)
@@ -100,6 +106,9 @@ function journalEvents() {
         title: p.title,
         details: [],
         jump: p.id,
+        item: "",
+        by: "",
+        tags: tagsOf(p),
       });
   for (const t of data.tickets)
     if (t.exported_at)
@@ -114,9 +123,13 @@ function journalEvents() {
         ref: t.entry_id ? ficheRef({ target: t.entry_id }) : "",
         details: [t.external_tool + " · " + t.external_ref],
         row: t.entry_id ? entryRow(t.entry_id) : "",
+        item: t.entry_id ? "e:" + t.entry_id : "",
+        by: "",
+        tags: t.entry_id ? entryTags(t.entry_id) : [],
       });
   for (const q of data.questions) {
-    const row = 'data-question-row="' + h(q.id) + '"';
+    const row = 'data-question-row="' + h(q.id) + '"',
+      about = { item: "q:" + q.id, tags: tagsOf(q) };
     events.push({
       at: q.created,
       kind: "question",
@@ -128,6 +141,8 @@ function journalEvents() {
       ref: questionRef(q),
       details: ["De : " + who(q.asked_by) + " · Pour : " + who(q.asked_to)],
       row,
+      by: q.asked_by,
+      ...about,
     });
     if (q.answered_at)
       events.push({
@@ -141,6 +156,8 @@ function journalEvents() {
         ref: questionRef(q),
         details: [q.answer],
         row,
+        by: "",
+        ...about,
       });
   }
   for (const c of data.comments) {
@@ -160,6 +177,9 @@ function journalEvents() {
       ref: entry ? ficheRef(entry) : "",
       details: [commentAuthor(c) + " : " + c.body],
       ...(entry ? { row: entryRow(entry.entry_id) } : { jump: card.id }),
+      item: entry ? "e:" + entry.entry_id : "",
+      by: commentAuthor(c),
+      tags: tagsOf(entry || card),
     });
   }
   return events.sort((a, b) => b.at.localeCompare(a.at));
@@ -197,6 +217,9 @@ const pageSize = 200;
 let journalFilter = "",
   journalPeriod = 7,
   journalLimit = pageSize;
+// Filtres : une fiche ou une question (item), un auteur (by), un tag.
+export const journalFilters = { item: "", by: "", tag: "" };
+export const resetJournalPage = () => (journalLimit = pageSize);
 const opened = new Set();
 // Lignes du tableau, dans l'ordre (↑ / ↓ du panneau latéral) : « e:… » (fiche) ou « q:… » (question).
 export let journalShown = [];
@@ -257,6 +280,41 @@ function burstRow(b, fresh) {
     (open ? b.events.map((e) => eventRow(e, fresh, true)).join("") : "")
   );
 }
+// Choix des filtres, parmi ce que contient le journal (toutes périodes).
+function filterSelects(all) {
+  const items = new Map(),
+    authors = new Set(),
+    tags = new Map();
+  for (const e of all) {
+    if (e.item && !items.has(e.item)) items.set(e.item, [e.ref, e.title].filter(Boolean).join(" · "));
+    if (e.by) authors.add(e.by);
+    for (const t of e.tags) tags.set(t, (tags.get(t) || 0) + 1);
+  }
+  const byName = (a, b) => a.localeCompare(b, "fr", { numeric: true });
+  const select = (key, label, options) =>
+    '<select data-journal-filter="' +
+    key +
+    '" aria-label="' +
+    label +
+    '"><option value="">' +
+    label +
+    "</option>" +
+    options
+      .map(([v, text]) => '<option value="' + h(v) + '"' + (journalFilters[key] === v ? " selected" : "") + ">" + h(text) + "</option>")
+      .join("") +
+    "</select>";
+  return (
+    select("item", "Fiche ou question", [...items].sort((a, b) => byName(a[1], b[1]))) +
+    (authors.size ? select("by", "Auteur", [...authors].sort(byName).map((a) => [a, a])) : "") +
+    (tags.size
+      ? select(
+          "tag",
+          "Tag",
+          [...tags].sort((a, b) => b[1] - a[1] || byName(a[0], b[0])).map(([t]) => [t, t]),
+        )
+      : "")
+  );
+}
 export function journalView() {
   const all = journalEvents();
   const filters = { "": "Tout", wiki: "Wiki", comment: "Commentaires", ticket: "Tickets", question: "Questions", rejected: "Écartées" };
@@ -276,8 +334,11 @@ export function journalView() {
       e.at >= since &&
       [e.ref, e.label, e.context, e.title, ...e.details].join(" ").toLocaleLowerCase("fr").includes(search.toLocaleLowerCase("fr")),
   );
-  const shown = inPeriod.filter((e) => !journalFilter || e.kind === journalFilter);
-  const lines = bursts(shown),
+  const { item, by, tag } = journalFilters;
+  const matching = inPeriod.filter((e) => (!item || e.item === item) && (!by || e.by === by) && (!tag || e.tags.includes(tag)));
+  const shown = matching.filter((e) => !journalFilter || e.kind === journalFilter);
+  // Une fiche ou une question choisie : chacun de ses événements, sans rafale.
+  const lines = item ? shown.map((e) => ({ key: "", events: [e] })) : bursts(shown),
     page = lines.slice(0, journalLimit);
   journalShown = [];
   const seen = new Set();
@@ -308,7 +369,7 @@ export function journalView() {
           '">' +
           v +
           ' <span class="count">' +
-          inPeriod.filter((e) => !k || e.kind === k).length +
+          matching.filter((e) => !k || e.kind === k).length +
           "</span>" +
           (k === "comment" && fresh.size ? '<span class="new-badge">' + fresh.size + (fresh.size > 1 ? " nouveaux" : " nouveau") + "</span>" : "") +
           "</button>",
@@ -320,6 +381,8 @@ export function journalView() {
       .join("") +
     '</div></div><div class="wiki-filters">' +
     findBox("Rechercher dans le journal") +
+    filterSelects(all) +
+    (item || by || tag || search ? '<button class="button" data-act="journal-reset">' + icon("close") + "Réinitialiser</button>" : "") +
     "</div>" +
     (page.length
       ? '<div class="table-wrap"><table class="wiki-table journal-table"><thead><tr><th class="col-time">Heure</th><th class="col-act">Événement</th><th class="col-title">Fiche, question ou carte</th></tr></thead><tbody>' +
@@ -330,10 +393,18 @@ export function journalView() {
             (lines.length - page.length) +
             "</span></button></div>"
           : "")
-      : '<p class="empty">' + (journalPeriod ? "Aucune modification sur " + periods.get(journalPeriod) + "." : "Aucune modification pour cette sélection.") + "</p>");
+      : '<p class="empty">' + (journalPeriod && !item && !by && !tag && !search ? "Aucune modification sur " + periods.get(journalPeriod) + "." : "Aucune modification pour cette sélection.") + "</p>");
 }
 // Actions des boutons ; un clic sur une ligne ouvre sa fiche ou sa question
 // (keyboard.js), sa carte dans sa pile, ou déplie sa rafale.
+onAct({
+  "journal-reset": async () => {
+    Object.assign(journalFilters, { item: "", by: "", tag: "" });
+    setSearch("");
+    journalLimit = pageSize;
+    main();
+  },
+});
 onAction({
   journal: async (d) => {
     journalFilter = d.journal;
