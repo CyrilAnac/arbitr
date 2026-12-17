@@ -114,6 +114,60 @@ const archivedNote = (x) =>
   h(new Date(x.archived_at).toLocaleDateString("fr-FR")) +
   (x.archive_reason ? " · " + linked(x.archive_reason) : "") +
   "</p>";
+// Disposition du panneau, propre à ce navigateur : largeur choisie (poignée du
+// bord gauche) et panneau réduit à une bande, qui garde ses onglets.
+const layoutKey = "arbitr-sheet-layout";
+let layout = { width: 540, collapsed: false };
+try {
+  layout = { ...layout, ...JSON.parse(localStorage.getItem(layoutKey)) };
+} catch {}
+// Au moins 360 px, et la page garde au moins 480 px.
+const clampWidth = (w) => Math.round(Math.max(360, Math.min(Number(w) || 540, innerWidth - 480)));
+const applyWidth = () => document.documentElement.style.setProperty("--sheet-width", clampWidth(layout.width) + "px");
+function setLayout(v) {
+  layout = { ...layout, ...v };
+  localStorage.setItem(layoutKey, JSON.stringify(layout));
+  applyWidth();
+}
+applyWidth();
+window.addEventListener("resize", applyWidth);
+// Poignée : glisser, ← / → au clavier, double-clic pour la largeur d'origine.
+document.addEventListener("pointerdown", (e) => {
+  const handle = e.target.closest?.("[data-sheet-resize]");
+  if (!handle || e.button !== 0) return;
+  e.preventDefault();
+  handle.setPointerCapture(e.pointerId);
+  document.body.classList.add("sheet-resizing");
+  const move = (ev) => {
+    layout.width = clampWidth(innerWidth - ev.clientX);
+    applyWidth();
+  };
+  const end = () => {
+    handle.removeEventListener("pointermove", move);
+    document.body.classList.remove("sheet-resizing");
+    setLayout({ width: layout.width });
+  };
+  handle.addEventListener("pointermove", move);
+  handle.addEventListener("lostpointercapture", end, { once: true });
+});
+document.addEventListener("dblclick", (e) => {
+  if (e.target.closest?.("[data-sheet-resize]")) setLayout({ width: 540 });
+});
+document.addEventListener(
+  "keydown",
+  (e) => {
+    if (!e.target.closest?.("[data-sheet-resize]") || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setLayout({ width: clampWidth(clampWidth(layout.width) + (e.key === "ArrowLeft" ? 40 : -40)) });
+  },
+  true,
+);
+function setCollapsed(collapsed) {
+  if (layout.collapsed === collapsed) return;
+  setLayout({ collapsed });
+  showSheet();
+}
 // Panneau latéral en onglets : une fiche, une question, ou un onglet vide.
 // Un élément s'ouvre dans un nouvel onglet, après l'onglet actif, ou dans
 // l'onglet actif s'il est vide ; déjà ouvert, son onglet devient actif.
@@ -128,6 +182,8 @@ function openTab(tab, replace) {
     else tabs.splice((i = sheetActive + 1), 0, tab);
   }
   setSheetTabs(tabs, i);
+  layout.collapsed = false;
+  setLayout({});
   showSheet();
 }
 export const entryModal = (id, replace = false) => openTab({ kind: "entry", id }, replace);
@@ -136,6 +192,8 @@ export function newTab() {
   const tabs = [...sheetTabs];
   tabs.splice(sheetActive + 1, 0, { kind: "empty", id: "" });
   setSheetTabs(tabs, sheetActive + 1);
+  layout.collapsed = false;
+  setLayout({});
   showSheet();
 }
 export function closeTab(i = sheetActive) {
@@ -153,13 +211,17 @@ function markRow(selector) {
 }
 const tabItem = (t) =>
   t.kind === "entry" ? data.entries.find((r) => r.entry_id === t.id) : t.kind === "question" ? data.questions.find((q) => q.id === t.id) : null;
+const tabRef = (t) => {
+  const x = tabItem(t);
+  return t.kind === "entry" ? ficheRef(x) : t.kind === "question" ? questionRef(x) : "";
+};
 function tabBar() {
   return (
-    '<div class="sheet-tabs" role="tablist">' +
+    '<div class="sheet-bar"><div class="sheet-tabs" role="tablist">' +
     sheetTabs
       .map((t, i) => {
         const x = tabItem(t),
-          ref = t.kind === "entry" ? ficheRef(x) : t.kind === "question" ? questionRef(x) : "",
+          ref = tabRef(t),
           title = x ? x.title : "Nouvel onglet";
         return (
           '<div class="sheet-tab' +
@@ -174,7 +236,7 @@ function tabBar() {
           (ref ? '<span class="ref">' + h(ref) + "</span>" : "") +
           '<span class="tab-title">' +
           h(title) +
-          '</span></button><button class="tab-close" aria-label="Fermer l\'onglet" data-sheet-close="' +
+          '</span></button><button class="tab-close" aria-label="Fermer l\'onglet" title="Fermer l\'onglet (Maj+X)" data-sheet-close="' +
           i +
           '"' +
           (i === sheetActive ? ' aria-keyshortcuts="Shift+X"' : "") +
@@ -184,9 +246,35 @@ function tabBar() {
         );
       })
       .join("") +
-    '<button class="sheet-new" aria-label="Nouvel onglet" aria-keyshortcuts="Shift+T" data-act="new-tab">' +
+    '<button class="sheet-new" aria-label="Nouvel onglet" title="Nouvel onglet (Maj+T)" aria-keyshortcuts="Shift+T" data-act="new-tab">' +
     icon("plus", "mini") +
+    '</button></div><button class="sheet-fold" aria-label="Réduire le panneau" title="Réduire le panneau" data-act="collapse-sheet">' +
+    icon("collapse", "mini") +
     "</button></div>"
+  );
+}
+// Panneau réduit : une bande avec ses onglets, chacun le rouvre sur lui.
+function strip() {
+  return (
+    '<button class="sheet-unfold" aria-label="Rouvrir le panneau" title="Rouvrir le panneau" data-act="expand-sheet">' +
+    icon("expand", "mini") +
+    "</button>" +
+    sheetTabs
+      .map((t, i) => {
+        const x = tabItem(t);
+        return (
+          '<button class="strip-tab' +
+          (i === sheetActive ? " on" : "") +
+          '" data-sheet-tab="' +
+          i +
+          '" title="' +
+          h([tabRef(t), x ? x.title : "Nouvel onglet"].filter(Boolean).join(" · ")) +
+          '">' +
+          h(tabRef(t) || (x ? x.title : "Vide")) +
+          "</button>"
+        );
+      })
+      .join("")
   );
 }
 function questionView(q) {
@@ -207,7 +295,10 @@ export function showSheet() {
     const active = sheetTabs[sheetActive];
     setSheetTabs(kept, kept.includes(active) ? kept.indexOf(active) : sheetTabs.slice(0, sheetActive).filter((t) => kept.includes(t)).length);
   }
-  document.body.classList.toggle("sheet-open", sheetTabs.length > 0);
+  const collapsed = sheetTabs.length > 0 && layout.collapsed;
+  document.body.classList.toggle("sheet-open", sheetTabs.length > 0 && !collapsed);
+  document.body.classList.toggle("sheet-min", collapsed);
+  el.classList.toggle("collapsed", collapsed);
   if (!sheetTabs.length) {
     el.hidden = true;
     el.innerHTML = "";
@@ -215,7 +306,14 @@ export function showSheet() {
     return;
   }
   const tab = sheetTabs[sheetActive];
+  el.hidden = false;
+  if (collapsed) {
+    el.innerHTML = strip();
+    markRow("");
+    return;
+  }
   el.innerHTML =
+    '<div class="sheet-resize" role="separator" aria-orientation="vertical" aria-label="Largeur du panneau" title="Largeur du panneau" tabindex="0" data-sheet-resize></div>' +
     tabBar() +
     (tab.kind === "entry" ? entryView(tabItem(tab)) : tab.kind === "question" ? questionView(tabItem(tab)) : '<div class="sheet-body"></div>');
   el.hidden = false;
@@ -412,6 +510,8 @@ onAction({
   },
   sheetTab: async (d) => {
     setSheetTabs(sheetTabs, Number(d.sheetTab));
+    layout.collapsed = false;
+    setLayout({});
     showSheet();
   },
   sheetClose: async (d) => {
@@ -491,5 +591,11 @@ onAction({
 onAct({
   "new-tab": async () => {
     newTab();
+  },
+  "collapse-sheet": async () => {
+    setCollapsed(true);
+  },
+  "expand-sheet": async () => {
+    setCollapsed(false);
   },
 });

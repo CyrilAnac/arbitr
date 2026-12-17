@@ -49,6 +49,8 @@ const paths = {
   code: "m9 6-6 6 6 6 M15 6l6 6-6 6",
   layers: "m12 3 9 5-9 5-9-5z M3 12l9 5 9-5 M3 16l9 5 9-5",
   chev: "m8 10 4 4 4-4",
+  collapse: "m9 6 6 6-6 6",
+  expand: "m15 6-6 6 6 6",
   updown: "m9 8 3-3 3 3 M9 16l3 3 3-3",
   plus: "M12 5v14 M5 12h14",
   upload: "M12 16V4 M7 9l5-5 5 5 M4 15v5h16v-5",
