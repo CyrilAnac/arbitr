@@ -163,8 +163,9 @@ document.addEventListener(
   },
   true,
 );
-// Maj+M : réduit le panneau, ou le rouvre ; Échap le réduit.
-export const toggleSheet = () => sheetTabs.length && setCollapsed(!layout.collapsed);
+// Maj+M : réduit le panneau, ou le rouvre (sur un onglet vide s'il n'en a
+// aucun) ; Échap le réduit.
+export const toggleSheet = () => (sheetTabs.length ? setCollapsed(!layout.collapsed) : newTab());
 export const foldSheet = () => sheetTabs.length && setCollapsed(true);
 function setCollapsed(collapsed) {
   if (layout.collapsed === collapsed) return;
@@ -256,10 +257,13 @@ function tabBar() {
     "</button></div>"
   );
 }
-// Panneau réduit : une bande avec ses onglets, chacun le rouvre sur lui.
+// Panneau réduit, ou sans onglet : une bande avec ses onglets, chacun le
+// rouvre sur lui.
 function strip() {
   return (
-    '<button class="sheet-unfold" aria-label="Rouvrir le panneau" aria-keyshortcuts="Shift+M" data-act="expand-sheet">' +
+    '<button class="sheet-unfold" aria-label="' +
+    (sheetTabs.length ? "Rouvrir le panneau" : "Ouvrir le panneau") +
+    '" aria-keyshortcuts="Shift+M" data-act="expand-sheet">' +
     icon("expand", "mini") +
     "</button>" +
     sheetTabs
@@ -298,16 +302,11 @@ export function showSheet() {
     const active = sheetTabs[sheetActive];
     setSheetTabs(kept, kept.includes(active) ? kept.indexOf(active) : sheetTabs.slice(0, sheetActive).filter((t) => kept.includes(t)).length);
   }
-  const collapsed = sheetTabs.length > 0 && layout.collapsed;
-  document.body.classList.toggle("sheet-open", sheetTabs.length > 0 && !collapsed);
+  // Sans onglet, le panneau reste une bande, prête à l'ouvrir.
+  const collapsed = !sheetTabs.length || layout.collapsed;
+  document.body.classList.toggle("sheet-open", !collapsed);
   document.body.classList.toggle("sheet-min", collapsed);
   el.classList.toggle("collapsed", collapsed);
-  if (!sheetTabs.length) {
-    el.hidden = true;
-    el.innerHTML = "";
-    markRow("");
-    return;
-  }
   const tab = sheetTabs[sheetActive];
   el.hidden = false;
   if (collapsed) {
@@ -599,6 +598,7 @@ onAct({
     setCollapsed(true);
   },
   "expand-sheet": async () => {
-    setCollapsed(false);
+    if (!sheetTabs.length) newTab();
+    else setCollapsed(false);
   },
 });
