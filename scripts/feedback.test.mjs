@@ -1,7 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { testEnv } from "./test-env.mjs";
-import { repo } from "../cli/feedback.mjs";
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ownCommit, repo } from "../cli/feedback.mjs";
 
 const retour = {
   kind: "Bug",
@@ -67,4 +71,16 @@ test("retour sur arbitr : aperçu exact, puis issue créée ou lien pré-rempli"
   assert.equal(failed.sent, false);
   assert.equal(failed.reason, "gh auth login requis.");
   assert.match(failed.manual_url, /^https:\/\/github\.com\/CyrilAnac\/arbitr\/issues\/new\?title=/);
+});
+
+test("version dans un retour : le commit d'arbitr, jamais celui d'un dépôt qui l'entoure", () => {
+  // Dossier d'arbitr lié : son commit.
+  assert.match(ownCommit(new URL("..", import.meta.url).pathname), /^[0-9a-f]{7,}$/);
+  // Installé par npm dans un dossier suivi par git (Homebrew, projet) : aucun.
+  const outer = mkdtempSync(join(tmpdir(), "arbitr-"));
+  execFileSync("git", ["init", "-q", outer]);
+  execFileSync("git", ["-C", outer, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"]);
+  const installed = join(outer, "lib/node_modules/arbitr");
+  mkdirSync(installed, { recursive: true });
+  assert.equal(ownCommit(installed), "");
 });

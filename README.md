@@ -160,7 +160,7 @@ Une remarque, une suggestion ou un problème sur arbitr lui-même devient une is
 - **Par l’agent** : quand on lui fait une remarque sur arbitr, il propose de la remonter, rédige l’issue (`report_arbitr_feedback`), montre le texte exact et les issues proches, et ne publie qu’après accord. Il n’y met pas de contenu du projet sans accord explicite.
 - **Par l’interface** : bouton « Retour » dans l’en-tête, avec un aperçu avant publication. Une erreur inattendue affichée dans l’interface propose « Signaler ».
 
-L’issue porte un contexte technique : versions d’arbitr et de Node, système, agent, et depuis l’interface la vue et le navigateur. Elle est créée avec la GitHub CLI (`gh`, connectée) ; sans elle, un lien ouvre le formulaire de création pré-rempli sur GitHub.
+L’issue porte un contexte technique : versions d’arbitr (et son commit quand arbitr est un dossier git lié, pas une installation npm) et de Node, système, agent, et depuis l’interface la vue et le navigateur. Elle est créée avec la GitHub CLI (`gh`, connectée), au nom du compte GitHub de la personne ; sans elle, un lien ouvre le formulaire de création pré-rempli sur GitHub, où il faut être connecté.
 
 ## Raccourcis clavier
 

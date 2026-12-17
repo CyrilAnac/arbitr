@@ -2,7 +2,7 @@
 // « bugs »), créée avec gh. Sans gh ou sans connexion, le serveur renvoie un
 // lien de création pré-rempli que l'utilisateur ouvre lui-même.
 import { execFile, execFileSync, spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -12,19 +12,27 @@ const pkg = JSON.parse(readFileSync(join(here, "..", "package.json"), "utf8"));
 export const repo = (pkg.bugs?.url || "").match(/github\.com\/([^/]+\/[^/]+?)\/issues/)?.[1] || "";
 const ghEnv = { ...process.env, GH_PROMPT_DISABLED: "1", NO_COLOR: "1" };
 
-// Version d'arbitr, et son commit quand il est installé depuis un dépôt git.
+// Version d'arbitr, et son commit quand le paquet est un dépôt git (dossier
+// d'arbitr lié). Installé par npm (même depuis GitHub), il n'en a pas : le
+// dépôt git qui l'entoure (Homebrew, projet) n'est pas le sien.
 let version = null;
 export function arbitrVersion() {
   if (version) return version;
-  let commit = "";
+  version = pkg.version + (ownCommit(join(here, "..")) ? " · " + ownCommit(join(here, "..")) : "");
+  return version;
+}
+export function ownCommit(dir) {
   try {
-    commit = execFileSync("git", ["-C", join(here, ".."), "rev-parse", "--short", "HEAD"], {
+    const [top, commit] = execFileSync("git", ["-C", dir, "rev-parse", "--show-toplevel", "--short", "HEAD"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-  } catch {}
-  version = pkg.version + (commit ? " · " + commit : "");
-  return version;
+    })
+      .trim()
+      .split("\n");
+    return realpathSync(top) === realpathSync(dir) ? commit : "";
+  } catch {
+    return "";
+  }
 }
 
 export const context = () => ({
