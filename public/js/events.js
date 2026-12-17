@@ -1,6 +1,7 @@
 // Saisies et changements de champs communs à plusieurs vues.
 import { decided, scopes, undecided } from "/shared/model.js";
 import { actionFor } from "./actions.js";
+import { fixDrafts } from "./agents.js";
 import { $, addTags, propsEditor, readProps } from "./base.js";
 import { boardSets, setBoardParty, setBoardSets } from "./board.js";
 import { api, load, main, render, toast } from "./core.js";
@@ -27,6 +28,7 @@ document.addEventListener("input", (e) => {
     if (field) field.hidden = t.value !== "Inclus";
   }
   if (t.dataset.answer) answerDrafts.set(t.dataset.answer, t.value);
+  if (t.dataset.fixDraft) fixDrafts.set(t.dataset.fixDraft, t.value);
   if (t.matches("[data-tag-input]") && t.value.includes(",")) addTags(t);
   // Tags d'une fiche publiée : enregistrés aussitôt (nouvelle révision).
   if (t.name === "tags" && t.closest("[data-sheet-tags]")) saveSheetTags(t.closest("[data-sheet-tags]"));

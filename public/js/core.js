@@ -61,7 +61,7 @@ export async function api(url, body) {
   if (result == null) throw Error("Réponse JSON illisible du serveur arbitr.");
   return result;
 }
-// Travaux du runner (d.jobs) rattachés à leur cible : check_job et review_job
+// Travaux du runner (d.jobs) rattachés à leur cible : check_job, review_job et fix_job
 // d'une carte ou de la version courante d'une fiche, hypothesis_job d'une
 // question, job d'un dépôt de source.
 function withJobs(d) {
@@ -69,6 +69,7 @@ function withJobs(d) {
   for (const p of [...d.proposals, ...d.entries]) {
     p.check_job = of.get("check:" + p.id) ?? null;
     p.review_job = of.get("review:" + p.id) ?? null;
+    p.fix_job = of.get("fix:" + p.id) ?? null;
   }
   for (const q of d.questions) q.hypothesis_job = of.get("hypothesis:" + q.id) ?? null;
   for (const j of d.source_jobs) j.job = of.get("source:" + j.id) ?? null;

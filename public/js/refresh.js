@@ -1,5 +1,5 @@
 // Mise à jour sans recharger la page.
-import { aiInFlight, aiReviewInfo, aiState, checkInFlight, checkState, codeCheckInfo, hypothesisInfo, hypothesisState } from "./agents.js";
+import { aiInFlight, aiReviewInfo, aiState, checkInFlight, checkState, codeCheckInfo, fixInFlight, fixInfo, fixState, hypothesisInfo, hypothesisState } from "./agents.js";
 import { $ } from "./base.js";
 import { loadState, render, seenSources, toast } from "./core.js";
 import { current } from "./review.js";
@@ -11,13 +11,13 @@ import { ficheTicket, ticketState } from "./tickets.js";
 // apparaissent sans recharger la page. Pendant une saisie, seul le bloc de
 // vérification de la carte affichée est mis à jour.
 const hypothesisFields = ["ai_hypothesis", "ai_at", "hypothesis_job"];
-const liveFields = ["code_status", "code_comment", "checked_at", "code_rev", "check_job", "ai_review", "ai_at", "ai_rev", "review_job"];
+const liveFields = ["code_status", "code_comment", "checked_at", "code_rev", "check_job", "ai_review", "ai_at", "ai_rev", "review_job", "fix", "fix_at", "fix_request", "fix_job"];
 function signature(d) {
   const seen = d.project.runner_seen;
   return JSON.stringify([
     d.sources.map((s) => s.id),
     // Une relance garde l'ancien résultat : la date dit qu'il a changé.
-    d.proposals.map((p) => [p.id, p.status, p.rev, p.checked_at, checkState(p), p.ai_at, aiState(p), p.check_job?.error]),
+    d.proposals.map((p) => [p.id, p.status, p.rev, p.checked_at, checkState(p), p.ai_at, aiState(p), p.check_job?.error, p.fix_at, fixState(p)]),
     d.sources.map((s) => s.key_document),
     d.tickets.map((t) => [t.id, t.status, t.rev, t.external_ref, ticketState(t)]),
     d.revisions.length,
@@ -69,6 +69,11 @@ async function refresh() {
       if (code) code.outerHTML = codeCheckInfo(current(shown));
       if (ai) ai.outerHTML = aiReviewInfo(current(shown));
     }
+    // Correction proposée, hors de la demande en cours de saisie.
+    for (const zone of document.querySelectorAll("[data-fix-panel]")) {
+      const p = data.proposals.find((x) => x.id === zone.dataset.fixPanel);
+      if (p && !zone.contains(document.activeElement)) zone.outerHTML = fixInfo(p.id === selected ? current(p) : p);
+    }
     // Hypothèse IA de la question affichée, pendant la saisie de la réponse.
     const hyp = $("#detail .hypothesis, #sheet .hypothesis");
     if (hyp) {
@@ -117,6 +122,7 @@ export function poll(delay) {
     delay ??
       (data?.proposals.some(checkInFlight) ||
       data?.proposals.some(aiInFlight) ||
+      data?.proposals.some(fixInFlight) ||
       data?.tickets.some((t) => t.status !== "exported" && !t.export_error) ||
       data?.source_jobs.some(jobInFlight)
         ? 2500

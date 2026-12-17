@@ -1,7 +1,7 @@
 // Arbitrage : piles de cartes par source, carte affichée, brouillons et décision.
 import { categories, decided } from "/shared/model.js";
 import { onAct, onAction } from "./actions.js";
-import { agentButton, aiReviewInfo, aiState, checkState, codeCheckInfo } from "./agents.js";
+import { agentButton, aiReviewInfo, aiState, checkState, codeCheckInfo, fixInfo } from "./agents.js";
 import { $, badge, cardState, chips, count, ficheRef, h, hero, icon, isReflection, parties, propsEditor, refTag, rich, statuses, tagsOf } from "./base.js";
 import { commentThread, entryComments } from "./comments.js";
 import { api, drafts, isNew, load, main, newBadge, openDeck, sourceName, toast } from "./core.js";
@@ -391,6 +391,7 @@ function detail(original, n, total) {
     comparison(x) +
     excerpt(x) +
     (x.status !== "rejected" ? codeCheckInfo(x) + aiReviewInfo(x) : "") +
+    (pending ? fixInfo(x) : "") +
     (pending ? propsEditor(x) : chips(x)) +
     (x.target && pending && entryComments(x.target).length
       ? commentThread(entryComments(x.target), null, { title: "Commentaires sur " + (ficheRef(x) || "la fiche") })
@@ -638,6 +639,14 @@ async function bulkRequest(kind) {
 export function changeDraft(key, value) {
   drafts.set(selected, { ...drafts.get(selected), [key]: value });
 }
+// Contenu de la carte affichée à modifier ; over : valeurs proposées (correction IA).
+export function editModal(over = {}) {
+  modal(
+    "Modifier la proposition",
+    editForm({ ...current(data.proposals.find((p) => p.id === selected)), ...over }) +
+      '<div class="actions"><button class="primary" data-act="apply-edit">Appliquer</button></div>',
+  );
+}
 // Actions des boutons.
 onAction({
   deck: async (d) => {
@@ -689,11 +698,7 @@ onAct({
     main();
   },
   edit: async () => {
-    modal(
-      "Modifier la proposition",
-      editForm(current(data.proposals.find((p) => p.id === selected))) +
-        '<div class="actions"><button class="primary" data-act="apply-edit">Appliquer</button></div>',
-    );
+    editModal();
   },
   "apply-edit": async () => {
     const ed = revised();

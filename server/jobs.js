@@ -7,7 +7,7 @@ import { id, now, Problem, requireThat, rows, sql, str } from "./core.js";
 import { runnerSeen } from "./runner.js";
 
 // Ordre de priorité du runner.
-export const jobKinds = ["check", "review", "hypothesis", "source", "ticket"];
+export const jobKinds = ["check", "review", "fix", "hypothesis", "source", "ticket"];
 const lease = 2 * 60 * 1000;
 export const gone = "Travail annulé ou repris ailleurs.";
 const kinds = new Map();

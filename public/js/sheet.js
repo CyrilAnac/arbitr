@@ -1,7 +1,7 @@
 // Panneau d'une fiche : modification, historique, décision, archivage.
 import { decided } from "/shared/model.js";
 import { onAct, onAction } from "./actions.js";
-import { aiReviewInfo, codeCheckInfo } from "./agents.js";
+import { aiReviewInfo, codeCheckInfo, fixInfo } from "./agents.js";
 import { $, badge, cats, chips, ficheRef, h, icon, isReflection, linked, propsEditor, questionRef, readProps, refTag, rich, select, tagEditor, tagsOf } from "./base.js";
 import { commentDrafts, commentThread, entryComments } from "./comments.js";
 import { api, load, openDeck, toast } from "./core.js";
@@ -277,6 +277,7 @@ function entryView(x) {
     codeCheckInfo(x, { readOnly: archived || reflecting }) +
     // Commentaire IA : celui de la carte, gardé avec la fiche ; pas de nouvelle demande depuis la fiche.
     (x.ai_review || x.review_job ? aiReviewInfo(x, { readOnly: archived }) : "") +
+    (archived ? "" : fixInfo(x)) +
     commentThread(entryComments(id), { entry: id }, { draft: commentDrafts.get(id) || "" }) +
     historyZone(id) +
     ((archived || reflecting) && !x.external_ticket ? "" : ficheTicket(x)) +
@@ -304,6 +305,18 @@ function entryView(x) {
         icon("box") +
         "Archiver</button>") +
     "</div></div>"
+  );
+}
+// Mise à jour d'une fiche, soumise à l'arbitrage ; over : valeurs proposées (correction IA).
+export function reviseModal(id, over = {}) {
+  const x = data.entries.find((r) => r.entry_id === id);
+  modal(
+    "Mettre à jour la fiche",
+    editForm({ ...x, ...over }) +
+      propsEditor(x) +
+      '<div class="actions"><button class="primary" data-revision="' +
+      h(x.entry_id) +
+      '">Soumettre à l’arbitrage</button></div>',
   );
 }
 // Questions ouvertes d'une fiche qu'on décide ou qu'on archive : classées
@@ -405,15 +418,7 @@ onAction({
     closeTab(Number(d.sheetClose));
   },
   revise: async (d) => {
-    const x = data.entries.find((r) => r.entry_id === d.revise);
-    modal(
-      "Mettre à jour la fiche",
-      editForm(x) +
-        propsEditor(x) +
-        '<div class="actions"><button class="primary" data-revision="' +
-        h(x.entry_id) +
-        '">Soumettre à l’arbitrage</button></div>',
-    );
+    reviseModal(d.revise);
   },
   revision: async (d) => {
     setBusy(true);

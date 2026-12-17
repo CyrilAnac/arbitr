@@ -1,9 +1,10 @@
 // Travaux du runner vus depuis l'interface : agent, vérification du code, commentaire et hypothèse IA.
 import { onAction } from "./actions.js";
-import { $, h, icon, linked } from "./base.js";
+import { $, h, icon, linked, rich } from "./base.js";
 import { api, load, runState, sourceName, toast } from "./core.js";
 import { poll } from "./refresh.js";
-import { entryModal } from "./sheet.js";
+import { editModal } from "./review.js";
+import { entryModal, reviseModal } from "./sheet.js";
 import { data, setBusy, sheetEntry } from "./state.js";
 import { slugClass } from "./tickets.js";
 
@@ -174,6 +175,64 @@ export function aiReviewInfo(card, { readOnly = false } = {}) {
   const tone = { Valider: "done", "À préciser": "running", Écarter: "failed" }[r.recommendation] || "";
   return '<div class="excerpt ai-review">' + head(r.recommendation, tone) + body + '<div class="code-check-foot">' + meta + button("Relancer") + "</div></div>";
 }
+// Correction proposée par l'IA, après une vérification du code ou un
+// commentaire IA : une demande libre, puis un titre et un contenu révisés, que
+// l'humain reprend (dans la carte, ou dans une mise à jour de la fiche).
+export const fixDrafts = new Map();
+export function fixState(card) {
+  if (card.fix_job) return runState(card.fix_job);
+  return card.fix ? "done" : "none";
+}
+export const fixInFlight = (card) => ["queued", "running"].includes(fixState(card));
+export function fixInfo(card) {
+  if (!card.code_status && !card.ai_review) return "";
+  const state = fixState(card),
+    f = card.fix ? JSON.parse(card.fix) : null;
+  const result = f
+    ? '<div class="fix-result"><div class="fix-text"><p class="fix-title"><strong>' +
+      h(f.title) +
+      "</strong></p>" +
+      rich(f.body) +
+      '</div><p class="agent-comment">' +
+      linked(f.note) +
+      '</p><div class="code-check-foot"><span class="meta">' +
+      h(new Date(card.fix_at).toLocaleString("fr-FR")) +
+      (card.fix_request ? " · « " + h(card.fix_request) + " »" : "") +
+      '</span><button class="outline" data-dismiss-fix="' +
+      h(card.id) +
+      '">' +
+      icon("close") +
+      'Écarter</button><button class="primary" data-take-fix="' +
+      h(card.id) +
+      '">' +
+      icon("edit") +
+      "Reprendre</button></div></div>"
+    : "";
+  const label = { running: "En cours", queued: waitLabel(), failed: "Sans correction", done: "" }[state] ?? "";
+  return (
+    '<div class="excerpt fix-panel" data-fix-panel="' +
+    h(card.id) +
+    '"><div class="excerpt-title">' +
+    icon("edit") +
+    (f && state === "done" ? "Correction proposée" : "Proposer une correction") +
+    (label ? '<span class="check-state ' + state + '">' + h(label) + "</span>" : "") +
+    "</div>" +
+    (state === "failed" ? '<p class="agent-comment">' + h(card.fix_job?.error) + "</p>" : "") +
+    (state === "queued" || state === "running" ? progress(state) : "") +
+    (f ? (state === "done" ? result : '<div class="previous-analysis"><div class="label">Précédente</div>' + result + "</div>") : "") +
+    '<label class="field fix-request"><span>Demande</span><textarea rows="2" maxlength="2000" data-fix-draft="' +
+    h(card.id) +
+    '">' +
+    h(fixDrafts.get(card.id) ?? "") +
+    '</textarea></label><div class="code-check-foot"><button class="outline" data-request-fix="' +
+    h(card.id) +
+    '"' +
+    agentButton() +
+    ">" +
+    icon("spark") +
+    "Proposer</button></div></div>"
+  );
+}
 // Documents clés cités par l'IA, regroupés par document.
 function aiDocuments(list) {
   if (!list.length) return "";
@@ -323,6 +382,27 @@ onAction({
     await api("/api/ai/request", { id: d.requestAi });
     await load();
     poll(1500);
+  },
+  requestFix: async (d) => {
+    setBusy(true);
+    const field = document.querySelector('[data-fix-draft="' + CSS.escape(d.requestFix) + '"]');
+    await api("/api/ai/fix", { id: d.requestFix, request: field?.value ?? "" });
+    fixDrafts.delete(d.requestFix);
+    await load();
+    toast("Correction demandée.");
+    poll(1500);
+  },
+  dismissFix: async (d) => {
+    setBusy(true);
+    await api("/api/ai/fix/dismiss", { id: d.dismissFix });
+    await load();
+  },
+  takeFix: async (d) => {
+    const card = data.proposals.find((p) => p.id === d.takeFix),
+      f = JSON.parse(card.fix);
+    // Carte à trancher : dans la carte ; fiche : mise à jour soumise à l'arbitrage.
+    if (card.status === "pending") editModal({ title: f.title, body: f.body });
+    else reviseModal(data.entries.find((e) => e.id === card.id).entry_id, { title: f.title, body: f.body });
   },
   requestCheck: async (d) => {
     setBusy(true);

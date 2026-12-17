@@ -7,7 +7,7 @@ Salle d’arbitrage installée dans le dépôt d’un projet. Les agents y dépo
 Prérequis :
 
 - Node.js 22.13+ ;
-- [Claude Code](https://claude.com/claude-code), installé et connecté sur la machine qui lance `npx arbitr`, pour les travaux lancés depuis l’interface : vérification du code, commentaire IA d’une carte, hypothèse IA d’une question, transcription d’un PDF, lecture d’un lien et cartes proposées pour une source déposée, export de ticket en un clic. Le reste d’arbitr (arbitrage, wiki, serveur MCP) fonctionne sans.
+- [Claude Code](https://claude.com/claude-code), installé et connecté sur la machine qui lance `npx arbitr`, pour les travaux lancés depuis l’interface : vérification du code, commentaire IA et correction proposée d’une carte, hypothèse IA d’une question, transcription d’un PDF, lecture d’un lien et cartes proposées pour une source déposée, export de ticket en un clic. Le reste d’arbitr (arbitrage, wiki, serveur MCP) fonctionne sans.
 
 ```
 npm install --save-dev arbitr   # prototype : npm install --save-dev ../arbitr
@@ -191,6 +191,10 @@ arbitr recoupe la réponse : une fiche ou un document inconnus sont retirés, un
 ## Vérifier le code
 
 Le bouton « Vérifier dans le code » d’une carte lance l’agent configuré (`"agent": "claude"`, option `"model"`) en mode non interactif dans le dépôt, avec les seuls outils Read, Grep et Glob. Le constat s’affiche sur la carte pendant l’arbitrage : « Pas implémenté », « Partiellement », « Déjà fait » ou « Écart », avec les fichiers concernés et la révision examinée. Si l’agent ne peut pas conclure, la vérification est en échec avec ce qui lui manque. « Relancer » recommence la vérification ; le constat précédent reste affiché jusqu’au nouveau. Sur une fiche, le constat est gardé par écrit, avec sa date : une nouvelle révision le reprend. Si son titre, son contenu ou son type ont changé depuis, il est marqué « sur la révision N, modifiée depuis » et « Tout vérifier dans le code » le refait ; une nouvelle priorité, des tags, le passage à « Implémenté » ou l’archivage le laissent à jour. Une fiche archivée ou en réflexion affiche son constat sans le relancer.
+
+## Proposer une correction
+
+Après une vérification du code ou un commentaire IA, une carte à trancher et une fiche (sauf archivée) ont une section **Proposer une correction** : une demande libre (par exemple « l’implémentation a raison »), puis « Proposer ». L’agent configuré reçoit le texte, les propriétés et les commentaires, le constat de la vérification du code, le commentaire IA et la demande. Il travaille dans le dépôt, en lecture seule (code et wiki publié), et rend un titre et un contenu corrigés, avec une note sur ce qu’il a changé. Rien n’est modifié de lui-même : « Reprendre » ouvre la modification de la carte, ou la mise à jour de la fiche soumise à l’arbitrage, remplies avec la correction, à relire avant d’appliquer. « Écarter » la retire. Une nouvelle demande garde la correction précédente affichée jusqu’à la suivante. La correction reste sur le poste (`.arbitr/`), sans être écrite dans le dépôt.
 
 ## Transférer les tickets
 

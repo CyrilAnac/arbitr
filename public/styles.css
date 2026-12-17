@@ -1328,6 +1328,24 @@ pre {
 .code-check-foot .stale {
   color: #8a5a12;
 }
+/* Correction proposée par l'IA */
+.fix-result {
+  margin-top: 8px;
+}
+.fix-text {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.fix-result .fix-title {
+  margin: 0 0 6px;
+}
+.fix-result .code-check-foot .meta {
+  margin-right: auto;
+}
+.fix-request {
+  margin: 12px 0 0;
+}
 .previous-analysis {
   margin-top: 12px;
   padding-top: 10px;

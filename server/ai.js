@@ -118,6 +118,69 @@ export async function reportAiReview(db, a) {
   requireThat(result.changes === 1, gone, 409);
   return review;
 }
+// Correction proposée par l'IA (jobs, sorte fix) : pour une carte à trancher
+// ou la version courante d'une fiche en vigueur ou en réflexion, à partir de
+// sa vérification du code et de son commentaire IA, et d'une demande libre
+// (« l'implémentation a raison »). Elle propose un titre et un contenu, que
+// l'humain reprend dans la carte ou dans une mise à jour à arbitrer.
+const fixable = `(p.code_status IS NOT NULL OR p.ai_review IS NOT NULL) AND p.archived_at IS NULL
+  AND (p.status='pending' OR EXISTS(SELECT 1 FROM entries e WHERE e.proposal=p.id AND e.wiki=1))`;
+export async function requestFix(db, b) {
+  const card = str(b.id, "carte", 250);
+  requireThat(b.request == null || typeof b.request === "string", "Demande : texte attendu.");
+  const request = (b.request ?? "").trim();
+  requireThat(request.length <= 2000, "Demande trop longue (2 000 caractères au plus).");
+  requireThat(
+    await first(db, `SELECT 1 AS ok FROM proposals p WHERE p.id=? AND ${fixable}`, card),
+    "Correction possible sur une carte à trancher ou une fiche en vigueur, après une vérification du code ou un commentaire IA.",
+    409,
+  );
+  // La correction précédente reste affichée jusqu'à la nouvelle.
+  await db.batch([sql(db, "UPDATE proposals SET fix_request=? WHERE id=?", request, card), requestJob(db, "fix", card)]);
+  return { id: card };
+}
+// Correction écartée : la carte ou la fiche n'en garde rien.
+export async function dismissFix(db, b) {
+  const card = str(b.id, "carte", 250);
+  await db.batch([
+    sql(db, "DELETE FROM jobs WHERE kind='fix' AND target=?", card),
+    sql(db, "UPDATE proposals SET fix=NULL,fix_at=NULL,fix_request=NULL WHERE id=?", card),
+  ]);
+  return { id: card };
+}
+jobKind("fix", async (db, target) => {
+  const job = await first(
+    db,
+    `SELECT p.id,p.title,p.body,p.category,p.maturity,p.priority,p.stakeholders,p.tags,p.scope,p.delivery,${threadOf("p")} AS comments,
+    p.status,p.target,p.quote,p.code_status,p.code_comment,p.checked_at,p.ai_review,p.ai_at,p.fix_request AS request,
+    s.title AS source_title,(SELECT e.ref FROM entries e WHERE e.proposal=p.id AND e.wiki=1) AS ref
+    FROM proposals p JOIN sources s ON s.id=p.source WHERE p.id=? AND ${fixable}`,
+    target,
+  );
+  if (!job) return null;
+  const review = job.ai_review ? JSON.parse(job.ai_review) : null;
+  return { job: { ...job, ai_review: review && { recommendation: review.recommendation, summary: review.summary } } };
+});
+export async function reportFix(db, a) {
+  const f = a.fix || {};
+  const fix = {
+    title: str(f.title, "titre", 250),
+    body: str(f.body, "contenu"),
+    note: str(f.note, "note", 2000),
+  };
+  const time = now();
+  const [held, ...heldArgs] = heldBy("fix", "proposals.id", str(a.operation_id, "operation_id", 160), time);
+  const result = await sql(
+    db,
+    `UPDATE proposals SET fix=?,fix_at=? WHERE id=? AND ${held}`,
+    JSON.stringify(fix),
+    time,
+    str(a.id, "carte", 250),
+    ...heldArgs,
+  ).run();
+  requireThat(result.changes === 1, gone, 409);
+  return fix;
+}
 // Hypothèse IA d'une question ouverte : idée de réponse tirée du wiki, des
 // documents clés et des questions déjà répondues. Travail du runner (jobs,
 // sorte hypothesis), comme le commentaire IA d'une carte.
@@ -185,10 +248,13 @@ export async function reportQuestionHypothesis(db, a) {
 export const runnerTools = {
   report_ai_review: reportAiReview,
   report_question_hypothesis: reportQuestionHypothesis,
+  report_fix: reportFix,
 };
 // Routes POST de l'interface : (db, corps, env).
 export const routes = {
   "/api/ai/request": (db, b) => requestAiReview(db, str(b.id, "carte", 250)),
   "/api/ai/batch": (db, b) => requestEach(db, b.ids, requestAiReview),
   "/api/questions/hypothesis": requestQuestionHypothesis,
+  "/api/ai/fix": requestFix,
+  "/api/ai/fix/dismiss": dismissFix,
 };
