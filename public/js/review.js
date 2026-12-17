@@ -461,6 +461,7 @@ async function reviewCard(kind) {
     play = leaveCard();
   }
   drafts.delete(x.id);
+  lastDecision = kind === "pending" ? lastDecision : x.id;
   await load();
   play();
   toast(
@@ -470,8 +471,26 @@ async function reviewCard(kind) {
       pending: "Brouillon enregistré.",
       rejected: "Carte écartée.",
     }[kind],
+    kind === "pending" ? "" : '<button class="toast-action" data-act="undo-review" aria-keyshortcuts="Z">Annuler</button>',
   );
   if (kind === "ticket") poll(1500);
+}
+// Dernière carte tranchée seule : sa décision s'annule (Z, ou le bouton du
+// message) tant que rien n'a changé depuis ; la carte revient dans sa pile.
+let lastDecision = "";
+export const canUndo = () => !!lastDecision;
+export async function undoDecision() {
+  const id = lastDecision;
+  if (!id) return;
+  lastDecision = "";
+  await api("/api/review/undo", { id });
+  await load();
+  const x = data.proposals.find((p) => p.id === id);
+  if (x) {
+    openDeck(x.source, x);
+    returnCard();
+  }
+  toast("Décision annulée : la carte est de nouveau à trancher.");
 }
 // Actions groupées : sur les cartes affichées de la pile (onglet, sous-pile, recherche
 // comprise). Vérification du code et commentaire IA : cartes sans résultat à
@@ -596,6 +615,7 @@ async function bulkReview(kind) {
     return { ...x, stakeholders: parties(x), tags: tagsOf(x) };
   });
   const r = await api("/api/review/batch", { outcome: kind, cards });
+  lastDecision = "";
   for (const x of cards) if (!r.skipped.some((k) => k.id === x.id)) drafts.delete(x.id);
   closeModal();
   setSelected("");
@@ -661,6 +681,9 @@ onAction({
   },
 });
 onAct({
+  "undo-review": async () => {
+    await undoDecision();
+  },
   "bulk-toggle": async () => {
     bulkOpen = !bulkOpen;
     main();

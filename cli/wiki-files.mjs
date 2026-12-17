@@ -393,7 +393,8 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
   const dir = join(root, config.wiki);
   mkdirSync(dir, { recursive: true });
   const { fiches, names } = readFiches(dir);
-  const { entries, edits, questions } = await json(await call("/api/repo/state"));
+  const { entries, edits, questions, held } = await json(await call("/api/repo/state"));
+  const withdrawn = new Set(held);
   const ops = [],
     writes = [],
     removes = [],
@@ -409,6 +410,10 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
     const e = asEntry(row),
       f = fiches.get(e.id);
     known.add(e.id);
+    // Décision annulée : la fiche retirée (fichier effacé, puis fiche oubliée au
+    // passage suivant) ; les commentaires revenus à la carte restent hors du fichier.
+    const gone = !e.wiki && e.status !== "approved";
+    if (f) f.comments = f.comments.filter((c) => !withdrawn.has(c.id));
     // Commentaires : ceux du fichier (nouveaux ou changés) entrent en base ;
     // ceux de la base manquent au fichier → il est réécrit.
     let missing = false;
@@ -451,10 +456,12 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
       if (e.wiki) writes.push(e);
       else if (f) removes.push(f.file);
       ops.push({ op: "synced", id: e.id, rev: e.revision });
+      again ||= gone;
       continue;
     }
     if (!f) {
-      if (e.wiki) ops.push({ op: "unpublish", id: e.id });
+      if (gone) ops.push({ op: "forget", id: e.id });
+      else if (e.wiki) ops.push({ op: "unpublish", id: e.id });
       continue;
     }
     if (f.revision !== e.revision || !e.wiki) {

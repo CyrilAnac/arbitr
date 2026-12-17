@@ -1,12 +1,12 @@
 // Clavier : carte visée, raccourcis.
 import { onAct } from "./actions.js";
 import { $, h } from "./base.js";
-import { modal } from "./dialog.js";
+import { modal, warn } from "./dialog.js";
 import { moveCard, reorderSetting } from "./drag.js";
 import { questionDeck, questionShown } from "./questions.js";
-import { step } from "./review.js";
+import { canUndo, step, undoDecision } from "./review.js";
 import { closeSheet, entryModal, questionSheet } from "./sheet.js";
-import { busy, data, deckId, sheetEntry, sheetQuestion, view } from "./state.js";
+import { busy, data, deckId, setBusy, sheetEntry, sheetQuestion, view } from "./state.js";
 import { partyShown } from "./party.js";
 import { wikiShown } from "./wiki.js";
 
@@ -97,6 +97,7 @@ const shortcuts = [
       [["T"], "Wiki + ticket"],
       [["X"], "Écarter"],
       [["S"], "Enregistrer le brouillon"],
+      [["Z"], "Annuler la dernière décision"],
     ],
   ],
   [
@@ -168,6 +169,14 @@ document.addEventListener("keydown", (e) => {
       e.preventDefault();
       button.click();
     }
+  }
+  // Dernière décision annulée, depuis l'arbitrage.
+  if (e.key.toLowerCase() === "z" && !e.shiftKey && view === "review" && !busy && canUndo()) {
+    e.preventDefault();
+    setBusy(true);
+    undoDecision()
+      .catch(warn)
+      .finally(() => setBusy(false));
   }
 });
 // Wiki, questions, partie prenante : une ligne du tableau ouvre sa fiche (ou sa question)

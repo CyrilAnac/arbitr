@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { testEnv } from "./test-env.mjs";
 test("import, validation, wiki, export de tickets et mise à jour concurrente", async (t) => {
-  const { db, call, state } = testEnv(t);
+  const { db, call, state, elapse } = testEnv(t);
   const wiki = () => call("/api/wiki");
   const point = {
     title: "Suivi",
@@ -62,6 +62,9 @@ test("import, validation, wiki, export de tickets et mise à jour concurrente", 
   );
   assert.equal(entry.source.quote, point.quote);
   assert.deepEqual((await mcp("list_ready_tickets", {})).destination, { tool: "Outil test", target: "PM" });
+  // Le ticket attend le délai d'annulation de la décision.
+  assert.deepEqual(await ready(), []);
+  elapse();
   const [ticket] = await ready();
   assert.equal(ticket.entry_id, entry.id);
   assert.equal(ticket.comments, "Cyril : À vérifier");
@@ -132,6 +135,7 @@ test("import, validation, wiki, export de tickets et mise à jour concurrente", 
   await review(ticketOnly, "approved", { ticket: true, maturity: "Décidé" });
   assert.equal((await wiki()).length, 2);
   const open = (await state()).tickets.find((t) => t.title === "Seulement un ticket");
+  elapse();
   assert.equal((await ready())[0].id, open.id);
   await mcp("claim_ticket_export", { id: open.id, operation_id: "lost" });
   assert.deepEqual(await ready(), []);

@@ -73,5 +73,8 @@ export function testEnv(t) {
   }
   // Travail du runner sur une cible (table jobs), null sans travail.
   const job = (kind, target) => db.get("SELECT * FROM jobs WHERE kind=? AND target=?", kind, target);
-  return { db, env, call, tool, runner: runnerCall, state, seed, job };
+  return { db, env, call, tool, runner: runnerCall, state, seed, job, elapse: () => elapse(db) };
 }
+// Délai d'annulation écoulé : les travaux différés (ticket demandé en
+// tranchant une carte) deviennent disponibles.
+export const elapse = (db) => db.run("UPDATE jobs SET requested=? WHERE requested>?", new Date().toISOString(), new Date().toISOString());

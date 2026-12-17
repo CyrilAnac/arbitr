@@ -56,7 +56,7 @@ test("runner : réservation, renouvellement, échec, rapport et relance", async 
 });
 
 test("file des travaux : priorité par sorte, cible supprimée, ticket sans destination", async (t) => {
-  const { env, call, state, seed, runner, job } = testEnv(t);
+  const { env, call, state, seed, runner, job, elapse } = testEnv(t);
   await seed(["pending", "pending"]);
   const [a, b] = (await state()).proposals;
   // Commentaire IA demandé avant la vérification : la vérification passe d'abord.
@@ -80,6 +80,7 @@ test("file des travaux : priorité par sorte, cible supprimée, ticket sans dest
   await call("/api/review", { ...fiche, maturity: "Décidé", outcome: "ticket" });
   const ticket = (await state()).tickets[0];
   assert.ok(job("ticket", ticket.id));
+  elapse();
   env.TICKETS.set(null);
   assert.equal((await runner("claim_next_job", { operation_id: "op3" })).job, null);
   assert.equal(job("ticket", ticket.id).error, "Destination des tickets non configurée.");

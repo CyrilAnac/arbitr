@@ -21,7 +21,8 @@ export async function state(db, env = {}) {
       db,
       "SELECT * FROM proposals ORDER BY created DESC,rowid",
     ),
-    rows(db, bookQuery + " ORDER BY e.rowid DESC"),
+    // Sans les fiches retirées par une annulation, en attente d'effacement.
+    rows(db, bookQuery + " WHERE e.wiki=1 OR p.status='approved' ORDER BY e.rowid DESC"),
     ticketRows(db),
     rows(
       db,

@@ -46,7 +46,8 @@ export const newTicket = (db, entry, proposal, time) =>
   );
 // onlyOpen : tickets demandés, pas encore exportés ni réservés.
 export function ticketRows(db, onlyOpen = false) {
-  const filter = onlyOpen ? " WHERE t.exported_at IS NULL AND NOT COALESCE(j.claim_until>?,0)" : "";
+  // Ticket demandé en tranchant une carte : disponible après le délai d'annulation.
+  const filter = onlyOpen ? " WHERE t.exported_at IS NULL AND NOT COALESCE(j.claim_until>?,0) AND COALESCE(j.requested<=?,1)" : "";
   const time = now();
   return rows(
     db,
@@ -61,7 +62,7 @@ export function ticketRows(db, onlyOpen = false) {
       filter +
       " ORDER BY t.rowid",
     time,
-    ...(onlyOpen ? [time] : []),
+    ...(onlyOpen ? [time, time] : []),
   );
 }
 // Destination des tickets : arbitr.config.json, lu et écrit par le CLI (env.TICKETS).
@@ -107,12 +108,13 @@ export async function claimTicket(db, a) {
   const result = await sql(
     db,
     `UPDATE jobs SET claim=?,claim_until=?,error=NULL WHERE kind='ticket' AND target=?
-    AND (claim IS NULL OR claim=? OR claim_until<=?)
+    AND (claim IS NULL OR claim=? OR claim_until<=?) AND requested<=?
     AND EXISTS(SELECT 1 FROM ticket_exports WHERE id=? AND exported_at IS NULL)`,
     key,
     until,
     ticket,
     key,
+    time,
     time,
     ticket,
   ).run();

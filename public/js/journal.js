@@ -55,6 +55,8 @@ function journalEvents() {
             ? "Fiche archivée"
             : r.origin === "restore"
               ? "Fiche restaurée"
+              : r.origin === "undo"
+                ? "Mise à jour annulée"
               : before && isReflection(before) && !isReflection(p)
                 ? "Fiche décidée"
                 : before && !isReflection(before) && isReflection(p)

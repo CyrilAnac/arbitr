@@ -93,8 +93,9 @@ export async function claimNextJob(db, a, env) {
   const order = "CASE kind " + jobKinds.map((k, i) => `WHEN '${k}' THEN ${i}`).join(" ") + " END";
   const candidates = await rows(
     db,
-    `SELECT kind,target FROM jobs WHERE error IS NULL AND (claim IS NULL OR claim_until<=?)
+    `SELECT kind,target FROM jobs WHERE error IS NULL AND (claim IS NULL OR claim_until<=?) AND requested<=?
     ORDER BY ${order},requested,rowid LIMIT 20`,
+    now(),
     now(),
   );
   for (const { kind, target } of candidates) {

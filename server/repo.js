@@ -13,7 +13,7 @@ import { numberQuestions } from "./questions.js";
 export async function repoState(db) {
   const entries = await rows(
     db,
-    `SELECT e.id,e.rev AS revision,e.ref,e.wiki,e.synced_rev,e.external_ticket,p.title,p.body,p.category,p.maturity,p.priority,
+    `SELECT e.id,e.rev AS revision,e.ref,e.wiki,e.synced_rev,e.external_ticket,p.status,p.title,p.body,p.category,p.maturity,p.priority,
     p.stakeholders,p.tags,p.scope,p.delivery,p.quote,p.archived_at,p.archive_reason,s.title AS source_title,s.url AS source_url,
     p.code_status,p.code_comment,p.checked_at,p.code_rev,p.ai_review,p.ai_at,p.ai_rev
     FROM entries e JOIN proposals p ON p.id=e.proposal JOIN sources s ON s.id=p.source`,
@@ -40,7 +40,10 @@ export async function repoState(db) {
     FROM questions q LEFT JOIN sources s ON s.id=q.source LEFT JOIN entries e ON e.id=q.entry
     LEFT JOIN proposals ep ON ep.id=e.proposal ORDER BY q.created,q.rowid`,
   );
-  return { entries: entries.map((e) => ({ ...e, comments: threads.get(e.id) ?? [] })), edits, questions };
+  // Commentaires revenus à une carte (décision annulée) : ceux du fichier ne
+  // rejoignent plus la fiche.
+  const held = (await rows(db, "SELECT id FROM comments WHERE entry IS NULL")).map((c) => c.id);
+  return { entries: entries.map((e) => ({ ...e, comments: threads.get(e.id) ?? [] })), edits, questions, held };
 }
 // Fiche lue dans le dépôt, qui fait foi : les valeurs paramétrables
 // (priorité, livraison, parties prenantes) ne sont pas recoupées avec les
@@ -180,6 +183,23 @@ const repoOps = {
   },
   async unpublish(db, o) {
     await sql(db, "UPDATE entries SET wiki=0 WHERE id=?", o.id).run();
+  },
+  // Fiche retirée par l'annulation de sa décision, son fichier effacé : elle
+  // disparaît, son numéro est libéré. Ce qui s'y rattache encore revient à sa carte.
+  async forget(db, o) {
+    const e = await first(
+      db,
+      "SELECT e.id,e.proposal FROM entries e JOIN proposals p ON p.id=e.proposal WHERE e.id=? AND e.wiki=0 AND p.status<>'approved' AND e.synced_rev=e.rev",
+      str(o.id, "fiche", 250),
+    );
+    if (!e) return;
+    await db.batch([
+      sql(db, "UPDATE comments SET entry=NULL,rev=NULL,proposal=COALESCE(proposal,?) WHERE entry=?", e.proposal, e.id),
+      sql(db, "UPDATE questions SET entry=NULL,rev=rev+1 WHERE entry=?", e.id),
+      sql(db, "DELETE FROM ticket_exports WHERE entry=? AND exported_at IS NULL", e.id),
+      sql(db, "DELETE FROM revisions WHERE entry=?", e.id),
+      sql(db, "DELETE FROM entries WHERE id=?", e.id),
+    ]);
   },
   // La fiche du dépôt devient la version publiée, telle qu'elle a été arbitrée ailleurs.
   async adopt(db, o) {

@@ -43,6 +43,7 @@ function revisionOrigin(r) {
   if (r.origin === "direct") return "Modification directe";
   if (r.origin === "archive") return "Archivée" + (r.archive_reason ? " · " + r.archive_reason : "");
   if (r.origin === "restore") return "Restaurée";
+  if (r.origin === "undo") return "Mise à jour annulée";
   if (r.origin === "wiki") return "Créée dans le wiki";
   return (r.rev === 1 ? "Arbitrage · " : "Mise à jour arbitrée · ") + (r.source_title || "");
 }

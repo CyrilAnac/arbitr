@@ -15,6 +15,7 @@ import { init } from "../cli/init.mjs";
 import { openProject, suggestDestination } from "../cli/project.mjs";
 import { execFileSync } from "node:child_process";
 import { syncWiki } from "../cli/wiki-files.mjs";
+import { elapse } from "./test-env.mjs";
 
 function repo() {
   const root = mkdtempSync(join(tmpdir(), "arbitr-"));
@@ -373,6 +374,7 @@ test("export en un clic : fiche « Décidé », file, réservation, échec, rela
   assert.match(early.body.error, /Destination des tickets/);
   await r.p.tool("set_ticket_destination", { tool: "GitHub Issues", target: "acme/portail-client" });
   await r.approve(a, { ticket: true, maturity: "Décidé" });
+  elapse(r.p.db);
   const b = await r.submit("Relance par mail", "Une relance part après 7 jours.");
   await r.approve(b, { maturity: "Réflexion" });
   // Une fiche en réflexion n'a pas de ticket ; décidée, elle en demande un.
@@ -730,6 +732,7 @@ test("historique d'une fiche lu dans git ; ticket exporté écrit dans la fiche"
   await r.p.tool("set_ticket_destination", { tool: "GitHub Issues", target: "acme/portail-client" });
   const card = await r.submit("Clôture d'un dossier", "Seul le responsable clôture.");
   await r.approve(card, { ticket: true, maturity: "Décidé" });
+  elapse(r.p.db);
   await r.sync();
   commit("Alice");
   const update = async (changes) => {

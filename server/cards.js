@@ -364,15 +364,17 @@ export async function review(db, b, env = {}) {
       ),
     );
   // Une carte validée devient une fiche, ou la révision suivante de sa fiche.
-  const entry = item.target || id();
+  // Fiche retirée par une annulation, pas encore effacée : elle est reprise.
+  const withdrawn = !item.target && (await first(db, "SELECT id FROM entries WHERE proposal=? AND wiki=0", item.id));
+  const entry = item.target || withdrawn?.id || id();
   if (status === "approved") {
-    if (item.target)
+    if (item.target || withdrawn)
       batch.push(
         sql(
           db,
           "UPDATE entries SET proposal=?,rev=rev+1,wiki=1 WHERE id=? AND EXISTS(SELECT 1 FROM proposals WHERE id=? AND review_token=?)",
           item.id,
-          item.target,
+          entry,
           item.id,
           reviewToken,
         ),
@@ -405,7 +407,17 @@ export async function review(db, b, env = {}) {
       ),
     );
   }
-  if (withTicket) batch.push(newTicket(db, entry, item.id, time));
+  // Le ticket part après le délai d'annulation de la décision.
+  if (withTicket)
+    batch.push(
+      newTicket(db, entry, item.id, time),
+      sql(
+        db,
+        "UPDATE jobs SET requested=? WHERE kind='ticket' AND target IN (SELECT id FROM ticket_exports WHERE proposal=? AND exported_at IS NULL)",
+        new Date(Date.now() + undoDelay).toISOString(),
+        item.id,
+      ),
+    );
   const result = await db.batch(batch);
   requireThat(
     result[0].changes === 1,
@@ -414,6 +426,84 @@ export async function review(db, b, env = {}) {
   );
   await numberEntries(db);
   return { status };
+}
+// Annulation d'une décision (interface seulement) : la carte revient à
+// trancher, avec ce qui a été décidé. Écartée : rien d'autre. Nouvelle fiche :
+// retirée du wiki (wiki=0, révision suivante : la synchronisation efface son
+// fichier puis la fiche, opération forget de server/repo.js), son numéro
+// libéré. Mise à jour : la version précédente redevient courante, en révision
+// suivante (origine undo). Les commentaires de la carte la suivent. Refusée
+// si la fiche a changé depuis, si une question porte sur la nouvelle fiche,
+// si le ticket demandé est déjà en cours de création, ou pour une retouche du
+// dépôt (le fichier fait foi).
+export const undoDelay = 15_000;
+export async function undoReview(db, b) {
+  const item = await first(db, "SELECT * FROM proposals WHERE id=?", str(b.id, "carte", 250));
+  requireThat(item, "Proposition introuvable.", 404);
+  requireThat(item.status !== "pending", "Carte pas encore tranchée.", 409);
+  requireThat(!item.origin?.startsWith("repo"), "Retouche du dépôt : sa décision ne s'annule pas.", 409);
+  const changed = "La fiche a changé depuis la décision : elle ne s'annule plus.";
+  // La carte revient d'abord ; le reste ne s'applique que si elle est revenue.
+  const token = id();
+  const card = (baseRev = null) =>
+    sql(
+      db,
+      "UPDATE proposals SET status='pending',decided_at=NULL,review_token=?,rev=rev+1,base_rev=COALESCE(?,base_rev) WHERE id=? AND rev=? AND status=?",
+      token,
+      baseRev,
+      item.id,
+      item.rev,
+      item.status,
+    );
+  const back = " AND EXISTS(SELECT 1 FROM proposals WHERE id=? AND review_token=?)",
+    mine = [item.id, token];
+  const run = async (batch) =>
+    requireThat((await db.batch(batch))[0].changes === 1, "La carte a changé. Recharge les données avant de poursuivre.", 409);
+  if (item.status === "rejected") {
+    await run([card()]);
+    return { status: "pending" };
+  }
+  // Fiche issue de la décision, encore dans cette révision.
+  const e = await first(
+    db,
+    `SELECT e.id,e.rev FROM entries e JOIN revisions r ON r.entry=e.id AND r.rev=e.rev
+    WHERE e.proposal=? AND e.wiki=1 AND r.proposal=? AND r.origin='arbitrage'`,
+    item.id,
+    item.id,
+  );
+  requireThat(e, changed, 409);
+  const ticket = await first(
+    db,
+    `SELECT t.id,t.exported_at,COALESCE(j.claim_until>?,0) AS claimed FROM ticket_exports t
+    LEFT JOIN jobs j ON j.kind='ticket' AND j.target=t.id WHERE t.proposal=?`,
+    now(),
+    item.id,
+  );
+  requireThat(!ticket?.exported_at && !ticket?.claimed, "Le ticket est déjà créé ou en cours de création : la décision ne s'annule plus.", 409);
+  const at = [e.id, e.rev, item.id];
+  if (!item.target) {
+    requireThat(!(await first(db, "SELECT 1 AS ok FROM questions WHERE entry=?", e.id)), "Une question porte sur cette fiche : la décision ne s'annule plus.", 409);
+    // Tout le fil de la fiche revient à la carte.
+    await run([
+      card(),
+      sql(db, "UPDATE comments SET entry=NULL,rev=NULL,proposal=? WHERE entry=?" + back, item.id, e.id, ...mine),
+      sql(db, "DELETE FROM ticket_exports WHERE proposal=? AND exported_at IS NULL" + back, item.id, ...mine),
+      sql(db, "DELETE FROM revisions WHERE entry=?" + back, e.id, ...mine),
+      sql(db, "UPDATE entries SET wiki=0,rev=rev+1 WHERE id=? AND rev=? AND proposal=?" + back, ...at, ...mine),
+    ]);
+  } else {
+    const before = await first(db, "SELECT proposal FROM revisions WHERE entry=? AND rev=?", e.id, e.rev - 1);
+    requireThat(before, changed, 409);
+    // La carte suit la version rétablie (base_rev), pour être tranchée de nouveau.
+    await run([
+      card(e.rev + 1),
+      sql(db, "UPDATE comments SET entry=NULL,rev=NULL WHERE proposal=? AND entry=?" + back, item.id, e.id, ...mine),
+      sql(db, "DELETE FROM ticket_exports WHERE proposal=? AND exported_at IS NULL" + back, item.id, ...mine),
+      sql(db, "UPDATE entries SET proposal=?,rev=rev+1 WHERE id=? AND rev=? AND proposal=?" + back, before.proposal, ...at, ...mine),
+      revision(db, before.proposal, "undo", now()),
+    ]);
+  }
+  return { status: "pending" };
 }
 // Même sortie pour plusieurs cartes d'une pile (wiki ou écartées), chacune
 // tranchée comme seule (b.cards : ce que l'interface affiche, brouillons
@@ -557,4 +647,5 @@ export const routes = {
   "/api/import": ingest,
   "/api/review": review,
   "/api/review/batch": reviewBatch,
+  "/api/review/undo": undoReview,
 };
