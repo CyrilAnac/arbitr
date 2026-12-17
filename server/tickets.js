@@ -367,7 +367,7 @@ export const tools = [
           type: "array",
           items: { type: "string" },
           description:
-            "Outils que l'agent lancé par arbitr peut utiliser pour suivre la procédure : outils MCP (mcp__linear ou mcp__linear__create_issue) ou commandes Bash(jira issue create *). Tous ceux dont la procédure a besoin, et rien d'autre. Inutile pour GitHub Issues et GitLab Issues (gh, glab).",
+            "Outils que l'agent lancé par arbitr peut utiliser pour suivre la procédure : outils MCP (mcp__linear ou mcp__linear__create_issue) ou commandes Bash(jira issue create *). Tous ceux dont la procédure a besoin, et rien d'autre ; la lecture des fichiers du dépôt est toujours permise. Inutile pour GitHub Issues et GitLab Issues (gh, glab).",
         },
       },
       required: ["tool", "target"],

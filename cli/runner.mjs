@@ -481,11 +481,12 @@ const destinationTools = {
     "Bash(glab label list *)",
   ],
 };
+// Outils de l'agent d'export : ceux de la destination, plus la lecture du
+// dépôt (la procédure peut renvoyer à ses fichiers : modèle de ticket,
+// conventions). Aucun sans outil de destination.
 export function exportTools(destination) {
-  return [
-    ...(destinationTools[destination.tool.trim().toLowerCase()] || []),
-    ...(destination.agentTools || []),
-  ];
+  const own = [...(destinationTools[destination.tool.trim().toLowerCase()] || []), ...(destination.agentTools || [])];
+  return own.length ? [...readOnly.allow, ...own] : [];
 }
 // Une pause du runner ne retient pas le processus (le serveur s'en charge).
 const pause = (ms) => new Promise((r) => setTimeout(r, ms).unref());

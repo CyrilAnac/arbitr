@@ -240,7 +240,7 @@ Dans l’interface, la destination s’affiche dans le bloc « Ticket » de chaq
 
 « Créer le ticket » met la demande en file. Le serveur arbitr local lance alors l’agent configuré (`claude -p`) dans le dépôt, avec la destination, sa procédure et le marqueur du ticket. L’agent suit la procédure : il cherche d’abord le marqueur dans la destination pour ne pas créer de doublon, puis crée le ticket. arbitr enregistre la référence et le lien. En cas d’échec, la raison s’affiche sur le ticket, avec « Relancer ».
 
-L’agent n’a accès qu’aux outils de la destination :
+L’agent peut lire les fichiers du dépôt (la procédure peut renvoyer à un modèle de ticket) et n’a accès qu’aux outils de la destination :
 
 - **GitHub Issues** : `gh issue list/view/create`, `gh search issues`, `gh label list`, avec l’authentification `gh` de la machine. arbitr relit ensuite le ticket avec `gh` pour vérifier qu’il porte le marqueur.
 - **GitLab Issues** : la même chose avec `glab`.

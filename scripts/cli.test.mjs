@@ -411,8 +411,10 @@ test("export en un clic : fiche « Décidé », file, réservation, échec, rela
   const A = (await ticketOf(a)).id,
     B = (await ticketOf(b)).id;
 
-  assert.deepEqual(exportTools({ tool: "GitHub Issues" }).length, 5);
-  assert.deepEqual(exportTools({ tool: "Linear", agentTools: ["mcp__linear"] }), ["mcp__linear"]);
+  assert.deepEqual(exportTools({ tool: "GitHub Issues" }).length, 8);
+  // Lecture du dépôt en plus : la procédure peut renvoyer à un modèle de ticket.
+  assert.deepEqual(exportTools({ tool: "Linear", agentTools: ["mcp__linear"] }), ["Read", "Grep", "Glob", "mcp__linear"]);
+  assert.deepEqual(exportTools({ tool: "Linear" }), []);
   await assert.rejects(
     r.p.tool("set_ticket_destination", { tool: "Linear", target: "ENG", agent_tools: ["Bash"] }),
     /agent_tools/,
