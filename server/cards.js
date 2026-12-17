@@ -5,7 +5,7 @@ import { first, id, now, option, Problem, requireThat, sql, str } from "./core.j
 import { numberEntries, revision } from "./fiches.js";
 import { maxImportBytes, maxImportPoints } from "./import-limits.js";
 import { cardType, properties } from "./properties.js";
-import { answersChecked, answerSchema, fileAnswers, proposeAnswers } from "./questions.js";
+import { agentOrigin, answersChecked, answerSchema, fileAnswers, proposeAnswers } from "./questions.js";
 import { me, settings } from "./settings.js";
 import { partLength } from "./sources.js";
 import { newTicket, ticketAllowed } from "./tickets.js";
@@ -67,6 +67,10 @@ export async function ingest(db, b, env = {}, { empty = false } = {}) {
     });
     if (quote && !transcript.includes(quote))
       problems.push("extrait absent de la transcription (citation exacte et contiguë attendue)");
+    // Doute sur la transcription : il devient un commentaire de l'agent sur la carte.
+    const doubt = x.doubt == null || x.doubt === "" ? "" : typeof x.doubt === "string" ? x.doubt.trim() : null;
+    if (doubt === null) problems.push("doubt doit être un texte");
+    else if (doubt.length > 2000) problems.push("doubt trop long (2000 caractères au plus)");
     const target = x.target ?? null,
       baseRev = x.base_rev ?? null;
     if (target !== null && (typeof target !== "string" || !target.trim()))
@@ -88,6 +92,7 @@ export async function ingest(db, b, env = {}, { empty = false } = {}) {
         ...props,
         target: target?.trim() || null,
         base_rev: target ? baseRev : null,
+        doubt,
       });
   });
   let found = [];
@@ -258,16 +263,33 @@ export async function ingest(db, b, env = {}, { empty = false } = {}) {
     group = [];
     length = 0;
   }
+  const doubts = [];
   for (const item of items) {
     const pointId = id();
     firstPoint ??= pointId;
-    const { index, ...point } = item;
+    const { index, doubt, ...point } = item;
+    if (doubt) doubts.push([pointId, doubt]);
     const value = JSON.stringify({ ...point, id: pointId });
     if (length + value.length > partLength) flush();
     group.push(value);
     length += value.length + 1;
   }
   flush();
+  for (const [pointId, doubt] of doubts)
+    batch.push(
+      sql(
+        db,
+        "INSERT INTO comments(id,entry,proposal,rev,author,agent,body,created) VALUES(?,?,?,?,?,?,?,?)",
+        id(),
+        null,
+        pointId,
+        null,
+        agentOrigin,
+        1,
+        doubt,
+        date,
+      ),
+    );
   if (firstPoint)
     batch.push(
       sql(db, "INSERT INTO imports(fingerprint,source,first_point) VALUES(?,?,?)", key, sid, firstPoint),
@@ -612,6 +634,11 @@ export const tools = [
                 minimum: 1,
                 description:
                   "Avec target, et seulement avec lui : révision de la fiche sur laquelle la modification se base (champ revision de read_wiki, ou revision: dans le fichier). Si la fiche a changé depuis, l'envoi est refusé.",
+              },
+              doubt: {
+                type: "string",
+                description:
+                  "Doute sur la transcription d'un passage dont dépend la carte (mot incompréhensible, nom, chiffre ou terme métier douteux) : le passage, la lecture retenue et les autres possibles. Ajouté en commentaire de la carte. Vide sans doute.",
               },
             },
             required: ["title", "body", "quote", "category"],
