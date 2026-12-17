@@ -1,10 +1,11 @@
 // Mise à jour sans recharger la page.
 import { aiInFlight, aiReviewInfo, aiState, checkInFlight, checkState, codeCheckInfo, fixInFlight, fixInfo, fixState, hypothesisInfo, hypothesisState } from "./agents.js";
 import { $ } from "./base.js";
-import { loadState, render, seenSources, toast } from "./core.js";
+import { loadState, render, runState, seenSources, toast } from "./core.js";
 import { current } from "./review.js";
+import { askInFlight, askList } from "./search.js";
 import { jobInFlight } from "./sources.js";
-import { busy, data, epoch, selected, setData } from "./state.js";
+import { busy, data, epoch, selected, setData, sheetActive, sheetTabs } from "./state.js";
 import { ficheTicket, ticketState } from "./tickets.js";
 
 // Les sources envoyées par un agent et les résultats des vérifications
@@ -29,6 +30,8 @@ function signature(d) {
     d.project.runner_agent,
     d.project.runner_agent_error,
     d.questions.map((q) => [q.id, q.rev, q.status, hypothesisState(q), q.ai_at]),
+    d.asks.map((a) => [a.id, a.answered_at]),
+    d.jobs.filter((j) => j.kind === "ask").map((j) => [j.target, runState(j)]),
   ]);
 }
 async function refresh() {
@@ -73,6 +76,13 @@ async function refresh() {
     for (const zone of document.querySelectorAll("[data-fix-panel]")) {
       const p = data.proposals.find((x) => x.id === zone.dataset.fixPanel);
       if (p && !zone.contains(document.activeElement)) zone.outerHTML = fixInfo(p.id === selected ? current(p) : p);
+    }
+    // Demandes à l'IA de l'onglet de recherche, pendant une saisie.
+    const asks = $("#sheet [data-ask-list]");
+    if (asks && sheetTabs[sheetActive]?.kind === "empty") {
+      data.asks = d.asks;
+      data.jobs = d.jobs;
+      asks.outerHTML = askList(sheetTabs[sheetActive]);
     }
     // Hypothèse IA de la question affichée, pendant la saisie de la réponse.
     const hyp = $("#detail .hypothesis, #sheet .hypothesis");
@@ -123,6 +133,7 @@ export function poll(delay) {
       (data?.proposals.some(checkInFlight) ||
       data?.proposals.some(aiInFlight) ||
       data?.proposals.some(fixInFlight) ||
+      (data && askInFlight()) ||
       data?.tickets.some((t) => t.status !== "exported" && !t.export_error) ||
       data?.source_jobs.some(jobInFlight)
         ? 2500

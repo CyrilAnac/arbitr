@@ -6,6 +6,7 @@ import { api, go, load, main, sourceName, toast } from "./core.js";
 import { closeModal, modal, warn } from "./dialog.js";
 import { poll } from "./refresh.js";
 import { excerpt, findBox, leaveCard } from "./review.js";
+import { questionSheet } from "./sheet.js";
 import { jobInFlight, jobState } from "./sources.js";
 import { data, search, setBusy, sheetQuestion, view } from "./state.js";
 
@@ -413,10 +414,21 @@ export function saveQuestionTags(form) {
     });
 }
 // Nouvelle question, ou question modifiée (id).
-function questionModal(id, entry = "") {
+// draft : question préremplie (onglet de recherche, rédaction par l'IA),
+// ouverte dans le panneau une fois créée.
+let openCreated = false;
+export function questionModal(id, entry = "", draft = null) {
+  openCreated = !!draft;
   const q = id
     ? data.questions.find((x) => x.id === id)
-    : { title: "", body: "", asked_by: "", asked_to: questionDeck?.to ?? "", priority: "", entry };
+    : {
+        title: draft?.title ?? "",
+        body: draft?.body ?? "",
+        asked_by: "",
+        asked_to: draft?.asked_to ?? questionDeck?.to ?? "",
+        priority: draft?.priority ?? "",
+        entry: draft?.entry || entry,
+      };
   // Fiche concernée : les fiches en réflexion d'abord, celles qu'une réponse permettra de décider.
   const fiches = data.entries
     .filter((e) => e.published && (!e.archived_at || e.entry_id === q.entry))
@@ -458,7 +470,7 @@ function questionModal(id, entry = "") {
         .join("") +
       "</select></label>" +
       // Tags d'une question existante : modifiés dans la question même.
-      (id ? "" : '<form class="props"><div class="prop"><span class="prop-label">' + icon("tag", "mini") + "Tags</span>" + tagEditor([]) + "</div></form>") +
+      (id ? "" : '<form class="props"><div class="prop"><span class="prop-label">' + icon("tag", "mini") + "Tags</span>" + tagEditor(draft?.tags ?? []) + "</div></form>") +
       '<div class="actions"><button class="primary" data-question-save="' +
       h(id || "") +
       '">' +
@@ -542,6 +554,7 @@ onAction({
   questionSave: async (d) => {
     setBusy(true);
     const q = data.questions.find((x) => x.id === d.questionSave);
+    let opened = "";
     const fields = {
       title: $("#question-title").value,
       body: $("#question-body").value,
@@ -554,9 +567,11 @@ onAction({
     else {
       const r = await api("/api/questions/open", { ...fields, tags: readProps($("#dialog form.props")).tags });
       questionDeck?.ids.push(r.id);
+      if (openCreated) opened = r.id;
     }
     await load();
     closeModal();
+    if (opened) questionSheet(opened);
     toast(q ? "Question modifiée." : "Question ouverte.");
   },
   questionAnswer: async (d, t) => {

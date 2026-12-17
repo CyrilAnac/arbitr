@@ -10,6 +10,7 @@ import { changes } from "./journal.js";
 import { typing } from "./keyboard.js";
 import { ficheQuestions, questionPanel, who } from "./questions.js";
 import { excerpt } from "./review.js";
+import { focusSearch, searchTitle, searchView } from "./search.js";
 import { data, setBusy, setSheetTabs, sheetActive, sheetTabs } from "./state.js";
 import { ficheTicket } from "./tickets.js";
 
@@ -172,9 +173,10 @@ function setCollapsed(collapsed) {
   setLayout({ collapsed });
   showSheet();
 }
-// Panneau latéral en onglets : une fiche, une question, ou un onglet vide.
-// Un élément s'ouvre dans un nouvel onglet, après l'onglet actif, ou dans
-// l'onglet actif s'il est vide ; déjà ouvert, son onglet devient actif.
+// Panneau latéral en onglets : une fiche, une question, ou un onglet vide
+// (barre de recherche, search.js). Un élément s'ouvre dans un nouvel onglet,
+// après l'onglet actif, ou dans l'onglet actif s'il est vide et sans saisie
+// ni demande ; déjà ouvert, son onglet devient actif.
 // replace (↑ / ↓ dans un tableau) : il prend la place de l'onglet actif.
 // Seule la croix d'un onglet (ou Maj+X) le ferme.
 function openTab(tab, replace) {
@@ -182,7 +184,8 @@ function openTab(tab, replace) {
   const tabs = [...sheetTabs];
   let i = tabs.findIndex((t) => t.kind === tab.kind && t.id === tab.id);
   if (i < 0) {
-    if (sheetActive >= 0 && (replace || tabs[sheetActive].kind === "empty")) tabs[(i = sheetActive)] = tab;
+    const blank = (t) => t.kind === "empty" && !(t.text || "").trim() && !t.asks?.length;
+    if (sheetActive >= 0 && (replace || blank(tabs[sheetActive]))) tabs[(i = sheetActive)] = tab;
     else tabs.splice((i = sheetActive + 1), 0, tab);
   }
   setSheetTabs(tabs, i);
@@ -194,11 +197,12 @@ export const entryModal = (id, replace = false) => openTab({ kind: "entry", id }
 export const questionSheet = (id, replace = false) => openTab({ kind: "question", id }, replace);
 export function newTab() {
   const tabs = [...sheetTabs];
-  tabs.splice(sheetActive + 1, 0, { kind: "empty", id: "" });
+  tabs.splice(sheetActive + 1, 0, { kind: "empty", id: "", text: "", asks: [] });
   setSheetTabs(tabs, sheetActive + 1);
   layout.collapsed = false;
   setLayout({});
   showSheet();
+  focusSearch();
 }
 export function closeTab(i = sheetActive) {
   if (i < 0 || i >= sheetTabs.length) return;
@@ -226,7 +230,7 @@ function tabBar() {
       .map((t, i) => {
         const x = tabItem(t),
           ref = tabRef(t),
-          title = x ? x.title : "Nouvel onglet";
+          title = x ? x.title : searchTitle(t);
         return (
           '<div class="sheet-tab' +
           (i === sheetActive ? " on" : "") +
@@ -275,9 +279,9 @@ function strip() {
           '" data-sheet-tab="' +
           i +
           '" title="' +
-          h([tabRef(t), x ? x.title : "Nouvel onglet"].filter(Boolean).join(" · ")) +
+          h([tabRef(t), x ? x.title : searchTitle(t)].filter(Boolean).join(" · ")) +
           '">' +
-          h(tabRef(t) || (x ? x.title : "Vide")) +
+          h(tabRef(t) || (x ? x.title : searchTitle(t))) +
           "</button>"
         );
       })
@@ -317,7 +321,7 @@ export function showSheet() {
   el.innerHTML =
     '<div class="sheet-resize" role="separator" aria-orientation="vertical" aria-label="Largeur du panneau" title="Largeur du panneau" tabindex="0" data-sheet-resize></div>' +
     tabBar() +
-    (tab.kind === "entry" ? entryView(tabItem(tab)) : tab.kind === "question" ? questionView(tabItem(tab)) : '<div class="sheet-body"></div>');
+    (tab.kind === "entry" ? entryView(tabItem(tab)) : tab.kind === "question" ? questionView(tabItem(tab)) : searchView(tab));
   el.hidden = false;
   markRow(
     tab.kind === "entry"

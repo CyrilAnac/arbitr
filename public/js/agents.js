@@ -234,12 +234,13 @@ export function fixInfo(card) {
   );
 }
 // Documents clés cités par l'IA, regroupés par document.
-function aiDocuments(list) {
+export function aiDocuments(list, label = "Documents clés", mark = "key") {
   if (!list.length) return "";
   return (
     '<div class="ai-group"><div class="label">' +
-    icon("key") +
-    "Documents clés</div>" +
+    icon(mark) +
+    h(label) +
+    "</div>" +
     [...Map.groupBy(list, (d) => d.id).values()]
       .map(
         (group) =>

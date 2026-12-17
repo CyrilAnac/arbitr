@@ -5,6 +5,7 @@
 // Chaque module déclare ses routes : POST (routes) et GET (reads).
 import { readdirSync, readFileSync } from "node:fs";
 import { routes as aiRoutes } from "./ai.js";
+import { routes as askRoutes } from "./asks.js";
 import { routes as cardRoutes } from "./cards.js";
 import { routes as checkRoutes } from "./checks.js";
 import { routes as commentRoutes } from "./comments.js";
@@ -37,6 +38,7 @@ const posts = merge(
   questionRoutes,
   sourceRoutes,
   aiRoutes,
+  askRoutes,
   checkRoutes,
   ticketRoutes,
   settingRoutes,

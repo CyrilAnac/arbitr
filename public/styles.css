@@ -2891,3 +2891,122 @@ dialog.full .modal-body {
 .question-tags {
   margin: 14px 0;
 }
+
+/* Onglet vide du panneau : recherche, demandes à l'IA, brouillons. */
+.search-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+}
+.search-field {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  background: #fff;
+}
+.search-field:focus-within {
+  border-color: var(--ink);
+}
+.search-field .ico {
+  margin-top: 3px;
+  color: var(--muted);
+}
+.search-field textarea {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  resize: vertical;
+}
+.search-results:empty {
+  display: none;
+}
+.search-results .empty {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.search-actions {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.search-hit {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.search-hit:hover,
+.search-hit:focus-visible {
+  outline: 0;
+  background: var(--selected);
+}
+.search-hit[disabled] {
+  opacity: 0.5;
+  cursor: default;
+}
+.search-hit .ico {
+  flex: none;
+  align-self: center;
+  color: var(--muted);
+}
+.search-hit .ref {
+  flex: none;
+  font-weight: 600;
+}
+.search-hit .hit-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.search-hit .hit-sub {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ask-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ask-list:empty {
+  display: none;
+}
+.ask .excerpt-title .ask-close {
+  margin-left: auto;
+}
+.ask .ask-text {
+  margin: 6px 0 10px;
+  color: var(--muted);
+}
+.ask-draft {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  background: #fff;
+}
+.ask-draft .meta {
+  margin: 6px 0 0;
+}

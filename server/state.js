@@ -1,4 +1,5 @@
 // État complet du projet pour l'interface.
+import { askRows } from "./asks.js";
 import { commentRows } from "./comments.js";
 import { rows } from "./core.js";
 import { bookQuery } from "./fiches.js";
@@ -10,7 +11,7 @@ import { sourceJobColumns } from "./source-jobs.js";
 import { ticketDestination, ticketRows } from "./tickets.js";
 
 export async function state(db, env = {}) {
-  const [runner, sources, proposals, entries, tickets, revisions, name, sourceJobs, questions, comments, jobs] = await Promise.all([
+  const [runner, sources, proposals, entries, tickets, revisions, name, sourceJobs, questions, comments, jobs, asks] = await Promise.all([
     runnerState(db),
     rows(
       db,
@@ -33,6 +34,7 @@ export async function state(db, env = {}) {
     questionRows(db),
     commentRows(db),
     jobRows(db),
+    askRows(db),
   ]);
   return {
     // Projet du dépôt et état du runner qui exécute les travaux de l'interface.
@@ -48,6 +50,8 @@ export async function state(db, env = {}) {
     source_jobs: sourceJobs,
     // Travaux du runner demandés, en cours ou en échec (kind, target).
     jobs,
+    // Demandes à l'IA des onglets du panneau (locales).
+    asks,
     questions,
     comments,
     proposals,

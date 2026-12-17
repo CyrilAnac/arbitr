@@ -318,14 +318,16 @@ export function wikiView() {
         (space === "reflection" && !published.length ? "Aucune fiche en réflexion." : "Aucune fiche pour cette sélection.") +
         "</p>");
 }
-// Fiche créée directement : source existante (extrait facultatif) ou arbitrage du jour.
-function newFicheModal(maturity = decided) {
+// Fiche créée directement : source existante (extrait facultatif) ou arbitrage
+// du jour. draft : fiche préremplie (onglet de recherche, rédaction par l'IA).
+export function newFicheModal(maturity = decided, draft = null) {
+  const category = draft?.category || "Fonctionnalité";
   const day = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric" }).format(new Date());
   const fresh = "Arbitrage" + (data.me ? " " + data.me : "") + " – " + day;
   modal(
     "Nouvelle fiche",
-    editForm({ title: "", body: "", category: "Fonctionnalité" }) +
-      propsEditor({ category: "Fonctionnalité", maturity, scope: scopes[0], delivery: undecided, priority: "", stakeholders: [], tags: [] }) +
+    editForm({ title: draft?.title ?? "", body: draft?.body ?? "", category }) +
+      propsEditor({ category, maturity, scope: scopes[0], delivery: undecided, priority: "", stakeholders: [], tags: draft?.tags ?? [] }) +
       '<label class="field"><span>Source</span><select id="fiche-source"><option value="">Nouvelle source : ' +
       h(fresh) +
       "</option>" +

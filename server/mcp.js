@@ -2,6 +2,7 @@
 // Chaque outil est déclaré dans le module de son domaine (tools), avec son
 // schéma et la fonction appelée ; le runner a ses propres appels (runnerTools).
 import { runnerTools as aiRunner } from "./ai.js";
+import { runnerTools as askRunner } from "./asks.js";
 import { tools as cardTools } from "./cards.js";
 import { tools as checkTools } from "./checks.js";
 import { tools as commentTools } from "./comments.js";
@@ -30,7 +31,7 @@ const tools = [
 ];
 const byName = new Map(tools.map((t) => [t.name, t]));
 if (byName.size !== tools.length) throw new Error("Outil MCP déclaré deux fois.");
-const runnerOnly = { ...jobRunner, ...aiRunner, ...sourceJobRunner, ...runnerRunner };
+const runnerOnly = { ...jobRunner, ...aiRunner, ...askRunner, ...sourceJobRunner, ...runnerRunner };
 
 // Outils listés aux agents, complétés par les paramètres du projet.
 export async function toolList(db, env) {
