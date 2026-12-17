@@ -325,7 +325,15 @@ export function questionPanel(q) {
     questionTags(q) +
     (q.status === "answered"
       ? rich(q.answer, "answer") + '<p class="meta">' + answerState(q) + "</p>"
-      : '<p class="meta">Classée sans suite <button class="outline" data-question-reopen="' + h(q.id) + '">' + icon("history") + "Rouvrir</button></p>") +
+      : '<p class="meta">Classée sans suite <button class="outline" data-question-reopen="' +
+        h(q.id) +
+        '">' +
+        icon("history") +
+        'Rouvrir</button><button class="outline danger" data-question-delete="' +
+        h(q.id) +
+        '">' +
+        icon("trash") +
+        "Supprimer</button></p>") +
     (q.body ? rich(q.body, "summary") : "") +
     ficheLink(q)
   );
@@ -565,6 +573,27 @@ onAction({
   },
   questionDrop: dropOrReopenQuestion,
   questionReopen: dropOrReopenQuestion,
+  questionDelete: async (d) => {
+    const q = data.questions.find((x) => x.id === d.questionDelete);
+    modal(
+      "Supprimer " + h(questionRef(q)) + " · " + h(q.title),
+      '<p class="meta">Suppression définitive de la question. Son fichier quitte le wiki du dépôt.</p>' +
+        '<div class="actions"><button class="primary danger" data-question-delete-confirm="' +
+        h(q.id) +
+        '">' +
+        icon("trash") +
+        "Supprimer</button></div>",
+    );
+  },
+  questionDeleteConfirm: async (d) => {
+    setBusy(true);
+    const q = data.questions.find((x) => x.id === d.questionDeleteConfirm);
+    await api("/api/questions/delete", { id: q.id, rev: q.rev });
+    closeModal();
+    closeSheet();
+    await load();
+    toast(questionRef(q) + " supprimée.");
+  },
 });
 onAct({
   "new-question": async () => {

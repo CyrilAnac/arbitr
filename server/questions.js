@@ -410,6 +410,18 @@ export async function setQuestionStatus(db, b) {
   requireThat(r.changes === 1, "La question a changé. Recharge les données.", 409);
   return { id: q.id, status: to };
 }
+// Suppression d'une question classée sans suite. Son fichier quitte
+// docs/arbitr à la synchronisation (deletions).
+export async function deleteQuestion(db, b) {
+  const q = await openQuestionFor(db, b.id);
+  requireThat(q.status === "dropped", "Seule une question classée sans suite se supprime.", 409);
+  const result = await db.batch([
+    sql(db, "DELETE FROM questions WHERE id=? AND rev=? AND status='dropped'", q.id, b.rev),
+    sql(db, "INSERT INTO deletions(id,kind,at) SELECT ?,'question',? WHERE NOT EXISTS(SELECT 1 FROM questions WHERE id=?)", q.id, now(), q.id),
+  ]);
+  requireThat(result[0].changes === 1, "La question a changé. Recharge les données.", 409);
+  return { id: q.id, deleted: true };
+}
 // Outils MCP des agents : définition et appel (db, arguments, env).
 export const tools = [
   {
@@ -495,5 +507,6 @@ export const routes = {
   "/api/questions/answer": answerQuestion,
   "/api/questions/proposed": settleProposedAnswer,
   "/api/questions/status": setQuestionStatus,
+  "/api/questions/delete": deleteQuestion,
   "/api/questions/tags": setQuestionTags,
 };

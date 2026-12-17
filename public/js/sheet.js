@@ -224,7 +224,15 @@ export function showSheet() {
       ? '<button class="primary" data-decide="' + h(id) + '">' + icon("check") + "Décider</button>"
       : "") +
     (archived
-      ? '<button class="outline" data-restore="' + h(id) + '">' + icon("history") + "Restaurer</button>"
+      ? '<button class="outline" data-restore="' +
+        h(id) +
+        '">' +
+        icon("history") +
+        'Restaurer</button><button class="outline danger" data-delete-fiche="' +
+        h(id) +
+        '">' +
+        icon("trash") +
+        "Supprimer</button>"
       : '<button class="outline" data-revise="' +
         h(id) +
         '">' +
@@ -376,6 +384,28 @@ onAction({
   restore: async (d) => {
     setBusy(true);
     await setArchived(d.restore, false);
+  },
+  deleteFiche: async (d) => {
+    const x = data.entries.find((r) => r.entry_id === d.deleteFiche);
+    modal(
+      "Supprimer " + (ficheRef(x) ? h(ficheRef(x)) + " · " : "") + h(x.title),
+      '<p class="meta">Suppression définitive : la fiche, ses versions, ses commentaires, ses analyses et son ticket. ' +
+        "Ses questions restent, sans fiche. Son fichier quitte le wiki du dépôt.</p>" +
+        '<div class="actions"><button class="primary danger" data-delete-fiche-confirm="' +
+        h(x.entry_id) +
+        '">' +
+        icon("trash") +
+        "Supprimer</button></div>",
+    );
+  },
+  deleteFicheConfirm: async (d) => {
+    setBusy(true);
+    const x = data.entries.find((r) => r.entry_id === d.deleteFicheConfirm);
+    await api("/api/wiki/delete", { entry: x.entry_id, base_rev: x.entry_rev });
+    closeModal();
+    closeSheet();
+    await load();
+    toast((ficheRef(x) || "Fiche") + " supprimée.");
   },
   decide: async (d) => {
     // Questions ouvertes : on choisit d'abord celles qui sont classées sans suite.

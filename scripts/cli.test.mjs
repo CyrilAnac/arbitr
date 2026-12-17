@@ -800,3 +800,68 @@ test("historique d'une fiche lu dans git ; ticket exporté écrit dans la fiche"
   assert.match(r.read(file), /"reference":"#15"/);
   assert.equal((await r.state()).proposals.filter((x) => x.status === "pending").length, 0);
 });
+
+test("suppression : fiche archivée et question sans suite, retirées de la base et du dépôt", async (t) => {
+  const a = await setup(t);
+  await a.approve(await a.submit("Export PDF", "Export PDF des dossiers."));
+  await a.approve(await a.submit("Relance", "Relance après 7 jours."));
+  const post = async (path, body) => {
+    const res = await a.p.call(path, body);
+    return { status: res.status, body: await res.json() };
+  };
+  let e = (await a.state()).entries.find((x) => x.title === "Export PDF");
+  const asked = (await post("/api/questions/open", { title: "Quel format ?", entry: e.entry_id })).body.id;
+  const other = (await post("/api/questions/open", { title: "Quel délai ?" })).body.id;
+  await a.p.tool("add_comment", { fiche: "WIKI-1", text: "Voir @WIKI-2." });
+  await a.p.tool("submit_proposals", {
+    source: { title: "Atelier", transcript: "Export PDF des dossiers." },
+    points: [{ title: "Export PDF mensuel", body: "Mensuel.", category: "Règle métier", quote: "Export PDF des dossiers.", target: "WIKI-1", base_rev: 1 }],
+  });
+  await a.sync();
+  const exported = a.read("export-pdf.md");
+  const questionFile = (title) => readdirSync(join(a.dir, "questions")).find((f) => a.read("questions/" + f).includes("# " + title));
+
+  // Fiche en vigueur, ou révision dépassée : refusée.
+  assert.equal((await post("/api/wiki/delete", { entry: e.entry_id, base_rev: 1 })).status, 409);
+  await post("/api/wiki/archive", { entry: e.entry_id, base_rev: 1, archived: true });
+  assert.equal((await post("/api/wiki/delete", { entry: e.entry_id, base_rev: 1 })).status, 409);
+  assert.equal((await post("/api/wiki/delete", { entry: e.entry_id, base_rev: 2 })).status, 200);
+  assert.equal((await post("/api/wiki/delete", { entry: e.entry_id, base_rev: 2 })).status, 404);
+
+  // Ses versions, sa mise à jour écartée et ses commentaires disparaissent ; sa
+  // question reste, sans fiche ; l'autre fiche garde son numéro.
+  let s = await a.state();
+  assert.deepEqual(s.entries.map((x) => [x.ref, x.title]), [[2, "Relance"]]);
+  assert.deepEqual(s.proposals.filter((x) => x.title.startsWith("Export PDF")), []);
+  assert.deepEqual(s.comments, []);
+  assert.equal(s.questions.find((q) => q.id === asked).entry, null);
+  await a.sync();
+  assert.ok(!a.files().includes("export-pdf.md"));
+  assert.doesNotMatch(a.read("README.md"), /Export PDF/);
+  assert.doesNotMatch(a.read("questions/" + questionFile("Quel format ?")), /WIKI-1/);
+  assert.equal(await a.sync(), 0);
+  // Le fichier revient (branche, git) : retiré à nouveau, pas relu.
+  writeFileSync(join(a.dir, "export-pdf.md"), exported);
+  await a.sync();
+  assert.ok(!a.files().includes("export-pdf.md"));
+  assert.equal((await a.state()).entries.length, 1);
+
+  // Question : seulement classée sans suite.
+  let q = (await a.state()).questions.find((x) => x.id === other);
+  assert.equal((await post("/api/questions/delete", { id: q.id, rev: q.rev })).status, 409);
+  await post("/api/questions/status", { id: q.id, rev: q.rev, status: "dropped" });
+  q = (await a.state()).questions.find((x) => x.id === other);
+  assert.equal((await post("/api/questions/delete", { id: q.id, rev: q.rev - 1 })).status, 409);
+  await a.sync();
+  const file = questionFile("Quel délai ?"),
+    text = a.read("questions/" + file);
+  assert.equal((await post("/api/questions/delete", { id: q.id, rev: q.rev })).status, 200);
+  assert.deepEqual((await a.state()).questions.map((x) => x.id), [asked]);
+  await a.sync();
+  assert.ok(!existsSync(join(a.dir, "questions", file)));
+  writeFileSync(join(a.dir, "questions", file), text);
+  await a.sync();
+  assert.ok(!existsSync(join(a.dir, "questions", file)));
+  assert.equal((await a.state()).questions.length, 1);
+  assert.equal(await a.sync(), 0);
+});

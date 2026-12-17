@@ -462,10 +462,53 @@ export const tools = [
   },
 ];
 // Routes POST de l'interface : (db, corps, env).
+// Suppression d'une fiche archivée, avec toutes ses versions, ses commentaires,
+// ses analyses et son ticket ; ses questions n'y sont plus rattachées. Son
+// fichier quitte docs/arbitr à la synchronisation (deletions).
+export async function deleteFiche(db, b) {
+  const item = await first(
+    db,
+    "SELECT e.id,e.rev,p.archived_at FROM entries e JOIN proposals p ON p.id=e.proposal WHERE e.id=? AND e.wiki=1",
+    str(b.entry, "fiche", 250),
+  );
+  requireThat(item, "Fiche introuvable.", 404);
+  requireThat(item.rev === b.base_rev, "La fiche a changé. Recharge les données avant de poursuivre.", 409);
+  requireThat(item.archived_at, "Seule une fiche archivée se supprime.", 409);
+  const versions = (
+    await rows(
+      db,
+      `SELECT proposal AS id FROM revisions WHERE entry=? UNION SELECT proposal FROM entries WHERE id=?
+      UNION SELECT id FROM proposals WHERE target=?`,
+      item.id,
+      item.id,
+      item.id,
+    )
+  ).map((r) => r.id);
+  const list = versions.map(() => "?").join(",");
+  // Chaque étape suppose la fiche toujours à cette révision, puis supprimée :
+  // une fiche changée entre-temps reste intacte. Les lignes qui la citent
+  // partent avant elle, ses versions après (clés étrangères).
+  const still = " AND EXISTS(SELECT 1 FROM entries WHERE id=? AND rev=?)",
+    gone = " AND NOT EXISTS(SELECT 1 FROM entries WHERE id=?)",
+    at = [item.id, item.rev];
+  const result = await db.batch([
+    sql(db, "UPDATE questions SET entry=NULL,rev=rev+1 WHERE entry=?" + still, item.id, ...at),
+    sql(db, `DELETE FROM comments WHERE (entry=? OR proposal IN (${list}))` + still, item.id, ...versions, ...at),
+    sql(db, `DELETE FROM ticket_exports WHERE (entry=? OR proposal IN (${list}))` + still, item.id, ...versions, ...at),
+    sql(db, "DELETE FROM revisions WHERE entry=?" + still, item.id, ...at),
+    sql(db, `DELETE FROM imports WHERE first_point IN (${list})` + still, ...versions, ...at),
+    sql(db, "DELETE FROM entries WHERE id=? AND rev=?", ...at),
+    sql(db, `DELETE FROM proposals WHERE id IN (${list})` + gone, ...versions, item.id),
+    sql(db, "INSERT INTO deletions(id,kind,at) SELECT ?,'fiche',? WHERE NOT EXISTS(SELECT 1 FROM entries WHERE id=?)", item.id, now(), item.id),
+  ]);
+  requireThat(result[5].changes === 1, "La fiche a changé. Recharge les données avant de poursuivre.", 409);
+  return { entry: item.id, deleted: true };
+}
 export const routes = {
   "/api/wiki/create": createFiche,
   "/api/wiki/update": reviseFiche,
   "/api/wiki/archive": archiveFiche,
+  "/api/wiki/delete": deleteFiche,
 };
 // Routes GET de l'interface : (db, url, env).
 export const reads = {

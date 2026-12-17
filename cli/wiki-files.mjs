@@ -393,8 +393,9 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
   const dir = join(root, config.wiki);
   mkdirSync(dir, { recursive: true });
   const { fiches, names } = readFiches(dir);
-  const { entries, edits, questions, held } = await json(await call("/api/repo/state"));
-  const withdrawn = new Set(held);
+  const { entries, edits, questions, held, deleted } = await json(await call("/api/repo/state"));
+  const withdrawn = new Set(held),
+    removed = new Set(deleted);
   const ops = [],
     writes = [],
     removes = [],
@@ -494,8 +495,10 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
     }
     else if (!same) ops.push({ op: "propose", fiche: f });
   }
+  // Fichier d'une fiche supprimée ici : retiré, pas adopté.
   for (const f of fiches.values())
-    if (!known.has(f.id)) {
+    if (removed.has(f.id)) removes.push(f.file);
+    else if (!known.has(f.id)) {
       ops.push({ op: "adopt", fiche: f });
       if (f.comments.length) commentOps.push({ op: "comments", id: f.id, comments: f.comments });
       analysisPlan({}, f, commentOps);
@@ -503,7 +506,7 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
   ops.push(...commentOps);
   // Questions, après les fiches (une question peut porter sur une fiche adoptée).
   const qdir = join(dir, questionsDir),
-    shared = questionPlan(qdir, questions);
+    shared = questionPlan(qdir, questions, removed);
   ops.push(...shared.ops);
   again ||= shared.again;
 
@@ -573,7 +576,7 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
     rmSync(reflectionIndex);
     indexes++;
   }
-  const done = ops.length + writes.length + removes.length + shared.writes.length + indexes;
+  const done = ops.length + writes.length + removes.length + shared.writes.length + shared.removes.length + indexes;
   // Fiches (re)numérotées par le serveur : un second passage réécrit leurs fichiers.
   return (renumbered || again) && depth < 2 ? done + (await run({ root, config, call }, log, depth + 1)) : done;
 }
@@ -658,7 +661,7 @@ const sameQuestion = (q, f) =>
   (q.created || "") === f.created &&
   (f.ref === undefined || f.ref === q.ref);
 // Opérations sur la base et fichiers à écrire, d'après les fichiers du dossier.
-function questionPlan(qdir, questions) {
+function questionPlan(qdir, questions, removed) {
   const files = new Map(),
     names = new Map();
   let list = [];
@@ -675,6 +678,7 @@ function questionPlan(qdir, questions) {
   }
   const ops = [],
     writes = [],
+    removes = [],
     known = new Set();
   let again = false;
   // Numéro du fichier, sauf s'il est déjà pris par une question au plus petit id.
@@ -706,14 +710,20 @@ function questionPlan(qdir, questions) {
       again = true;
     } else if (renderQuestion(q) !== f.text) writes.push(q);
   }
+  // Fichier d'une question supprimée ici : retiré, pas relu.
   for (const f of files.values())
-    if (!known.has(f.id)) {
+    if (removed.has(f.id)) removes.push(f.file);
+    else if (!known.has(f.id)) {
       ops.push({ op: "question", question: f });
       again = true;
     }
-  return { ops, writes, again, files, names };
+  return { ops, writes, removes, again, files, names };
 }
-function writeQuestions(qdir, { writes, files, names }) {
+function writeQuestions(qdir, { writes, removes, files, names }) {
+  for (const file of removes) {
+    rmSync(join(qdir, file), { force: true });
+    names.delete(file);
+  }
   for (const q of writes) {
     const old = files.get(q.id)?.file;
     if (old) names.delete(old);

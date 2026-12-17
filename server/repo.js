@@ -43,7 +43,9 @@ export async function repoState(db) {
   // Commentaires revenus à une carte (décision annulée) : ceux du fichier ne
   // rejoignent plus la fiche.
   const held = (await rows(db, "SELECT id FROM comments WHERE entry IS NULL")).map((c) => c.id);
-  return { entries: entries.map((e) => ({ ...e, comments: threads.get(e.id) ?? [] })), edits, questions, held };
+  // Fiches et questions supprimées ici : leur fichier, s'il reste, est retiré.
+  const deleted = (await rows(db, "SELECT id FROM deletions")).map((r) => r.id);
+  return { entries: entries.map((e) => ({ ...e, comments: threads.get(e.id) ?? [] })), edits, questions, held, deleted };
 }
 // Fiche lue dans le dépôt, qui fait foi : les valeurs paramétrables
 // (priorité, livraison, parties prenantes) ne sont pas recoupées avec les
