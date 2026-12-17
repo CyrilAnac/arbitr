@@ -179,6 +179,7 @@ export function reviewView() {
     return;
   }
   const { cards, items, parts, part } = deckItems();
+  const bulk = bulkButtons(items);
   const placeKey = "arbitr-card:" + project + ":" + deckId;
   if (!items.some((x) => x.id === selected)) {
     const remembered = sessionStorage.getItem(placeKey);
@@ -225,10 +226,11 @@ export function reviewView() {
       .join("") +
     '</div><div class="actions">' +
     groupingSelect() +
+    bulkToggle(bulk) +
     findBox("Rechercher un point") +
     "</div></div>" +
     partBar(parts, part) +
-    bulkSection(items) +
+    bulkSection(bulk) +
     '<div class="stack-zone"><div class="stack" data-under="' +
     under +
     '">' +
@@ -513,9 +515,12 @@ const bulkKinds = {
   },
 };
 const bulkCards = (kind) => deckItems().items.filter(bulkKinds[kind].takes);
-function bulkSection(items) {
-  if (items.length < 2) return "";
-  const buttons = Object.entries(bulkKinds)
+// Actions possibles sur les cartes affichées, repliées par défaut : le bouton
+// de la barre les déplie (pour la session, d'une pile à l'autre).
+let bulkOpen = false;
+function bulkButtons(items) {
+  if (items.length < 2) return [];
+  return Object.entries(bulkKinds)
     .map(([kind, k]) => [kind, k, items.filter(k.takes).length])
     .filter(([, , n]) => n)
     .map(
@@ -531,8 +536,20 @@ function bulkSection(items) {
         n +
         "</span></button>",
     );
+}
+function bulkToggle(buttons) {
   if (!buttons.length) return "";
-  return '<section class="bulk-panel" aria-label="Actions groupées"><h2>Actions groupées</h2><div class="bulk-actions">' + buttons.join("") + "</div></section>";
+  return (
+    '<button class="outline bulk-toggle" data-act="bulk-toggle" aria-expanded="' +
+    bulkOpen +
+    '" aria-controls="bulk-panel">Actions groupées' +
+    icon("chev", "mini") +
+    "</button>"
+  );
+}
+function bulkSection(buttons) {
+  if (!buttons.length || !bulkOpen) return "";
+  return '<section class="bulk-panel" id="bulk-panel" aria-label="Actions groupées"><div class="bulk-actions">' + buttons.join("") + "</div></section>";
 }
 function bulkModal(kind) {
   const k = bulkKinds[kind];
@@ -644,6 +661,10 @@ onAction({
   },
 });
 onAct({
+  "bulk-toggle": async () => {
+    bulkOpen = !bulkOpen;
+    main();
+  },
   edit: async () => {
     modal(
       "Modifier la proposition",

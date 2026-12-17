@@ -2644,12 +2644,8 @@ dialog.full .modal-body {
   border: 1px solid var(--line);
   background: var(--surface);
 }
-.bulk-panel h2 {
-  margin: 0;
-  font: 13px ui-monospace, SFMono-Regular, monospace;
-  text-transform: uppercase;
-  letter-spacing: 0.07em;
-  color: var(--muted);
+.bulk-toggle[aria-expanded="true"] .mini {
+  transform: rotate(180deg);
 }
 .bulk-actions {
   display: flex;
