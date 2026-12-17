@@ -2,7 +2,7 @@
 import { categories, decided } from "/shared/model.js";
 import { onAct, onAction } from "./actions.js";
 import { agentButton, aiReviewInfo, aiState, checkState, codeCheckInfo, fixInfo } from "./agents.js";
-import { $, badge, cardState, chips, count, ficheRef, h, hero, icon, isEvolution, isReflection, parties, propsEditor, refTag, rich, statuses, tagsOf } from "./base.js";
+import { $, badge, cardState, chips, count, ficheRef, ficheText, h, hero, icon, isEvolution, isReflection, parties, propsEditor, refTag, rich, statuses, tagsOf } from "./base.js";
 import { commentThread, entryComments } from "./comments.js";
 import { api, drafts, isNew, load, main, newBadge, openDeck, sourceName, toast } from "./core.js";
 import { closeModal, modal } from "./dialog.js";
@@ -387,7 +387,7 @@ function detail(original, n, total) {
     refTag(ficheRef(x)) +
     h(x.title) +
     "</h2>" +
-    rich(x.body, "summary") +
+    ficheText(x, "summary") +
     comparison(x) +
     excerpt(x) +
     (x.status !== "rejected" ? codeCheckInfo(x) + aiReviewInfo(x) : "") +

@@ -1,6 +1,7 @@
-// Références dans les champs de texte : après « @ », les fiches du wiki et les
-// questions qui correspondent (identifiant ou titre) ; le choix insère
-// @WIKI-<n> ou @Q-<n>, rendu en lien par rich() et linked().
+// Références dans les champs de texte : après « @ », les fiches du wiki, les
+// questions, les termes du glossaire et les sources qui correspondent
+// (identifiant ou titre) ; le choix insère @WIKI-<n>, @Q-<n> ou @[Nom], rendu
+// en lien par rich() et linked().
 import { h } from "./base.js";
 import { data } from "./state.js";
 import { questionRef, wikiRef } from "/shared/model.js";
@@ -17,16 +18,21 @@ let list = null,
   current = null; // { field, start, items, index }
 
 function candidates(query) {
-  const q = fold(query);
+  const q = fold(query.replace(/^\[/, ""));
+  // Nom (terme, source) : inséré entre crochets, sans crochet fermant possible.
+  const named = (label, title, archived = false) => (title.includes("]") ? [] : [{ id: label, title, archived, name: true }]);
   const all = [
     ...data.entries.filter((e) => e.ref).map((e) => ({ id: wikiRef(e.ref), title: e.title, archived: !!e.archived_at })),
     ...data.questions.filter((x) => x.ref).map((x) => ({ id: questionRef(x.ref), title: x.title, archived: x.status !== "open" })),
+    ...data.entries.filter((e) => e.published && e.category === "Glossaire").flatMap((e) => named("Glossaire", e.title, !!e.archived_at)),
+    ...data.sources.flatMap((x) => named("Source", x.title)),
   ];
-  // Identifiant qui commence par la saisie d'abord, puis titre qui la contient ;
-  // en vigueur avant archivé ou clos.
-  const rank = (c) => (fold(c.id).startsWith(q) || fold(c.id.replace(/^\w+-/, "")).startsWith(q) ? 0 : 1) * 2 + (c.archived ? 1 : 0);
+  // Identifiant ou nom qui commence par la saisie d'abord, puis titre qui la
+  // contient ; en vigueur avant archivé ou clos.
+  const starts = (c) => (c.name ? fold(c.title).startsWith(q) : fold(c.id).startsWith(q) || fold(c.id.replace(/^\w+-/, "")).startsWith(q));
+  const rank = (c) => (starts(c) ? 0 : 1) * 2 + (c.archived ? 1 : 0);
   return all
-    .filter((c) => !q || fold(c.id).includes(q) || fold(c.title).includes(q))
+    .filter((c) => !q || (!c.name && fold(c.id).includes(q)) || fold(c.title).includes(q))
     .sort((a, b) => rank(a) - rank(b))
     .slice(0, 8);
 }
@@ -79,7 +85,7 @@ function pick(i) {
   const { field, start } = current,
     c = current.items[i];
   const end = field.selectionStart;
-  field.setRangeText("@" + c.id + " ", start, end, "end");
+  field.setRangeText("@" + (c.name ? "[" + c.title + "]" : c.id) + " ", start, end, "end");
   hideList();
   field.focus();
   field.dispatchEvent(new Event("input", { bubbles: true }));

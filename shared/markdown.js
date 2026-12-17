@@ -5,6 +5,8 @@
 // reste est échappé : aucun HTML du texte ne passe.
 // Références @WIKI-<n> et @Q-<n> : ref(identifiant) rend leur HTML, ou null
 // pour les laisser en texte (identifiant inconnu, document sans liens).
+// Référence par nom @[Terme] (terme du glossaire, titre d'une source) :
+// ref("[Terme]") rend son lien, ou null : le nom seul, en texte.
 
 export const escapeHtml = (v) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -22,6 +24,7 @@ const trimUrl = (url) => {
 
 // Référence citée : @ en début de mot, identifiant en majuscules.
 const refMark = /(^|[^\w@])@((?:WIKI|Q)-\d+)\b/gi;
+const nameMark = /(^|[^\w@])@\[([^\]\n]{1,120})\]/g;
 // Une ligne : code, liens, adresses et références mis de côté, puis gras et
 // italique sur le texte échappé.
 export function inline(text, ref) {
@@ -29,6 +32,7 @@ export function inline(text, ref) {
   const keep = (html) => "\u0000" + (kept.push(html) - 1) + "\u0000";
   let s = String(text ?? "").replace(/\u0000/g, "");
   s = s.replace(/`([^`\n]+)`/g, (_, code) => keep("<code>" + escapeHtml(code) + "</code>"));
+  s = s.replace(nameMark, (all, before, name) => before + keep(ref?.("[" + name.trim() + "]") || escapeHtml(name.trim())));
   s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => keep(link(url, escapeHtml(label))));
   s = s.replace(/<?(https?:\/\/[^\s<>]+)>?/g, (all, raw) => {
     const [url, rest] = trimUrl(raw);
@@ -116,6 +120,7 @@ export function markdown(text, heading = 3, ref = null) {
 export const plainText = (text) =>
   String(text ?? "")
     .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, "$1")
+    .replace(nameMark, "$1$2")
     .replace(/^\s*(#{1,6}|>|[-*•]|\d+[.)])\s+/gm, "")
     .replace(/\*\*|__|`/g, "")
     .replace(/\s+/g, " ")

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { markdown, plainText } from "../shared/markdown.js";
+import { leadOf, sections, synonymsOf, template, typeSections, withoutEmptySections } from "../shared/model.js";
 
 test("markdown : paragraphes, retours à la ligne, gras, liens", () => {
   const html = markdown("**Définition** : ACD\nsuite\n\n**Notion** : https://app.notion.com/p/5f.");
@@ -49,4 +50,34 @@ test("markdown : références @WIKI-<n> et @Q-<n>", () => {
   assert.equal(markdown("> **@WIKI-3**", 3, ref), "<blockquote><p><strong><b>fiche 3</b></strong></p></blockquote>");
   assert.equal(markdown("@WIKI-3 dans `@WIKI-3`"), "<p>@WIKI-3 dans <code>@WIKI-3</code></p>");
   assert.equal(plainText("Voir @WIKI-3"), "Voir @WIKI-3");
+});
+
+test("markdown : références par nom @[Terme]", () => {
+  const ref = (key) => (key === "[SDA]" ? "<b>SDA</b>" : null);
+  // Connue : lien ; inconnue ou sans résolveur : le nom seul, échappé ; dans du code : tel quel.
+  assert.equal(
+    markdown("Le @[SDA] et @[Numéro <vert>], pas moi@[SDA] ni `@[SDA]`.", 3, ref),
+    "<p>Le <b>SDA</b> et Numéro &lt;vert&gt;, pas moi@[SDA] ni <code>@[SDA]</code>.</p>",
+  );
+  assert.equal(markdown("Le @[SDA]"), "<p>Le SDA</p>");
+  assert.equal(plainText("Voir @[Origine d'un lead]."), "Voir Origine d'un lead.");
+});
+
+test("gabarit d'un type : énoncé, sections, synonymes", () => {
+  const body = "Le numéro présenté.\n\n## Synonymes\n\nSDA ; numéro de présentation, DID.\n\n## Contexte d'usage\n\nTéléphonie.";
+  const s = sections(body);
+  assert.equal(s.lead, "Le numéro présenté.");
+  assert.deepEqual(s.parts.map((p) => p.title), ["Synonymes", "Contexte d'usage"]);
+  assert.deepEqual(synonymsOf(body), ["SDA", "numéro de présentation", "DID"]);
+  assert.equal(leadOf(body), "Le numéro présenté.");
+  assert.equal(leadOf("Sans section."), "Sans section.");
+  // Gabarit vide : retiré en entier ; sections remplies gardées, vides retirées.
+  const tpl = template("Règle métier");
+  assert.deepEqual(sections(tpl).parts.map((p) => p.title), [...typeSections["Règle métier"], "Sources", "Voir aussi"]);
+  assert.equal(withoutEmptySections(tpl), "");
+  assert.equal(
+    withoutEmptySections("Énoncé.\n\n## Contexte\n\nEn émission.\n\n## Exceptions\n\n## Sources\n"),
+    "Énoncé.\n\n## Contexte\n\nEn émission.",
+  );
+  assert.equal(withoutEmptySections(" Texte libre. "), "Texte libre.");
 });

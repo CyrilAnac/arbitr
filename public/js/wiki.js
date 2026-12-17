@@ -1,5 +1,5 @@
 // Wiki et fiches en réflexion : tableau, filtres, tri, nouvelle fiche.
-import { allProps, decided, evolution, included, maturities, reflection, typeProps, undecided, unspecified } from "/shared/model.js";
+import { allProps, decided, evolution, included, leadOf, maturities, reflection, typeProps, undecided, unspecified } from "/shared/model.js";
 import { onAct, onAction } from "./actions.js";
 import { $, badge, cats, count, ficheRef, h, hasTicket, hero, icon, isEvolution, isReflection, knownTags, maturityClass, opts, parties, plain, priorityRank, propsEditor, questionRef, readProps, tagsOf, ticketChip } from "./base.js";
 import { api, go, load, main, toast } from "./core.js";
@@ -87,7 +87,7 @@ function wikiCell(x, key) {
       "</button>" +
       (hasTicket(x) ? ticketChip() : "") +
       '<span class="row-sub">' +
-      plain(x.body) +
+      plain(leadOf(x.body)) +
       "</span>"
     );
   if (key === "maturity")

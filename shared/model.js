@@ -2,6 +2,8 @@
 // Type de l'information (category) et propriétés de la carte.
 // Les questions ouvertes ne sont pas des cartes : elles ont leur section (questions).
 export const categories = ["Fonctionnalité", "Règle métier", "Décision projet", "Glossaire"];
+// Longueur maximale du contenu d'une carte ou d'une fiche.
+export const bodyMax = 30000;
 // Propriétés qui s'appliquent à chaque type ; les autres restent vides.
 export const allProps = ["maturity", "priority", "stakeholders", "scope", "delivery", "milestone"];
 export const typeProps = {
@@ -12,6 +14,49 @@ export const typeProps = {
 };
 // La propriété k s'applique-t-elle au type de la carte ? (type inconnu : toutes)
 export const takes = (x, k) => (typeProps[x.category] ?? allProps).includes(k);
+// Gabarit de rédaction par type : le premier paragraphe énonce l'information
+// (la règle, la décision retenue, la définition), puis des sections « ## »
+// facultatives, dans cet ordre ; Sources et Voir aussi ferment la fiche. Une
+// section sans contenu s'omet ; une autre section reste possible.
+export const typeSections = {
+  Fonctionnalité: ["Objectif", "Acteurs", "Déclencheur", "Comportement attendu", "Cas particuliers"],
+  "Règle métier": ["Contexte", "Exceptions"],
+  "Décision projet": ["Contexte", "Options envisagées", "Justification", "Impacts"],
+  Glossaire: ["Synonymes", "Contexte d'usage"],
+};
+export const endSections = ["Sources", "Voir aussi"];
+export const sectionsOf = (category) => [...(typeSections[category] ?? []), ...endSections];
+// Contenu découpé : énoncé (avant la première section) et sections { title, text }.
+export function sections(body) {
+  const lines = String(body ?? "").replace(/\r\n?/g, "\n").split("\n");
+  const parts = [];
+  let lead = [],
+    cur = null;
+  for (const line of lines) {
+    const m = line.match(/^##\s+(.+?)\s*#*\s*$/);
+    if (m) parts.push((cur = { title: m[1], text: [] }));
+    else (cur ? cur.text : lead).push(line);
+  }
+  return { lead: lead.join("\n").trim(), parts: parts.map((p) => ({ title: p.title, text: p.text.join("\n").trim() })) };
+}
+// Énoncé seul : aperçus des listes.
+export const leadOf = (body) => sections(body).lead || String(body ?? "");
+// Contenu à rédiger pour un type : ses titres de section, vides.
+export const template = (category) => "\n\n" + sectionsOf(category).map((s) => "## " + s).join("\n\n\n\n") + "\n";
+// Sections restées vides (gabarit non rempli) retirées.
+export function withoutEmptySections(body) {
+  const { lead, parts } = sections(body);
+  const kept = parts.filter((p) => p.text);
+  if (kept.length === parts.length) return String(body ?? "").trim();
+  return [lead, ...kept.map((p) => "## " + p.title + "\n\n" + p.text)].filter(Boolean).join("\n\n");
+}
+// Synonymes d'un terme du glossaire : section Synonymes, séparés par ; ou , ou
+// en liste.
+export const synonymsOf = (body) =>
+  (sections(body).parts.find((p) => /^synonymes?$/i.test(p.title))?.text || "")
+    .split(/[;,\n]/)
+    .map((s) => s.replace(/^\s*[-*•]\s*/, "").replace(/[.\s]+$/, "").trim())
+    .filter(Boolean);
 export const maturities = ["Réflexion", "Décidé", "Implémenté"];
 // Périmètre : inclus au devis, ou évolution (demande d'évolution de la
 // plateforme, pas encore facturée : hors wiki, page et dossier Évolutions).

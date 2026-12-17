@@ -201,6 +201,9 @@ test("fiche créée dans le wiki : source existante ou arbitrage du jour", async
     stakeholders: ["Client"],
   };
   await call("/api/wiki/create", { ...fiche, source: { id: source.id }, quote: "absente" }, 400);
+  // Contenu : jusqu'à 30 000 caractères.
+  await call("/api/wiki/create", { ...fiche, body: "x".repeat(30001) }, 400);
+  await call("/api/wiki/create", { ...fiche, title: "Longue", body: "x".repeat(30000) });
   const a = await call("/api/wiki/create", { ...fiche, source: { id: source.id }, quote: "Point 0" });
   assert.equal(a.source, source.id);
   const b = await call("/api/wiki/create", { ...fiche, title: "Archivage" });
@@ -213,7 +216,7 @@ test("fiche créée dans le wiki : source existante ou arbitrage du jour", async
   assert.equal(day.kind, "Arbitrage");
   const text = (await call("/api/source?id=" + b.source)).transcript;
   assert.match(text, /Archivage[\s\S]*Purge/);
-  assert.equal(s.entries.length, 3);
+  assert.equal(s.entries.length, 4);
   assert.ok(s.revisions.every((r) => r.origin === "wiki" && r.rev === 1));
   assert.equal(s.entries.find((e) => e.title === "Archivage").quote, "");
 

@@ -1,5 +1,5 @@
 // Cartes : dépôt d'une source avec ses cartes, arbitrage.
-import { categories, citedRefs, citesOwnRef, maturities, scopes, undecided, unspecified, wikiRef } from "../shared/model.js";
+import { bodyMax, categories, citedRefs, citesOwnRef, maturities, scopes, undecided, unspecified, wikiRef } from "../shared/model.js";
 import { commentText } from "./comments.js";
 import { first, id, now, option, Problem, requireThat, sql, str } from "./core.js";
 import { numberEntries, revision } from "./fiches.js";
@@ -50,7 +50,7 @@ export async function ingest(db, b, env = {}, { empty = false } = {}) {
   b.points.forEach((x, i) => {
     const fields = [
       () => str(x.title, "titre", 250),
-      () => str(x.body, "contenu"),
+      () => str(x.body, "contenu", bodyMax),
       () => cardType(x.category),
       // Une révision de fiche sans extrait garde la source de la fiche.
       () => (x.target && (x.quote ?? "") === "" ? "" : str(x.quote, "extrait")),
@@ -342,7 +342,7 @@ export async function review(db, b, env = {}) {
   if (withTicket) await ticketAllowed(db, props, item.target, env);
   const args = [
     str(b.title, "titre", 250),
-    str(b.body, "contenu"),
+    str(b.body, "contenu", bodyMax),
     cardType(b.category),
     props.delivery,
     props.scope,

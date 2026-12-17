@@ -1,8 +1,8 @@
 // Panneau d'une fiche : modification, historique, décision, archivage.
-import { decided, evolution, included, scopes, takes } from "/shared/model.js";
+import { decided, evolution, included, scopes, sections, takes, template, withoutEmptySections } from "/shared/model.js";
 import { onAct, onAction } from "./actions.js";
 import { aiReviewInfo, codeCheckInfo, fixInfo } from "./agents.js";
-import { $, badge, cats, chips, citedBy, ficheRef, h, icon, isEvolution, isReflection, linked, propsEditor, questionRef, readProps, refTag, rich, segmented, select, tagEditor, tagsOf } from "./base.js";
+import { $, badge, cats, chips, citedBy, ficheRef, ficheText, h, icon, isEvolution, isReflection, linked, propsEditor, questionRef, readProps, refTag, rich, segmented, select, tagEditor, tagsOf } from "./base.js";
 import { commentDrafts, commentThread, entryComments } from "./comments.js";
 import { api, load, openDeck, toast } from "./core.js";
 import { closeModal, modal, warn } from "./dialog.js";
@@ -14,19 +14,24 @@ import { focusSearch, searchTitle, searchView } from "./search.js";
 import { data, setBusy, setSheetTabs, sheetActive, sheetTabs } from "./state.js";
 import { ficheTicket } from "./tickets.js";
 
+// Contenu vide : le gabarit du type (ses sections), remplacé si le type change
+// avant d'être rempli.
 export function editForm(x) {
+  const body = x.body || template(x.category);
   return (
     '<label class="field"><span>Titre</span><input id="edit-title" class="full" maxlength="250" value="' +
     h(x.title) +
-    '"></label><label class="field"><span>Contenu</span><textarea id="edit-body" rows="4">' +
-    h(x.body) +
+    '"></label><label class="field"><span>Contenu</span><textarea id="edit-body" rows="' +
+    (sections(body).parts.length ? 14 : 4) +
+    '">' +
+    h(body) +
     "</textarea></label>" +
     select("edit-category", "Type", Object.keys(cats), x.category)
   );
 }
 export function revised() {
   const title = $("#edit-title").value.trim(),
-    body = $("#edit-body").value.trim();
+    body = withoutEmptySections($("#edit-body").value);
   if (!title || !body) throw Error("Renseigne le titre et le contenu.");
   return { title, body, category: $('[name="edit-category"]').value };
 }
@@ -346,7 +351,7 @@ function entryView(x) {
     '</h2></div><div class="sheet-body modal-body">' +
     badge(x.category) +
     (archived ? archivedNote(x) : "") +
-    rich(x.body, "sheet-text") +
+    ficheText(x, "sheet-text") +
     chips(x, archived ? [] : ["tags"]) +
     (archived
       ? ""

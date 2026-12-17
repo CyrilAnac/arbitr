@@ -1433,6 +1433,14 @@ pre {
   text-underline-offset: 2px;
   cursor: pointer;
 }
+/* Référence par nom (@[Terme]) : le nom dans la phrase. */
+.ref-link.name-link {
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  white-space: normal;
+  text-decoration-style: dotted;
+}
 .text-link {
   border: 0;
   padding: 0;
@@ -2783,6 +2791,44 @@ body.sheet-resizing {
 .sheet-text {
   margin: 24px 0 13px;
   font-size: 17px;
+}
+/* Contenu selon le gabarit du type : énoncé, puis sections. */
+.fiche-text .lead {
+  margin-bottom: 1em;
+}
+.fiche-text .lead > p:first-child {
+  font-weight: 500;
+}
+.fiche-text .part {
+  margin: 0 0 0.9em;
+}
+.fiche-text .part > h4 {
+  margin: 0 0 0.3em;
+  color: var(--muted);
+  font-size: 0.72em;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.fiche-text .part-exceptions {
+  padding-left: 12px;
+  border-left: 3px solid #e5cd95;
+}
+.fiche-text .part-options-envisagees,
+.fiche-text .part-sources,
+.fiche-text .part-voir-aussi {
+  color: var(--muted);
+}
+.fiche-text .part-sources,
+.fiche-text .part-voir-aussi {
+  font-size: 0.85em;
+}
+.fiche-text .part-sources {
+  padding-top: 0.7em;
+  border-top: 1px solid var(--line);
+}
+.fiche-text .part-voir-aussi ul {
+  padding-left: 1em;
 }
 /* Fenêtre pleine page : lecture d'une source. */
 dialog.full {

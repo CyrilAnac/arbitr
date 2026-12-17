@@ -1,5 +1,5 @@
 // Synchronisation avec les fichiers du dépôt (docs/arbitr), appliquée par cli/wiki-files.mjs.
-import { decided, evolution, included, maturities, newerAnalysis, scopes, typeProps, undecided, unspecified } from "../shared/model.js";
+import { bodyMax, decided, evolution, included, maturities, newerAnalysis, scopes, typeProps, undecided, unspecified } from "../shared/model.js";
 import { sharedAiReview } from "./ai.js";
 import { codeStatuses } from "./checks.js";
 import { commentText } from "./comments.js";
@@ -64,7 +64,7 @@ function ficheFields(f, current = {}) {
   requireThat(Array.isArray(parties), "Champ incorrect : parties prenantes");
   return {
     title: str(f.title, "titre", 250),
-    body: str(f.body, "contenu"),
+    body: str(f.body, "contenu", bodyMax),
     category,
     maturity: applies.includes("maturity")
       ? option(pick("maturity", decided), maturities, "maturité")

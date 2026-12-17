@@ -1,5 +1,5 @@
 // Saisies et changements de champs communs à plusieurs vues.
-import { decided, evolution, included, reflection, undecided, unspecified } from "/shared/model.js";
+import { decided, evolution, included, reflection, template, undecided, unspecified, withoutEmptySections } from "/shared/model.js";
 import { actionFor } from "./actions.js";
 import { fixDrafts } from "./agents.js";
 import { $, addTags, propsEditor, readProps } from "./base.js";
@@ -110,6 +110,14 @@ document.addEventListener("change", async (e) => {
     }
     if (t.id === "fiche-source") $("#fiche-quote").hidden = !t.value;
     if (t.matches("[data-tag-input]")) addTags(t);
+    // Gabarit pas encore rempli : celui du type choisi.
+    if (t.name === "edit-category") {
+      const body = $("#edit-body");
+      if (body && !withoutEmptySections(body.value)) {
+        body.value = template(t.value);
+        body.rows = 14;
+      }
+    }
     // Nouvelle fiche : les propriétés suivent le type choisi.
     if (t.name === "edit-category" && $("#dialog form.props")) {
       const form = $("#dialog form.props");

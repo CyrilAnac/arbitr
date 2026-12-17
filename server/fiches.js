@@ -1,5 +1,5 @@
 // Fiches du wiki : révisions, numérotation, archivage, création directe, lecture.
-import { evolution, ficheRank, ficheStatus, included, questionRef, wikiRef } from "../shared/model.js";
+import { bodyMax, evolution, ficheRank, ficheStatus, included, questionRef, wikiRef } from "../shared/model.js";
 import { commentRows, commentText } from "./comments.js";
 import { first, id, now, requireThat, rows, sql, str } from "./core.js";
 import { cardType, properties, tagList } from "./properties.js";
@@ -154,7 +154,7 @@ export async function reviseFiche(db, b, env) {
     props = properties(next, env, item),
     fields = {
       title: str(next.title, "titre", 250),
-      body: str(next.body, "contenu"),
+      body: str(next.body, "contenu", bodyMax),
       category: cardType(next.category),
       ...props,
     };
@@ -237,7 +237,7 @@ const dayFormat = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "sho
 // (« Arbitrage Cyril – 11 déc. 2026 »), qui regroupe les fiches de la journée.
 export async function createFiche(db, b, env) {
   const title = str(b.title, "titre", 250),
-    body = str(b.body, "contenu"),
+    body = str(b.body, "contenu", bodyMax),
     category = cardType(b.category),
     props = properties({ ...b, category }, env),
     // Commentaire facultatif : premier du fil de la fiche.

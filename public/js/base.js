@@ -2,6 +2,10 @@
 import {
   evolution,
   included,
+  leadOf,
+  sections,
+  sectionsOf,
+  synonymsOf,
   maturities,
   questionRef as questionNumber,
   reflection,
@@ -28,7 +32,44 @@ export const h = (v) =>
 // léger mis en forme, ou sur une ligne sans marques pour un aperçu.
 // Références @WIKI-<n> et @Q-<n> : un lien vers la fiche ou la question
 // chargée, ouverte dans le panneau latéral ; inconnue, elle reste du texte.
+// Clé de comparaison d'un nom : casse, accents et espaces ignorés.
+const nameKey = (v) =>
+  String(v ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[’']/g, "'")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLocaleLowerCase("fr");
+// @[Nom] : terme du glossaire publié (titre ou synonyme), sinon source (titre).
+export function namedRef(name) {
+  const k = nameKey(name);
+  const terms = data.entries.filter((e) => e.published && e.category === "Glossaire");
+  const term = terms.find((e) => nameKey(e.title) === k) || terms.find((e) => synonymsOf(e.body).some((s) => nameKey(s) === k));
+  if (term) return { kind: "term", item: term };
+  const source = data.sources.find((x) => nameKey(x.title) === k);
+  return source ? { kind: "source", item: source } : null;
+}
+function nameLink(name) {
+  const found = namedRef(name);
+  if (!found) return null;
+  const { kind, item } = found;
+  return kind === "term"
+    ? '<button type="button" class="ref-link name-link term-link" data-entry="' +
+        h(item.entry_id) +
+        '" title="' +
+        h(item.title + " : " + plainText(leadOf(item.body))) +
+        '">' +
+        h(name) +
+        "</button>"
+    : '<button type="button" class="ref-link name-link source-ref" data-source="' +
+        h(item.id) +
+        '" title="Source">' +
+        h(name) +
+        "</button>";
+}
 function refLink(id) {
+  if (id.startsWith("[")) return nameLink(id.slice(1, -1));
   const [key, item] = id.startsWith("Q-")
     ? ["question-sheet", data.questions.find((q) => questionNumber(q.ref) === id)]
     : ["entry", data.entries.find((e) => wikiRef(e.ref) === id)];
@@ -43,6 +84,40 @@ function refLink(id) {
     '">@' +
     id +
     "</button>"
+  );
+}
+// Contenu d'une carte ou d'une fiche selon le gabarit de son type : énoncé
+// mis en avant, puis ses sections ; sans section, le texte tel quel.
+const partClass = (title) =>
+  "part-" +
+  title
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+export function ficheText(x, cls = "") {
+  const { lead, parts } = sections(x.body);
+  if (!parts.length) return rich(x.body, cls);
+  const known = sectionsOf(x.category);
+  return (
+    '<div class="md fiche-text' +
+    (cls ? " " + cls : "") +
+    '">' +
+    (lead ? '<div class="lead">' + markdown(lead, 4, refLink) + "</div>" : "") +
+    parts
+      .map(
+        (p) =>
+          '<section class="part' +
+          (known.includes(p.title) ? " " + partClass(p.title) : "") +
+          '"><h4>' +
+          inline(p.title, refLink) +
+          "</h4>" +
+          markdown(p.text, 5, refLink) +
+          "</section>",
+      )
+      .join("") +
+    "</div>"
   );
 }
 export const rich = (text, cls = "") => '<div class="md' + (cls ? " " + cls : "") + '">' + markdown(text, 3, refLink) + "</div>";
@@ -160,11 +235,15 @@ export function ficheRef(x) {
 }
 export const questionRef = (q) => questionNumber(q.ref);
 // Rétroliens : fiches publiées et questions dont le texte cite id (@WIKI-<n> ou
-// @Q-<n>), hors l'élément lui-même ; liens vers chacune, rien sans citation.
+// @Q-<n>) ou le terme du glossaire self (@[Nom]), hors l'élément lui-même ;
+// liens vers chacune, rien sans citation.
 export function citedBy(id, self) {
-  if (!id) return "";
-  const mark = new RegExp("(^|[^\\w@])@" + id + "(?!\\d)", "i");
-  const cites = (...texts) => texts.some((t) => mark.test(t || ""));
+  // Terme du glossaire : cité par son nom ou un synonyme (@[Nom]).
+  const names = new Set(self?.category === "Glossaire" ? [self.title, ...synonymsOf(self.body)].map(nameKey) : []);
+  if (!id && !names.size) return "";
+  const mark = id ? new RegExp("(^|[^\\w@])@" + id + "(?!\\d)", "i") : null;
+  const named = (t) => [...String(t || "").matchAll(/@\[([^\]\n]{1,120})\]/g)].some((m) => names.has(nameKey(m[1])));
+  const cites = (...texts) => texts.some((t) => (mark && mark.test(t || "")) || (names.size && named(t)));
   const order = (a, b) => (a.ref || Infinity) - (b.ref || Infinity) || a.title.localeCompare(b.title, "fr");
   const entries = data.entries.filter((e) => e.published && e !== self && cites(e.title, e.body)).sort(order);
   const questions = data.questions.filter((q) => q !== self && cites(q.title, q.body, q.answer)).sort(order);

@@ -1,4 +1,5 @@
 // Commentaire IA d'une carte et hypothèse IA d'une question, par le runner.
+import { bodyMax } from "../shared/model.js";
 import { threadOf } from "./comments.js";
 import { first, now, option, requireThat, rows, sql, squash, str } from "./core.js";
 import { bookQuery } from "./fiches.js";
@@ -165,7 +166,7 @@ export async function reportFix(db, a) {
   const f = a.fix || {};
   const fix = {
     title: str(f.title, "titre", 250),
-    body: str(f.body, "contenu"),
+    body: str(f.body, "contenu", bodyMax),
     note: str(f.note, "note", 2000),
   };
   const time = now();
