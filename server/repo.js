@@ -6,7 +6,9 @@ import { commentText } from "./comments.js";
 import { first, id, now, option, Problem, requireThat, rows, sql, str } from "./core.js";
 import { numberEntries, revision } from "./fiches.js";
 import { cardType, tagList } from "./properties.js";
+import { maxImportBytes } from "./import-limits.js";
 import { numberQuestions } from "./questions.js";
+import { sharedText, storeText } from "./sources.js";
 
 // Synchronisation avec les fiches Markdown du dépôt. Le serveur local lit et
 // écrit les fichiers ; ces opérations tiennent la base à jour.
@@ -15,7 +17,7 @@ export async function repoState(db) {
     db,
     `SELECT e.id,e.rev AS revision,e.ref,e.wiki,e.synced_rev,e.external_ticket,p.status,p.title,p.body,p.category,p.maturity,p.priority,
     p.stakeholders,p.tags,p.scope,p.delivery,p.milestone,p.quote,p.archived_at,p.archive_reason,s.title AS source_title,s.url AS source_url,
-    p.code_status,p.code_comment,p.checked_at,p.code_rev,p.ai_review,p.ai_at,p.ai_rev
+    p.source AS source_id,p.code_status,p.code_comment,p.checked_at,p.code_rev,p.ai_review,p.ai_at,p.ai_rev
     FROM entries e JOIN proposals p ON p.id=e.proposal JOIN sources s ON s.id=p.source`,
   );
   const edits = await rows(
@@ -36,8 +38,8 @@ export async function repoState(db) {
   const questions = await rows(
     db,
     `SELECT q.id,q.ref,q.rev AS revision,q.synced_rev,q.title,q.body,q.asked_by,q.asked_to,q.priority,q.tags,q.status,q.answer,
-    q.created,q.answered_at,q.quote,q.entry,e.ref AS entry_ref,ep.title AS entry_title,s.title AS source_title,s.url AS source_url
-    FROM questions q LEFT JOIN sources s ON s.id=q.source LEFT JOIN entries e ON e.id=q.entry
+    q.created,q.answered_at,q.quote,q.entry,e.ref AS entry_ref,ep.title AS entry_title,s.title AS source_title,s.url AS source_url,
+    q.source AS source_id FROM questions q LEFT JOIN sources s ON s.id=q.source LEFT JOIN entries e ON e.id=q.entry
     LEFT JOIN proposals ep ON ep.id=e.proposal ORDER BY q.created,q.rowid`,
   );
   // Commentaires revenus à une carte (décision annulée) : ceux du fichier ne
@@ -45,7 +47,17 @@ export async function repoState(db) {
   const held = (await rows(db, "SELECT id FROM comments WHERE entry IS NULL")).map((c) => c.id);
   // Fiches et questions supprimées ici : leur fichier, s'il reste, est retiré.
   const deleted = (await rows(db, "SELECT id FROM deletions")).map((r) => r.id);
-  return { entries: entries.map((e) => ({ ...e, comments: threads.get(e.id) ?? [] })), edits, questions, held, deleted };
+  // Sources, avec le texte écrit dans le dépôt (aucun pour une source locale).
+  const sources = [];
+  for (const s of await rows(
+    db,
+    `SELECT id,title,transcript,url,created,fingerprint,key_document,kind,sharing,received,rev AS revision,synced_rev,author,analyzed_at
+    FROM sources ORDER BY rowid`,
+  )) {
+    const { transcript, ...rest } = s;
+    sources.push({ ...rest, key_document: !!s.key_document, text: s.sharing === "local" ? "" : await sharedText(db, s) });
+  }
+  return { entries: entries.map((e) => ({ ...e, comments: threads.get(e.id) ?? [] })), edits, questions, sources, held, deleted };
 }
 // Fiche lue dans le dépôt, qui fait foi : les valeurs paramétrables
 // (priorité, livraison, parties prenantes) ne sont pas recoupées avec les
@@ -89,18 +101,24 @@ const ficheColumns =
   "title,body,category,maturity,priority,stakeholders,tags,scope,delivery,milestone,quote,archived_at,archive_reason";
 const fichePlaceholders = ficheColumns.replace(/[a-z_]+/g, "?");
 const ficheValues = (fields) => ficheColumns.split(",").map((k) => fields[k]);
+// Source d'une fiche ou d'une question lue dans le dépôt : par son id, sinon
+// (fichier écrit à la main) par son titre. Inconnue ici (locale sur un autre
+// poste, ou pas encore lue) : créée avec la seule citation, sous son id ;
+// son fichier, s'il arrive, la complète.
 async function repoSource(db, f) {
-  const title = str(f.source, "source", 250);
+  const title = str(f.source, "source", 250),
+    known = f.source_id ? str(f.source_id, "source", 250) : null;
   const found = await first(
     db,
-    "SELECT id FROM sources WHERE title=? ORDER BY rowid LIMIT 1",
-    title,
+    known ? "SELECT id FROM sources WHERE id=?" : "SELECT id FROM sources WHERE title=? ORDER BY rowid LIMIT 1",
+    known ?? title,
   );
   if (found) return found.id;
-  const key = id();
+  const key = known ?? id();
   await sql(
     db,
-    "INSERT INTO sources(id,title,transcript,url,created,fingerprint) VALUES(?,?,?,?,?,?)",
+    `INSERT INTO sources(id,title,transcript,url,created,fingerprint,sharing,received,synced_rev)
+    VALUES(?,?,?,?,?,?,'local','quote',NULL)`,
     key,
     title,
     f.quote || "",
@@ -109,6 +127,31 @@ async function repoSource(db, f) {
     "repo:" + key,
   ).run();
   return key;
+}
+// Source lue dans un fichier du dépôt (sources/).
+const receivedSharings = ["full", "excerpts"];
+function sourceFile(f) {
+  requireThat(f && typeof f === "object", "Source incorrecte.");
+  const text = (v, what, max) => {
+    requireThat(v == null || (typeof v === "string" && v.length <= max), "Champ incorrect : " + what);
+    return (v ?? "").trim();
+  };
+  requireThat(Number.isInteger(f.revision) && f.revision > 0, "Révision de source incorrecte.");
+  requireThat(typeof f.text === "string" && f.text.length <= maxImportBytes, "Texte de la source incorrect.");
+  return {
+    id: str(f.id, "source", 250),
+    revision: f.revision,
+    title: str(f.title, "titre de la source", 250),
+    sharing: option(f.sharing, receivedSharings, "partage de la source"),
+    kind: text(f.kind, "catégorie", 80),
+    key_document: f.key_document === true,
+    url: text(f.url, "lien", 2000),
+    created: text(f.created, "date", 40) || now(),
+    author: text(f.author, "déposée par", 80),
+    analyzed_at: text(f.analyzed_at, "date d'analyse", 40) || null,
+    fingerprint: text(f.fingerprint, "empreinte", 200),
+    text: f.text,
+  };
 }
 function repoTicket(t) {
   requireThat(t && typeof t === "object", "Ticket incorrect.");
@@ -170,6 +213,7 @@ function questionFile(f) {
     created: text(f.created, "date", 40) || now(),
     entry: f.entry ? str(f.entry, "fiche", 250) : null,
     source: f.source ? str(f.source, "source", 250) : "",
+    source_id: f.source_id ? str(f.source_id, "source", 250) : null,
     url: text(f.url, "lien", 2000),
     quote: text(f.quote, "extrait", 10000),
   };
@@ -362,7 +406,7 @@ const repoOps = {
   async question(db, o) {
     const f = questionFile(o.question);
     const entry = f.entry && (await first(db, "SELECT id FROM entries WHERE id=?", f.entry));
-    const source = f.source ? await repoSource(db, { source: f.source, quote: f.quote, url: f.url }) : null;
+    const source = f.source ? await repoSource(db, { source: f.source, source_id: f.source_id, quote: f.quote, url: f.url }) : null;
     // Question reformulée dans le dépôt : l'hypothèse IA demandée ne vaut plus.
     await sql(
       db,
@@ -406,6 +450,58 @@ const repoOps = {
       f.ref,
     ).run();
   },
+  // Source lue dans le dépôt. Déposée ici : ses propriétés seulement (le texte
+  // écrit vient de ce poste) ; sinon tout, texte compris.
+  async source(db, o) {
+    const f = sourceFile(o.source);
+    const cur = await first(db, "SELECT received FROM sources WHERE id=?", f.id);
+    const props = [f.title, f.kind, +f.key_document, f.url, f.sharing, f.revision, f.revision];
+    if (cur && !cur.received) {
+      await sql(
+        db,
+        "UPDATE sources SET title=?,kind=?,key_document=?,url=?,sharing=?,rev=?,synced_rev=? WHERE id=?",
+        ...props,
+        f.id,
+      ).run();
+      return;
+    }
+    // Empreinte déjà prise par une autre source : celle du dépôt n'est pas reprise.
+    const taken = f.fingerprint && (await first(db, "SELECT id FROM sources WHERE fingerprint=? AND id<>?", f.fingerprint, f.id));
+    const fingerprint = f.fingerprint && !taken ? f.fingerprint : "repo:" + f.id;
+    await db.batch([
+      sql(
+        db,
+        `INSERT INTO sources(id,title,transcript,url,created,fingerprint,sharing,received,rev,synced_rev,author,analyzed_at,kind,key_document)
+        VALUES(?,?,'',?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET title=excluded.title,url=excluded.url,created=excluded.created,fingerprint=excluded.fingerprint,
+        sharing=excluded.sharing,received=excluded.received,rev=excluded.rev,synced_rev=excluded.synced_rev,author=excluded.author,
+        analyzed_at=excluded.analyzed_at,kind=excluded.kind,key_document=excluded.key_document`,
+        f.id,
+        f.title,
+        f.url,
+        f.created,
+        fingerprint,
+        f.sharing,
+        f.sharing,
+        f.revision,
+        f.revision,
+        f.author,
+        f.analyzed_at,
+        f.kind,
+        +f.key_document,
+      ),
+      ...storeText(db, f.id, f.text),
+    ]);
+  },
+  async "source-synced"(db, o) {
+    await sql(db, "UPDATE sources SET synced_rev=? WHERE id=?", o.rev, str(o.id, "source", 250)).run();
+  },
+  // Source retirée du dépôt (rendue locale sur un autre poste, changement de
+  // branche) après y avoir été écrite : locale ici aussi, sans révision (son
+  // fichier, s'il revient, la partage de nouveau).
+  async "source-unshared"(db, o) {
+    await sql(db, "UPDATE sources SET sharing='local' WHERE id=? AND synced_rev IS NOT NULL", str(o.id, "source", 250)).run();
+  },
   async "question-synced"(db, o) {
     await sql(db, "UPDATE questions SET synced_rev=? WHERE id=?", o.rev, str(o.id, "question", 250)).run();
   },
@@ -444,7 +540,7 @@ export async function repoApply(db, ops) {
       await repoOps[o.op](db, o);
     } catch (e) {
       if (!(e instanceof Problem)) throw e;
-      errors.push({ op: o?.op, id: o?.id || o?.fiche?.id || o?.question?.id, error: e.message });
+      errors.push({ op: o?.op, id: o?.id || o?.fiche?.id || o?.question?.id || o?.source?.id, error: e.message });
     }
   }
   return { errors, renumbered: (await numberEntries(db)) + (await numberQuestions(db)) };

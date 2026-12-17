@@ -49,6 +49,10 @@ const day = (iso) => String(iso).slice(0, 10);
 const frenchDay = (iso) => day(iso).split("-").reverse().join("/");
 
 const sourceLabel = "**Source :** ";
+// Titre d'une source, lien vers son fichier s'il est dans le dépôt (file :
+// relatif au dossier du wiki ; up : chemin de ce dossier depuis le fichier).
+const sourceLink = (s, up) => (s.file ? "[" + linkText(s.title) + "](" + up + s.file + ")" : s.title);
+const linkText = (t) => oneLine(t).replace(/[[\]]/g, "");
 const parties = (v) => (Array.isArray(v) ? v : JSON.parse(v || "[]"));
 // Tags : liste JSON en base ; dans le fichier, la ligne n'est écrite que s'il y en a.
 const tagsOf = (v) => (Array.isArray(v) ? v : typeof v === "string" && v.startsWith("[") ? JSON.parse(v) : []);
@@ -225,6 +229,7 @@ export function render(e) {
   if (e.scope === evolution) lines.push("jalon: " + yaml(e.milestone || unspecified));
   if (tagsOf(e.tags).length) lines.push("tags: " + JSON.stringify(tagsOf(e.tags)));
   lines.push("source: " + yaml(e.source.title));
+  if (e.source.id) lines.push("source_id: " + yaml(e.source.id));
   if (e.source.url) lines.push("lien: " + yaml(e.source.url));
   const t = ticketOf(e.external_ticket);
   if (t)
@@ -244,13 +249,10 @@ export function render(e) {
       "",
     );
   lines.push(e.body, "");
-  if (e.source.quote)
-    lines.push(
-      ...e.source.quote.split("\n").map((l) => "> " + l),
-      "> — " + e.source.title,
-      "",
-    );
-  else lines.push(sourceLabel + e.source.title, "");
+  // Source partagée dans le dépôt : un lien vers son fichier.
+  const cite = sourceLink(e.source, ficheFolder(e) ? "../" : "");
+  if (e.source.quote) lines.push(...e.source.quote.split("\n").map((l) => "> " + l), "> — " + cite, "");
+  else lines.push(sourceLabel + cite, "");
   lines.push(...renderAnalyses(e), ...renderComments(e.comments));
   return lines.join("\n");
 }
@@ -337,6 +339,7 @@ export function parse(text) {
     delivery: meta.livraison,
     milestone: meta.jalon,
     source: meta.source,
+    source_id: meta.source_id || null,
     url: meta.lien || "",
     quote: quoteLines.join("\n"),
     comments,
@@ -392,9 +395,10 @@ function analysisPlan(e, f, ops) {
   }
   return missing;
 }
-const asEntry = (r) => ({
+// fileOf : fichier de chaque source dans le dépôt, par id (sources/…).
+const asEntry = (r, fileOf) => ({
   ...r,
-  source: { title: r.source_title, url: r.source_url, quote: r.quote },
+  source: { id: r.source_id, title: r.source_title, url: r.source_url, quote: r.quote, file: fileOf.get(r.source_id) },
 });
 
 // Fiches du wiki et de ses sous-dossiers reflexion/ et evolutions/ ; file : chemin relatif.
@@ -432,10 +436,15 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
   const dir = join(root, config.wiki);
   mkdirSync(dir, { recursive: true });
   const { fiches, names } = readFiches(dir);
-  const { entries, edits, questions, held, deleted } = await json(await call("/api/repo/state"));
+  const { entries, edits, questions, sources, held, deleted } = await json(await call("/api/repo/state"));
   const withdrawn = new Set(held),
     removed = new Set(deleted);
-  const ops = [],
+  // Sources d'abord : une fiche ou une question adoptée trouve sa source, et
+  // renvoie à son fichier.
+  const sdir = join(dir, sourcesDir),
+    kept = sourcePlan(sdir, sources);
+  const sourceFileOf = new Map([...kept.names].map(([file, id]) => [id, sourcesDir + "/" + file]));
+  const ops = [...kept.ops],
     writes = [],
     removes = [],
     // Après les fiches adoptées : un commentaire suppose sa fiche en base.
@@ -447,7 +456,7 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
   // Numéro de chaque fiche, celui du fichier s'il en porte un (il fait foi).
   const refOf = (x) => fiches.get(x.id)?.ref ?? x.ref;
   for (const row of entries) {
-    const e = asEntry(row),
+    const e = asEntry(row, sourceFileOf),
       f = fiches.get(e.id);
     known.add(e.id);
     // Décision annulée : la fiche retirée (fichier effacé, puis fiche oubliée au
@@ -544,17 +553,20 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
     }
   ops.push(...commentOps);
   // Questions, après les fiches (une question peut porter sur une fiche adoptée).
-  const qdir = join(dir, questionsDir),
-    shared = questionPlan(qdir, questions, removed);
+  const qdir = join(dir, questionsDir);
+  for (const q of questions) q.source_file = sourceFileOf.get(q.source_id);
+  const shared = questionPlan(qdir, questions, removed);
   ops.push(...shared.ops);
-  again ||= shared.again;
+  again ||= shared.again || kept.again;
 
   let renumbered = 0;
   if (ops.length) {
     const r = await json(await call("/api/repo/apply", { ops }));
-    for (const e of r.errors) log((e.op?.startsWith("question") ? "Question " : "Fiche ") + (e.id || "?") + " ignorée :", e.error);
+    for (const e of r.errors)
+      log((e.op?.startsWith("question") ? "Question " : e.op?.startsWith("source") ? "Source " : "Fiche ") + (e.id || "?") + " ignorée :", e.error);
     renumbered = r.renumbered;
   }
+  writeSources(sdir, kept);
   writeQuestions(qdir, shared);
   for (const file of removes) {
     rmSync(join(dir, file), { force: true });
@@ -608,9 +620,14 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
       ...(current.length
         ? [`Les questions du projet (${opened} ouverte${opened > 1 ? "s" : ""}) : [${questionsDir}/README.md](${questionsDir}/README.md).`, ""]
         : []),
+      ...(kept.names.size
+        ? [`Les sources du projet (${kept.names.size}), en texte entier ou en extraits : [${sourcesDir}/README.md](${sourcesDir}/README.md).`, ""]
+        : []),
     ],
   );
   indexes += writeQuestionIndex(qdir, current, shared.names);
+  const sourceRows = kept.ops.length ? (await json(await call("/api/repo/state"))).sources : sources;
+  indexes += writeSourceIndex(sdir, sourceRows, kept.names);
   const reflectionIndex = join(dir, reflectionDir, "README.md");
   if (reflectionFiles.length)
     indexes += writeIndex(join(dir, reflectionDir), "Fiches en réflexion", reflectionFiles, "", [
@@ -644,7 +661,9 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
     rmSync(evolutionIndex);
     indexes++;
   }
-  const done = ops.length + writes.length + removes.length + shared.writes.length + shared.removes.length + indexes;
+  const done =
+    ops.length + writes.length + removes.length + shared.writes.length + shared.removes.length +
+    kept.writes.length + kept.removes.length + indexes;
   // Fiches (re)numérotées par le serveur : un second passage réécrit leurs fichiers.
   return (renumbered || again) && depth < 2 ? done + (await run({ root, config, call }, log, depth + 1)) : done;
 }
@@ -669,13 +688,19 @@ export function renderQuestion(q) {
   if (tagsOf(q.tags).length) lines.push("tags: " + JSON.stringify(tagsOf(q.tags)));
   if (q.entry) lines.push("fiche: " + yaml(q.entry));
   if (q.source_title) lines.push("source: " + yaml(q.source_title));
+  if (q.source_title && q.source_id) lines.push("source_id: " + yaml(q.source_id));
   if (q.source_url) lines.push("lien: " + yaml(q.source_url));
   lines.push("creee: " + yaml(q.created));
   if (q.status === "answered") lines.push("repondue: " + yaml(q.answered_at));
   lines.push("---", "", "# " + oneLine(q.title), "");
   if (q.entry) lines.push(ficheLine + (q.entry_ref ? wikiRef(q.entry_ref) + " · " : "") + oneLine(q.entry_title || q.entry), "");
   if (q.body) lines.push(q.body, "");
-  if (q.quote) lines.push(...q.quote.split("\n").map((l) => "> " + l), ...(q.source_title ? ["> — " + q.source_title] : []), "");
+  if (q.quote)
+    lines.push(
+      ...q.quote.split("\n").map((l) => "> " + l),
+      ...(q.source_title ? ["> — " + sourceLink({ title: q.source_title, file: q.source_file }, "../")] : []),
+      "",
+    );
   if (q.status === "answered") lines.push(answerTitle, "", q.answer, "");
   return lines.join("\n");
 }
@@ -706,6 +731,7 @@ export function parseQuestion(text) {
     tags: normalTags(Array.isArray(meta.tags) ? meta.tags : typeof meta.tags === "string" ? meta.tags.split(",") : []),
     entry: meta.fiche || null,
     source: meta.source || "",
+    source_id: meta.source_id || null,
     url: meta.lien || "",
     quote: quote.join("\n"),
     created: meta.creee || "",
@@ -725,6 +751,7 @@ const sameQuestion = (q, f) =>
   (q.status !== "answered" || ((q.answer || "") === f.answer && (q.answered_at || "") === f.answered_at)) &&
   (q.entry || null) === f.entry &&
   (q.source_title || "") === f.source &&
+  (!f.source_id || f.source_id === q.source_id) &&
   (q.quote || "") === f.quote &&
   (q.created || "") === f.created &&
   (f.ref === undefined || f.ref === q.ref);
@@ -835,6 +862,205 @@ function writeQuestionIndex(qdir, questions, names) {
     index.push("## " + title, "");
     for (const q of items) index.push(item(q, status === "answered" ? " — répondue le " + frenchDay(q.answered_at) : ""));
     index.push("");
+  }
+  const text = index.join("\n");
+  let current = null;
+  try {
+    current = readFileSync(path, "utf8");
+  } catch {}
+  if (current === text) return 0;
+  writeFileSync(path, text);
+  return 1;
+}
+
+// Sources : une par fichier dans sources/, avec leur index. Partagées par git
+// sans arbitrage, en texte entier ou en extraits ; une source locale n'y est
+// pas. Le poste qui a déposé une source en écrit le texte (ses extraits
+// suivent ses cartes) ; un autre poste reprend le fichier tel quel. Les
+// propriétés (catégorie, document clé, partage) suivent la révision la plus
+// récente.
+export const sourcesDir = "sources";
+const sharingWord = { full: "entier", excerpts: "extraits" };
+const sharingOfWord = { entier: "full", extraits: "excerpts" };
+// Ligne lisible sous le titre (l'en-tête fait foi), ignorée à la lecture.
+const sharingLabel = /^\*\*(Texte entier|Extraits)\*\*/;
+// s : source de /api/repo/state (text : texte écrit dans le dépôt).
+export function renderSource(s) {
+  const lines = ["---", "arbitr: " + s.id, "revision: " + s.revision, "partage: " + yaml(sharingWord[s.sharing])];
+  if (s.kind) lines.push("categorie: " + yaml(s.kind));
+  if (s.key_document) lines.push("document_cle: true");
+  if (s.url) lines.push("lien: " + yaml(s.url));
+  lines.push("deposee: " + yaml(s.created));
+  if (s.author) lines.push("par: " + yaml(s.author));
+  if (s.analyzed_at) lines.push("analysee: " + yaml(s.analyzed_at));
+  if (s.fingerprint) lines.push("empreinte: " + yaml(s.fingerprint));
+  const about = [
+    s.sharing === "excerpts" ? "**Extraits** : passages cités par les cartes et les questions, avec leur contexte" : "**Texte entier**",
+    s.key_document && "document clé",
+    s.kind,
+    "déposée le " + frenchDay(s.created) + (s.author ? " par " + s.author : ""),
+    s.analyzed_at && "cartes proposées le " + frenchDay(s.analyzed_at),
+    s.sharing === "excerpts" &&
+      "texte entier : " + (s.url ? "[source originale](" + s.url + ")" : "sur le poste " + (s.author ? "de " + s.author : "qui l'a déposée")),
+  ];
+  lines.push("---", "", "# " + oneLine(s.title), "", about.filter(Boolean).join(" · ") + ".", "", s.text, "");
+  return lines.join("\n");
+}
+export function parseSource(text) {
+  const fm = frontMatter(text);
+  if (!fm?.meta.arbitr || fm.meta.arbitr === "index") return null;
+  const { meta } = fm,
+    lines = fm.rest.split("\n"),
+    t = lines.findIndex((l) => l.startsWith("# "));
+  // Après le titre : une ligne vide, la ligne lisible et la suivante, puis le texte.
+  let rest = lines.slice(t + 1);
+  if (rest[0]?.trim() === "") rest = rest.slice(1);
+  if (sharingLabel.test(rest[0] || "")) rest = rest.slice(rest[1]?.trim() === "" ? 2 : 1);
+  if (rest.length && rest.at(-1) === "") rest = rest.slice(0, -1);
+  return {
+    id: String(meta.arbitr),
+    revision: Number(meta.revision),
+    title: t >= 0 ? lines[t].slice(2).trim() : "",
+    // Partage inconnu (écrit à la main) : texte entier.
+    sharing: sharingOfWord[meta.partage] || "full",
+    kind: meta.categorie || "",
+    key_document: meta.document_cle === true || meta.document_cle === "true",
+    url: meta.lien || "",
+    created: meta.deposee || "",
+    author: meta.par || "",
+    analyzed_at: meta.analysee || "",
+    fingerprint: meta.empreinte || "",
+    text: rest.join("\n"),
+  };
+}
+// La source de la base (s) et celle du fichier (f) ont les mêmes propriétés ;
+// reçue du dépôt, le même texte.
+const sameSource = (s, f) =>
+  oneLine(s.title) === f.title &&
+  (s.kind || "") === f.kind &&
+  !!s.key_document === f.key_document &&
+  (s.url || "") === f.url &&
+  s.sharing === f.sharing &&
+  (!s.received || ((s.created || "") === f.created && (s.author || "") === f.author &&
+    (s.analyzed_at || "") === f.analyzed_at && s.text === f.text));
+// Opérations sur la base et fichiers à écrire ou retirer, d'après les fichiers
+// du dossier ; names : fichiers du dossier après la synchronisation.
+function sourcePlan(sdir, sources) {
+  const files = new Map(),
+    names = new Map();
+  let list = [];
+  try {
+    list = readdirSync(sdir);
+  } catch {}
+  for (const name of list) {
+    if (!name.endsWith(".md") || name === "README.md") continue;
+    const text = readFileSync(join(sdir, name), "utf8"),
+      f = parseSource(text);
+    if (!f) continue;
+    files.set(f.id, { ...f, file: name, text: f.text, raw: text });
+    names.set(name, f.id);
+  }
+  const ops = [],
+    writes = [],
+    removes = [],
+    known = new Set();
+  let again = false;
+  const adopt = (f) => {
+    ops.push({ op: "source", source: f });
+    again = true;
+  };
+  for (const s of sources) {
+    known.add(s.id);
+    const f = files.get(s.id);
+    // Connue ici par la seule citation d'une fiche : son fichier la complète.
+    if (s.received === "quote") {
+      if (f) adopt(f);
+      continue;
+    }
+    // Révision plus récente reçue par git : elle l'emporte.
+    if (f && s.synced_rev != null && f.revision > s.synced_rev && f.revision >= s.revision) {
+      adopt(f);
+      continue;
+    }
+    // Déposée, modifiée ou rendue locale ici : on l'écrit, ou on retire son fichier.
+    if (s.synced_rev == null || s.revision > s.synced_rev) {
+      if (s.sharing !== "local") writes.push(s);
+      else if (f) removes.push(f.file);
+      ops.push({ op: "source-synced", id: s.id, rev: s.revision });
+      continue;
+    }
+    // Fichier retiré du dépôt après y avoir été écrit : la source devient locale.
+    if (!f) {
+      if (s.sharing !== "local") ops.push({ op: "source-unshared", id: s.id });
+      continue;
+    }
+    // Locale ici : un fichier plus ancien est retiré ; sinon (retiré puis revenu
+    // par git) il la partage de nouveau.
+    if (s.sharing === "local") {
+      if (f.revision < s.revision) removes.push(f.file);
+      else adopt(f);
+      continue;
+    }
+    // Retouche à la main, ou texte reçu changé : le fichier fait foi ; déposée
+    // ici, son texte est réécrit.
+    if (!sameSource(s, f)) adopt(f);
+    else if (renderSource(s) !== f.raw) writes.push(s);
+  }
+  for (const f of files.values()) if (!known.has(f.id)) adopt(f);
+  // Noms des fichiers écrits : le titre, sans doublon.
+  for (const file of removes) names.delete(file);
+  for (const s of writes) {
+    const old = files.get(s.id)?.file;
+    if (old) names.delete(old);
+    let name = slug(s.title) + ".md",
+      n = 2;
+    while ((names.has(name) && names.get(name) !== s.id) || name === "README.md") name = slug(s.title) + "-" + n++ + ".md";
+    s.file = name;
+    names.set(name, s.id);
+    if (old && old !== name) removes.push(old);
+  }
+  return { ops, writes, removes, again, names };
+}
+function writeSources(sdir, { writes, removes }) {
+  for (const file of removes) rmSync(join(sdir, file), { force: true });
+  for (const s of writes) {
+    mkdirSync(sdir, { recursive: true });
+    writeFileSync(join(sdir, s.file), renderSource(s));
+  }
+}
+// Index des sources : documents clés, puis par catégorie. Rend 1 s'il a changé.
+function writeSourceIndex(sdir, sources, names) {
+  const fileOf = new Map([...names].map(([file, id]) => [id, file]));
+  const listed = sources.filter((s) => fileOf.has(s.id) && s.sharing !== "local").sort((a, b) => b.created.localeCompare(a.created));
+  const path = join(sdir, "README.md");
+  if (!listed.length) {
+    if (!existsSync(path)) return 0;
+    rmSync(path);
+    return 1;
+  }
+  const item = (s) =>
+    `- [${linkText(s.title)}](${fileOf.get(s.id)}) · ` + frenchDay(s.created) + (s.sharing === "excerpts" ? " · extraits" : "");
+  const index = [
+    "---",
+    "arbitr: index",
+    "---",
+    "",
+    "# Sources",
+    "",
+    "Documents déposés dans arbitr, en texte entier ou en extraits (passages cités par les cartes et les questions, avec leur contexte). Les sources locales n'y sont pas.",
+    "",
+  ];
+  const groups = [
+    ["Documents clés", (s) => s.key_document],
+    ...[...new Set(listed.filter((s) => !s.key_document && s.kind).map((s) => s.kind))]
+      .sort((a, b) => a.localeCompare(b, "fr"))
+      .map((k) => [k, (s) => !s.key_document && s.kind === k]),
+    ["Sans catégorie", (s) => !s.key_document && !s.kind],
+  ];
+  for (const [title, keep] of groups) {
+    const items = listed.filter(keep);
+    if (!items.length) continue;
+    index.push("## " + title, "", ...items.map(item), "");
   }
   const text = index.join("\n");
   let current = null;

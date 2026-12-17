@@ -16,7 +16,8 @@ export async function state(db, env = {}) {
     rows(
       db,
       // answer : réponse donnée à une question dans arbitr (answerQuestion).
-      "SELECT id,title,url,created,key_document,kind,fingerprint LIKE 'question:%' AS answer FROM sources ORDER BY rowid DESC",
+      `SELECT id,title,url,created,key_document,kind,fingerprint LIKE 'question:%' AS answer,sharing,received,author,analyzed_at
+      FROM sources ORDER BY rowid DESC`,
     ),
     rows(
       db,

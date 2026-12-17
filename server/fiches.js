@@ -277,7 +277,8 @@ export async function createFiche(db, b, env) {
       batch.push(
         sql(
           db,
-          "INSERT INTO sources(id,title,transcript,url,created,fingerprint,kind) VALUES(?,?,?,?,?,?,?)",
+          // Locale : son texte est celui des fiches, déjà dans le dépôt.
+          "INSERT INTO sources(id,title,transcript,url,created,fingerprint,kind,sharing) VALUES(?,?,?,?,?,?,?,'local')",
           source,
           name,
           text,

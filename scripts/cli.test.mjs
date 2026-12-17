@@ -30,7 +30,8 @@ async function setup(t, root = repo()) {
   const state = () => get("/api/state");
   const dir = join(root, "docs/arbitr");
   const read = (file) => readFileSync(join(dir, file), "utf8");
-  const files = () => readdirSync(dir).sort();
+  // Fiches et index du dossier du wiki (sans ses sous-dossiers).
+  const files = () => readdirSync(dir).filter((f) => f.endsWith(".md")).sort();
   // Fiche décidée par défaut : elle entre dans le wiki en vigueur.
   async function approve(card, { ticket, ...extra } = {}) {
     const res = await p.call("/api/review", {

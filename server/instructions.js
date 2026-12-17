@@ -61,6 +61,8 @@ Questions ouvertes
 
 Sources
 - list_sources liste les sources déposées (key_document à true pour les seuls documents clés) ; read_source en lit le texte, par tranches (offset, next_offset). Pour vérifier ce que dit le devis, retrouver le contexte d'une fiche (source.id dans read_wiki) ou citer un document, lis la source plutôt que de supposer. Avant de déposer un document, vérifie qu'il n'y est pas déjà.
+- Les sources sont partagées par git dans le sous-dossier sources/ du wiki, une par fichier, en texte entier ou en extraits (passages cités par les cartes et les questions, avec leur contexte) ; une source locale n'y est pas. Ne modifie pas ces fichiers. Au dépôt, source.sharing choisit le partage (par défaut : texte entier pour un document clé ou sans carte, extraits sinon ; local pour un document confidentiel, si l'utilisateur le dit) ; set_source_sharing le change ensuite.
+- Une source reçue d'un autre poste n'a ici que ce qui a été partagé : read_source le signale (partial) ; le texte entier est sur le poste qui l'a déposée (author), ou à son lien (url). N'en propose pas de cartes : elles l'ont été sur ce poste.
 
 Vérifier le code
 - Le dernier constat d'une fiche est daté (code_check de read_wiki, section « Analyses » de son fichier dans docs/arbitr, avec le commentaire IA) : une analyse, pas une décision. S'il porte sur une révision antérieure (revision, « modifiée depuis »), il peut ne plus valoir.

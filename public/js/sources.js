@@ -3,8 +3,9 @@ import { onAct, onAction } from "./actions.js";
 import { agentButton, agentNote, runnerOnline, waitLabel } from "./agents.js";
 import { $, cardState, count, h, hero, icon, opts, rich, statuses, withValue } from "./base.js";
 import { api, isNew, load, main, newBadge, runState, toast } from "./core.js";
-import { closeModal, modal } from "./dialog.js";
+import { closeModal, modal, warn } from "./dialog.js";
 import { findBox } from "./review.js";
+import { defaultSharing, sharings, sharingsOf } from "/shared/model.js";
 import { data, search, setBusy, view } from "./state.js";
 
 // Sources : documents clés en tête, puis une section par catégorie.
@@ -88,6 +89,7 @@ export function sourcesView() {
       " carte" +
       (cards.length > 1 ? "s" : "") +
       (pending ? " · " + pending + " à trancher" : "") +
+      (sharingNote(x) ? " · " + h(sharingNote(x)) : "") +
       "</p>" +
       (x.kind && x.key_document ? '<span class="chips"><span class="chip">' + h(x.kind) + "</span></span>" : "") +
       "</button>"
@@ -144,6 +146,27 @@ export function sourcesView() {
         ? ""
         : '<p class="empty">Aucune source.</p>');
 }
+// Partage dans le dépôt, sur une tuile : rien pour un texte entier déposé ici.
+function sharingNote(x) {
+  if (x.received === "quote") return "citation seule";
+  if (x.received) return (x.sharing === "local" ? "retirée du dépôt" : "reçue") + (x.author ? " de " + x.author : "");
+  return x.sharing === "full" ? "" : sharings[x.sharing].toLocaleLowerCase("fr");
+}
+// Partage au dépôt : il suit « Document clé » et « Proposer des cartes » tant
+// qu'il n'est pas choisi.
+function followSharing() {
+  const select = $("#source-sharing");
+  if (!select || select.dataset.chosen) return;
+  select.value = defaultSharing({ key_document: $("#source-key").checked, propose: $("#source-propose").checked });
+}
+const sharingSelect = (id, values, value, extra = "") =>
+  '<label class="field"><span>Partage dans le dépôt</span><select id="' +
+  id +
+  '"' +
+  extra +
+  ">" +
+  values.map((k) => '<option value="' + k + '"' + (k === value ? " selected" : "") + ">" + h(sharings[k]) + "</option>").join("") +
+  "</select></label>";
 // Dépôt d'une source : fichier (texte, sous-titres, .docx, PDF) ou texte collé.
 const textFormats = ["txt", "md", "markdown", "vtt", "srt", "csv", "json", "xml", "html", "htm", "eml"];
 function sourceAddModal(file) {
@@ -162,6 +185,7 @@ function sourceAddModal(file) {
       "</select></label>" +
       '<div class="source-options"><label><input type="checkbox" id="source-propose" checked> Proposer des cartes</label>' +
       '<label><input type="checkbox" id="source-key"> Document clé</label></div>' +
+      sharingSelect("source-sharing", Object.keys(sharings), defaultSharing({ key_document: false, propose: true })) +
       (agentNote() || (!runnerOnline() ? '<p class="meta">Aucun runner connecté</p>' : "")) +
       '<div class="actions"><button class="primary" data-act="source-upload">' +
       icon("upload") +
@@ -253,6 +277,18 @@ async function sourceModal(id) {
     "/api/source?id=" + encodeURIComponent(id),
   );
   const cards = data.proposals.filter((x) => x.source === id);
+  const partial = s.received === "excerpts" || s.received === "quote";
+  const day = (iso) => new Date(iso).toLocaleDateString("fr-FR");
+  const facts = [
+    s.received !== "quote" && "Déposée le " + day(s.created) + (s.author ? " par " + s.author : ""),
+    s.analyzed_at && "Cartes proposées le " + day(s.analyzed_at),
+    s.received === "quote"
+      ? "Citation d'une fiche ou d'une question seulement"
+      : s.received
+        ? (s.received === "excerpts" ? "Extraits" : "Texte entier") + " reçus du dépôt"
+        : s.sharing === "excerpts" && (s.excerpts || "Aucun") + " passage" + (s.excerpts > 1 ? "s" : "") + " dans le dépôt",
+  ].filter(Boolean);
+  const choices = sharingsOf(s);
   modal(
     h(s.title),
     '<div class="source-page"><div class="source-side"><div class="source-actions"><button class="' +
@@ -268,7 +304,9 @@ async function sourceModal(id) {
       "Document clé</button>" +
       (data.source_jobs.some((j) => j.source === s.id && j.done_at === null)
         ? '<span class="check-state running">Analyse en cours</span>'
-        : '<button class="outline" data-act="source-analyze" data-source-id="' +
+        : partial
+          ? ""
+          : '<button class="outline" data-act="source-analyze" data-source-id="' +
           h(s.id) +
           '"' +
           agentButton() +
@@ -280,6 +318,10 @@ async function sourceModal(id) {
       '" aria-label="Catégorie de la source"><option value="">Sans catégorie</option>' +
       opts(withValue(data.settings.sourceKinds, s.kind), s.kind) +
       "</select>" +
+      (choices.length ? sharingSelect("source-shared", choices, s.sharing, ' data-sharing-source="' + h(s.id) + '"') : "") +
+      '<p class="meta">' +
+      facts.map(h).join("<br>") +
+      "</p>" +
       (s.url
         ? '<a href="' +
           h(s.url) +
@@ -304,16 +346,33 @@ async function sourceModal(id) {
             .join("")
         : "") +
       '</div><article class="source-main"><div class="label">' +
-      (s.key_document ? "Document" : "Transcription") +
+      (partial ? (s.received === "quote" ? "Citation" : "Extraits") : s.key_document ? "Document" : "Transcription") +
       "</div>" +
       rich(s.transcript, "source-text") +
       "</article></div>",
     { full: true },
   );
 }
-document.addEventListener("change", (e) => {
+document.addEventListener("change", async (e) => {
   if (e.target.id === "source-file" && e.target.files[0]) pickSourceFile(e.target.files[0]);
   if (e.target.id === "source-title") delete e.target.dataset.auto;
+  if (e.target.id === "source-key" || e.target.id === "source-propose") followSharing();
+  if (e.target.id === "source-sharing") e.target.dataset.chosen = "1";
+  if (e.target.id === "source-shared") {
+    const id = e.target.dataset.sharingSource;
+    try {
+      setBusy(true);
+      await api("/api/sources/sharing", { source: id, sharing: e.target.value });
+      await load();
+      await sourceModal(id);
+      toast("Partage : " + sharings[e.target.value].toLocaleLowerCase("fr") + ".");
+    } catch (err) {
+      await sourceModal(id);
+      warn(err);
+    } finally {
+      setBusy(false);
+    }
+  }
 });
 // Un fichier déposé sur la vue Sources ou sur la zone de dépôt ouvre l'ajout.
 const droppable = (e) =>
@@ -377,6 +436,7 @@ onAct({
       kind: $("#source-new-kind").value,
       key_document: $("#source-key").checked,
       propose: $("#source-propose").checked,
+      sharing: $("#source-sharing").value,
       file_name: file?.name || "",
       url,
       ...content,

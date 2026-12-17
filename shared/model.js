@@ -102,6 +102,65 @@ export const ficheRank = (r) => ["en vigueur", "en réflexion", "évolution", "a
 // plus à jour que b s'il porte sur une révision plus récente, ou sur la même
 // mais fait plus tard. Sert à fusionner ceux de deux postes (git).
 export const newerAnalysis = (a, b) => a.rev > b.rev || (a.rev === b.rev && a.at > b.at);
+// Partage d'une source dans le dépôt (docs/arbitr/sources/) : texte entier,
+// extraits (passages cités par ses cartes et ses questions, avec leur
+// contexte ; le texte entier reste sur le poste qui l'a déposée, ou derrière
+// son lien) ou locale.
+export const sharings = { full: "Texte entier", excerpts: "Extraits", local: "Locale" };
+// Au dépôt, sans choix : un document clé en entier, une source dont des cartes
+// sont proposées en extraits, une autre en entier.
+export const defaultSharing = ({ key_document, propose }) => (key_document || !propose ? "full" : "excerpts");
+// Partages possibles d'une source sur ce poste : tous si elle y a été déposée ;
+// reçue du dépôt, celui reçu ou locale (on ne publie que ce qu'on a) ; connue
+// seulement par une citation, aucun.
+export const sharingsOf = (s) =>
+  !s.received ? Object.keys(sharings) : s.received === "quote" ? [] : [s.received, "local"];
+export const excerptGap = "[…]";
+// Extraits partagés d'un texte : chaque citation trouvée telle quelle, étendue
+// dans son paragraphe à des lignes entières (sinon des phrases, sinon des mots)
+// dans la limite de context caractères de chaque côté ; passages voisins
+// fusionnés, séparés par excerptGap, dans l'ordre du texte.
+export function excerpts(text, quotes, context = 300) {
+  const ranges = [];
+  for (const q of new Set(quotes.filter((x) => typeof x === "string" && x.trim()))) {
+    const at = text.indexOf(q);
+    if (at >= 0) ranges.push([widen(text, at, -context), widen(text, at + q.length, context)]);
+  }
+  ranges.sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const r of ranges)
+    if (merged.length && r[0] <= merged.at(-1)[1] + 1) merged.at(-1)[1] = Math.max(merged.at(-1)[1], r[1]);
+    else merged.push(r);
+  const parts = merged.map(([a, b]) => text.slice(a, b).trim()).filter(Boolean);
+  if (!parts.length) return "";
+  return [
+    ...(merged[0][0] > 0 ? [excerptGap] : []),
+    parts.join("\n\n" + excerptGap + "\n\n"),
+    ...(merged.at(-1)[1] < text.length ? [excerptGap] : []),
+  ].join("\n\n");
+}
+// Borde une citation (début : step < 0, fin : step > 0) : sans sortir de son
+// paragraphe, la limite de ligne la plus éloignée dans la marge, sinon de
+// phrase, sinon d'espace.
+function widen(text, at, step) {
+  const back = step < 0;
+  const limit = back ? Math.max(0, at + step) : Math.min(text.length, at + step);
+  const zone = back ? text.slice(limit, at) : text.slice(at, limit);
+  const breaks = [...zone.matchAll(/\n[ \t]*\n/g)];
+  if (breaks.length) {
+    const b = back ? breaks.at(-1) : breaks[0];
+    return back ? limit + b.index + b[0].length : at + b.index;
+  }
+  if (back ? limit === 0 : limit === text.length) return limit;
+  // [motif, longueur gardée en fin de passage] : la ponctuation d'une phrase reste.
+  for (const [re, keep] of [[/\n/g, 0], [/[.!?…]\s/g, 1], [/\s/g, 0]]) {
+    const hits = [...zone.matchAll(re)];
+    if (!hits.length) continue;
+    // Début : après la première limite de la marge ; fin : à la dernière.
+    return back ? limit + hits[0].index + hits[0][0].length : at + hits.at(-1).index + keep;
+  }
+  return at;
+}
 // Parties prenantes d'une carte (JSON en base, liste dans l'interface).
 export const stakeholdersOf = (x) => (Array.isArray(x.stakeholders) ? x.stakeholders : JSON.parse(x.stakeholders || "[]"));
 // Ce qui attend une décision d'une partie prenante : les questions ouvertes

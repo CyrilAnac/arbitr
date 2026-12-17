@@ -117,6 +117,7 @@ test("MCP : les agents n'ont que les outils métier ; les travaux du runner pass
     "report_arbitr_feedback",
     "report_code_check",
     "set_key_document",
+    "set_source_sharing",
     "set_ticket_destination",
     "submit_proposals",
   ]);

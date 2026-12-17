@@ -329,8 +329,8 @@ export async function answerQuestion(db, b, env) {
   const [, closed] = await db.batch([
     sql(
       db,
-      `INSERT INTO sources(id,title,transcript,url,created,fingerprint,kind)
-      SELECT ?,?,?,'',?,?,'' WHERE EXISTS(SELECT 1 FROM questions WHERE id=? AND rev=? AND status='open')`,
+      `INSERT INTO sources(id,title,transcript,url,created,fingerprint,kind,sharing)
+      SELECT ?,?,?,'',?,?,'','local' WHERE EXISTS(SELECT 1 FROM questions WHERE id=? AND rev=? AND status='open')`,
       source,
       title,
       transcript,

@@ -2,6 +2,7 @@
 import { tools as cardTools, ingest } from "./cards.js";
 import { first, now, Problem, requireThat, rows, sql, str, toolSchema } from "./core.js";
 import { knownTags } from "./fiches.js";
+import { defaultSharing } from "../shared/model.js";
 import { cardRules } from "./instructions.js";
 import { gone, jobKind } from "./jobs.js";
 import { agentOrigin, answersChecked, answerSchema, fileAnswers, openQuestions, proposeAnswers, questionsChecked, tools as questionTools } from "./questions.js";
@@ -10,7 +11,7 @@ import { sourceText } from "./sources.js";
 // Sources déposées dans l'interface : travaux du runner (jobs, sorte source).
 // Un PDF est d'abord transcrit (report_source_text), puis les cartes proposées
 // passent par les contrôles de submit_proposals (report_source_analysis).
-export const sourceJobColumns = "id,title,kind,key_document,propose,file_name,file_type,url,source,requested,done_at,count";
+export const sourceJobColumns = "id,title,kind,key_document,propose,sharing,file_name,file_type,url,source,requested,done_at,count";
 async function claimedJob(db, a) {
   const job = await first(
     db,
@@ -76,6 +77,7 @@ export async function reportSourceText(db, a, env) {
         url: job.url || undefined,
         kind: job.kind || undefined,
         key_document: !!job.key_document,
+        sharing: job.sharing || defaultSharing({ key_document: !!job.key_document, propose: !!job.propose }),
       },
       points: [],
     },
@@ -150,13 +152,11 @@ export async function reportSourceAnalysis(db, a, env) {
     answers = (await db.batch(proposeAnswers(db, found, job.source, time))).filter(
       (r) => r.changes === 1,
     ).length;
-  await sql(
-    db,
-    "UPDATE source_jobs SET done_at=?,count=? WHERE id=?",
-    time,
-    a.points.length,
-    job.id,
-  ).run();
+  await db.batch([
+    sql(db, "UPDATE source_jobs SET done_at=?,count=? WHERE id=?", time, a.points.length, job.id),
+    // Analysée, même sans carte : une révision de la source (date écrite dans le dépôt).
+    sql(db, "UPDATE sources SET analyzed_at=?,rev=rev+1 WHERE id=?", time, job.source),
+  ]);
   return { source: job.source, count: a.points.length, questions: opened.length, answers };
 }
 // Appels du runner d'arbitr (cli/runner.mjs), hors MCP.

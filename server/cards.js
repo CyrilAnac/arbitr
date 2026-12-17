@@ -1,5 +1,5 @@
 // Cartes : dépôt d'une source avec ses cartes, arbitrage.
-import { bodyMax, categories, citedRefs, citesOwnRef, maturities, scopes, undecided, unspecified, wikiRef } from "../shared/model.js";
+import { bodyMax, categories, citedRefs, citesOwnRef, defaultSharing, maturities, scopes, sharings, undecided, unspecified, wikiRef } from "../shared/model.js";
 import { commentText } from "./comments.js";
 import { first, id, now, option, Problem, requireThat, sql, str } from "./core.js";
 import { numberEntries, revision } from "./fiches.js";
@@ -7,9 +7,10 @@ import { maxImportBytes, maxImportPoints } from "./import-limits.js";
 import { cardType, properties } from "./properties.js";
 import { agentOrigin, answersChecked, answerSchema, fileAnswers, proposeAnswers } from "./questions.js";
 import { me, settings } from "./settings.js";
-import { partLength } from "./sources.js";
+import { partLength, storeText, textParts } from "./sources.js";
 import { newTicket, ticketAllowed } from "./tickets.js";
 
+const sharingOption = (v) => (v == null || v === "" ? undefined : option(v, Object.keys(sharings), "partage de la source"));
 export async function ingest(db, b, env = {}, { empty = false } = {}) {
   const title = str(b.source?.title, "titre de la source", 250),
     transcript = str(b.source?.transcript, "transcription", maxImportBytes);
@@ -20,6 +21,7 @@ export async function ingest(db, b, env = {}, { empty = false } = {}) {
   const kind = b.source.kind
     ? option(b.source.kind, settings(env).sourceKinds, "catégorie de source")
     : "";
+  sharingOption(b.source.sharing);
   // Réponses aux questions ouvertes trouvées dans le document : proposées, un
   // humain les confirme. Un envoi peut n'apporter qu'elles.
   // Fichier de réponses d'une partie prenante : ses réponses sont reprises
@@ -212,39 +214,50 @@ export async function ingest(db, b, env = {}, { empty = false } = {}) {
       );
   const sid = source?.id || sourceKey,
     date = now();
+  // Partage dans le dépôt, à la création : choisi, sinon selon le dépôt.
+  const sharing = sharingOption(b.source.sharing) ?? defaultSharing({ key_document: keyDocument, propose: items.length > 0 });
   const batch = [
     sql(
       db,
-      "INSERT OR IGNORE INTO sources(id,title,transcript,url,created,fingerprint) VALUES(?,?,?,?,?,?)",
+      `INSERT OR IGNORE INTO sources(id,title,transcript,url,created,fingerprint,sharing,author,analyzed_at)
+      VALUES(?,?,?,?,?,?,?,?,?)`,
       sid,
       title,
       large ? "" : transcript,
       url,
       date,
       sourceKey,
+      sharing,
+      await me(db, env),
+      items.length ? date : null,
     ),
   ];
-  if (keyDocument)
-    batch.push(sql(db, "UPDATE sources SET key_document=1 WHERE id=?", sid));
-  if (kind)
-    batch.push(sql(db, "UPDATE sources SET kind=? WHERE id=?", kind, sid));
-  if (large && !source) {
-    for (let start = 0, position = 0; start < transcript.length; position++) {
-      let end = Math.min(start + partLength, transcript.length);
-      const last = transcript.charCodeAt(end - 1);
-      if (end < transcript.length && last >= 0xd800 && last <= 0xdbff) end--;
+  // Source connue ici par le dépôt (extraits, ou citation d'une fiche) et
+  // déposée de nouveau en entier : ce poste en a désormais le texte.
+  if (!source) {
+    const known = await first(db, "SELECT received FROM sources WHERE id=?", sid);
+    if (known?.received && known.received !== "full")
       batch.push(
+        ...storeText(db, sid, transcript),
         sql(
           db,
-          "INSERT OR IGNORE INTO transcript_parts VALUES(?,?,?)",
+          "UPDATE sources SET received=NULL,sharing=CASE WHEN received='quote' THEN ? ELSE sharing END,rev=rev+1 WHERE id=?",
+          sharing,
           sid,
-          position,
-          transcript.slice(start, end),
         ),
       );
-      start = end;
-    }
   }
+  // Propriétés partagées changées, nouvelles cartes : une révision de la source.
+  if (keyDocument)
+    batch.push(sql(db, "UPDATE sources SET key_document=1,rev=rev+1 WHERE id=? AND key_document=0", sid));
+  if (kind)
+    batch.push(sql(db, "UPDATE sources SET kind=?,rev=rev+1 WHERE id=? AND kind<>?", kind, sid, kind));
+  if (items.length)
+    batch.push(sql(db, "UPDATE sources SET analyzed_at=?,rev=rev+1 WHERE id=? AND analyzed_at IS NOT ?", date, sid, date));
+  if (large && !source)
+    textParts(transcript).forEach((part, position) =>
+      batch.push(sql(db, "INSERT OR IGNORE INTO transcript_parts VALUES(?,?,?)", sid, position, part)),
+    );
   // Limit each binding while keeping the entire import in one atomic DB batch.
   const insertPoints = `INSERT INTO proposals(id,source,title,body,category,quote,delivery,scope,milestone,
     maturity,priority,stakeholders,tags,target,base_rev,created)
@@ -577,6 +590,12 @@ export const tools = [
             kind: {
               type: "string",
               description: "Catégorie de la source, parmi celles des paramètres du projet.",
+            },
+            sharing: {
+              type: "string",
+              enum: Object.keys(sharings),
+              description:
+                "Partage dans le dépôt (docs/arbitr/sources/, partagé par git) : full (texte entier), excerpts (passages cités par les cartes et les questions, avec leur contexte) ou local (document confidentiel). Par défaut : full pour un document clé ou sans carte, excerpts sinon. Ne vaut qu'au premier dépôt ; ensuite set_source_sharing.",
             },
           },
           required: ["title", "transcript"],
