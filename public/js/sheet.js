@@ -115,22 +115,23 @@ const archivedNote = (x) =>
   (x.archive_reason ? " · " + linked(x.archive_reason) : "") +
   "</p>";
 // Panneau latéral en onglets : une fiche, une question, ou un onglet vide.
-// Ouvert depuis la page, un élément prend la place de l'onglet actif ; depuis
-// le panneau (fresh), il s'ouvre dans un nouvel onglet. Déjà ouvert, son
-// onglet devient actif. Seule la croix d'un onglet (ou Maj+X) le ferme.
-function openTab(tab, fresh) {
+// Un élément s'ouvre dans un nouvel onglet, après l'onglet actif, ou dans
+// l'onglet actif s'il est vide ; déjà ouvert, son onglet devient actif.
+// replace (↑ / ↓ dans un tableau) : il prend la place de l'onglet actif.
+// Seule la croix d'un onglet (ou Maj+X) le ferme.
+function openTab(tab, replace) {
   if ($("#dialog").open) closeModal();
   const tabs = [...sheetTabs];
   let i = tabs.findIndex((t) => t.kind === tab.kind && t.id === tab.id);
   if (i < 0) {
-    if (fresh || sheetActive < 0) tabs.splice((i = sheetActive + 1), 0, tab);
-    else tabs[(i = sheetActive)] = tab;
+    if (sheetActive >= 0 && (replace || tabs[sheetActive].kind === "empty")) tabs[(i = sheetActive)] = tab;
+    else tabs.splice((i = sheetActive + 1), 0, tab);
   }
   setSheetTabs(tabs, i);
   showSheet();
 }
-export const entryModal = (id, fresh = false) => openTab({ kind: "entry", id }, fresh);
-export const questionSheet = (id, fresh = false) => openTab({ kind: "question", id }, fresh);
+export const entryModal = (id, replace = false) => openTab({ kind: "entry", id }, replace);
+export const questionSheet = (id, replace = false) => openTab({ kind: "question", id }, replace);
 export function newTab() {
   const tabs = [...sheetTabs];
   tabs.splice(sheetActive + 1, 0, { kind: "empty", id: "" });
@@ -390,12 +391,11 @@ export function saveSheetTags(form) {
 }
 // Actions des boutons.
 onAction({
-  // Depuis le panneau : dans un nouvel onglet.
-  entry: async (d, t) => {
-    entryModal(d.entry, !!t.closest("#sheet"));
+  entry: async (d) => {
+    entryModal(d.entry);
   },
-  questionSheet: async (d, t) => {
-    questionSheet(d.questionSheet, !!t.closest("#sheet"));
+  questionSheet: async (d) => {
+    questionSheet(d.questionSheet);
   },
   sheetTab: async (d) => {
     setSheetTabs(sheetTabs, Number(d.sheetTab));

@@ -186,7 +186,8 @@ document.addEventListener("keydown", (e) => {
   }
 });
 // Wiki, questions, partie prenante : une ligne du tableau ouvre sa fiche (ou sa question)
-// dans l'onglet actif du panneau latéral ; ↑ / ↓ passent à la ligne voisine.
+// dans un nouvel onglet du panneau latéral ; ↑ / ↓ passent à la ligne voisine,
+// dans le même onglet.
 // Partout : Maj+T ouvre un onglet vide, Maj+X ferme l'onglet actif.
 document.addEventListener("click", (e) => {
   const row = e.target.closest?.("tr[data-entry-row], tr[data-question-row]");
@@ -203,16 +204,18 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   if ((!sheetEntry && !sheetQuestion) || e.shiftKey) return;
-  // Lignes affichées : identifiants de fiches (wiki), « e:… » / « q:… » (questions, partie prenante).
-  const shown = view === "wiki" ? wikiShown : view === "party" ? partyShown : view === "questions" ? questionShown : null;
+  // Lignes affichées : identifiants de fiches (wiki, réflexion), « e:… » / « q:… » (questions, partie prenante).
+  const fiches = view === "wiki" || view === "reflection";
+  const shown = fiches ? wikiShown : view === "party" ? partyShown : view === "questions" ? questionShown : null;
   if (typing(e) || !shown || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
-  const at = view === "wiki" ? sheetEntry : sheetQuestion ? "q:" + sheetQuestion : "e:" + sheetEntry;
+  const at = fiches ? sheetEntry : sheetQuestion ? "q:" + sheetQuestion : "e:" + sheetEntry;
   const i = shown.indexOf(at),
     next = shown[i + (e.key === "ArrowDown" ? 1 : -1)];
   if (i < 0 || !next) return;
   e.preventDefault();
-  if (next.startsWith("q:")) questionSheet(next.slice(2));
-  else entryModal(next.replace(/^e:/, ""));
+  // Parcours du tableau : la ligne voisine prend la place de l'onglet actif.
+  if (next.startsWith("q:")) questionSheet(next.slice(2), true);
+  else entryModal(next.replace(/^e:/, ""), true);
   document.querySelector("tr.on")?.scrollIntoView({ block: "nearest" });
 });
 // Mode arbitre : → carte suivante, ← carte précédente.
