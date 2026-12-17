@@ -1,5 +1,5 @@
 // Arbitrage : piles de cartes par source, carte affichée, brouillons et décision.
-import { decided } from "/shared/model.js";
+import { categories, decided } from "/shared/model.js";
 import { onAct, onAction } from "./actions.js";
 import { agentButton, aiReviewInfo, aiState, checkState, codeCheckInfo } from "./agents.js";
 import { $, badge, cardState, chips, count, ficheRef, h, hero, icon, isReflection, parties, propsEditor, refTag, rich, statuses, tagsOf } from "./base.js";
@@ -96,10 +96,77 @@ function deckLibrary() {
         (search ? "Aucune pile pour cette recherche." : "Backlog vide : toutes les cartes sont traitées.") +
         "</p>");
 }
-// Cartes du paquet ouvert, filtrées par onglet et recherche.
+// Sous-piles : une pile se regroupe par type ou par tag (choix gardé dans le
+// navigateur). Une carte à plusieurs tags est dans la sous-pile de chacun.
+const groupings = { "": "Sans regroupement", category: "Par type", tag: "Par tag" };
+const groupingKey = () => "arbitr-group:" + project;
+export function grouping() {
+  const g = localStorage.getItem(groupingKey());
+  return g && g in groupings ? g : "";
+}
+export function setGrouping(g) {
+  if (g) localStorage.setItem(groupingKey(), g);
+  else localStorage.removeItem(groupingKey());
+}
+const partKey = () => "arbitr-part:" + project + ":" + deckId + ":" + grouping();
+// Sous-piles des cartes, dans l'ordre des types ou des tags, « Sans tag » en dernier.
+function deckParts(list, mode) {
+  const parts = new Map();
+  for (const p of list)
+    for (const k of mode === "category" ? [p.category] : tagsOf(p).length ? tagsOf(p) : [""])
+      parts.set(k, [...(parts.get(k) || []), p]);
+  const rank = mode === "category" ? (k) => categories.indexOf(k) : (k) => (k ? 0 : 1);
+  return [...parts].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b, "fr"));
+}
+const partName = (k) => (grouping() === "tag" && !k ? "Sans tag" : k);
+// Cartes du paquet ouvert, filtrées par onglet et recherche, puis celles de la
+// sous-pile ouverte : celle de la carte choisie, sinon la dernière ouverte,
+// sinon la première qui a des cartes.
 function deckItems() {
   const cards = data.proposals.filter((p) => p.source === deckId);
-  return { cards, items: cards.filter((p) => cardState(p) === status && matches(p)) };
+  const shown = cards.filter((p) => cardState(p) === status && matches(p));
+  const mode = grouping();
+  if (!mode) return { cards, items: shown, parts: [], part: null };
+  const parts = deckParts(shown, mode);
+  let part = sessionStorage.getItem(partKey());
+  const holding = parts.filter(([, list]) => list.some((x) => x.id === selected));
+  if (holding.length && !holding.some(([k]) => k === part)) part = holding[0][0];
+  if (!parts.some(([k]) => k === part)) part = parts[0]?.[0] ?? null;
+  if (part !== null) sessionStorage.setItem(partKey(), part);
+  return { cards, items: parts.find(([k]) => k === part)?.[1] || [], parts, part };
+}
+function partBar(parts, part) {
+  if (!parts.length) return "";
+  const tag = grouping() === "tag";
+  return (
+    '<nav class="subdecks" aria-label="Sous-piles">' +
+    parts
+      .map(
+        ([k, list]) =>
+          '<button class="subdeck' +
+          (k === part ? ' on" aria-current="true' : "") +
+          '" data-deck-part="' +
+          h(k) +
+          '">' +
+          (tag && k ? icon("tag", "mini") : "") +
+          "<span>" +
+          h(partName(k)) +
+          '</span><span class="count">' +
+          list.length +
+          "</span></button>",
+      )
+      .join("") +
+    "</nav>"
+  );
+}
+function groupingSelect() {
+  return (
+    '<select id="deck-group" aria-label="Regrouper">' +
+    Object.entries(groupings)
+      .map(([k, v]) => '<option value="' + k + '"' + (k === grouping() ? " selected" : "") + ">" + v + "</option>")
+      .join("") +
+    "</select>"
+  );
 }
 export function reviewView() {
   const source = data.sources.find((s) => s.id === deckId);
@@ -111,7 +178,7 @@ export function reviewView() {
     deckLibrary();
     return;
   }
-  const { cards, items } = deckItems();
+  const { cards, items, parts, part } = deckItems();
   const placeKey = "arbitr-card:" + project + ":" + deckId;
   if (!items.some((x) => x.id === selected)) {
     const remembered = sessionStorage.getItem(placeKey);
@@ -156,9 +223,11 @@ export function reviewView() {
           "</span></button>",
       )
       .join("") +
-    "</div>" +
+    '</div><div class="actions">' +
+    groupingSelect() +
     findBox("Rechercher un point") +
-    "</div>" +
+    "</div></div>" +
+    partBar(parts, part) +
     bulkSection(items) +
     '<div class="stack-zone"><div class="stack" data-under="' +
     under +
@@ -383,7 +452,8 @@ async function reviewCard(kind) {
   if ($("#dialog").open) closeModal();
   let play = () => {};
   if (kind !== "pending") {
-    const remaining = data.proposals.filter((p) => p.source === x.source && p.status === "pending" && matches(p));
+    // Carte suivante de la sous-pile ; la sous-pile vidée, la suivante qui a des cartes.
+    const remaining = deckItems().items.filter((p) => p.status === "pending");
     const i = remaining.findIndex((p) => p.id === x.id);
     setSelected(remaining[i + 1]?.id || remaining[i - 1]?.id || "");
     play = leaveCard();
@@ -401,7 +471,7 @@ async function reviewCard(kind) {
   );
   if (kind === "ticket") poll(1500);
 }
-// Actions groupées : sur les cartes affichées de la pile (onglet, recherche
+// Actions groupées : sur les cartes affichées de la pile (onglet, sous-pile, recherche
 // comprise). Vérification du code et commentaire IA : cartes sans résultat à
 // jour (aucun, en échec, ou fait sur une révision antérieure de la fiche) ni
 // demande en cours ; valider et écarter : onglet À trancher, brouillons compris.
@@ -538,6 +608,11 @@ onAction({
   },
   status: async (d) => {
     setStatus(d.status);
+    setSelected("");
+    main();
+  },
+  deckPart: async (d) => {
+    sessionStorage.setItem(partKey(), d.deckPart);
     setSelected("");
     main();
   },

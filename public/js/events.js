@@ -7,7 +7,7 @@ import { api, load, main, render, toast } from "./core.js";
 import { warn } from "./dialog.js";
 import { party, partyChange, partyKey, setParty } from "./party.js";
 import { answerDrafts, saveQuestionTags, setQuestionFrom, setQuestionTag, setQuestionTo } from "./questions.js";
-import { changeDraft, current, reviewFoot } from "./review.js";
+import { changeDraft, current, reviewFoot, setGrouping } from "./review.js";
 import { saveSheetTags } from "./sheet.js";
 import { busy, data, selected, setBusy, setCategory, setSearch } from "./state.js";
 import { wikiFilter } from "./wiki.js";
@@ -54,6 +54,10 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("change", async (e) => {
   const t = e.target;
   try {
+    if (t.id === "deck-group") {
+      setGrouping(t.value);
+      main();
+    }
     if (t.id === "category") {
       setCategory(t.value);
       main();

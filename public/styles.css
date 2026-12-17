@@ -2600,6 +2600,39 @@ dialog.full .modal-body {
     max-height: none;
   }
 }
+/* Sous-piles d'une pile regroupée par type ou par tag */
+#deck-group {
+  width: auto;
+}
+.subdecks {
+  max-width: 820px;
+  margin: 0 auto 18px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 14px;
+}
+.subdeck {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border: 1px solid var(--ink);
+  background: var(--surface);
+  box-shadow:
+    3px 3px 0 -1px var(--surface),
+    3px 3px 0 0 var(--ink);
+  font-size: 14px;
+  color: var(--muted);
+}
+.subdeck.on {
+  background: var(--ink);
+  color: #fff;
+  font-weight: 650;
+}
+.subdeck.on .count {
+  background: #384960;
+  color: #fff;
+}
 .bulk-panel {
   max-width: 820px;
   margin: 0 auto 18px;
