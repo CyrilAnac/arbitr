@@ -27,7 +27,7 @@ const keyDocumentTexts = async (db) => {
 jobKind("review", async (db, target) => {
   const job = await first(
     db,
-    `SELECT p.id,p.title,p.body,p.category,p.maturity,p.priority,p.stakeholders,p.tags,p.scope,p.delivery,${threadOf("p")} AS comments,p.status,p.target,
+    `SELECT p.id,p.title,p.body,p.category,p.maturity,p.priority,p.stakeholders,p.tags,p.scope,p.delivery,p.milestone,${threadOf("p")} AS comments,p.status,p.target,
     p.quote,p.code_status,p.code_comment,p.checked_at,s.id AS source_id,s.title AS source_title
     FROM proposals p JOIN sources s ON s.id=p.source
     WHERE p.id=? AND p.status IN ('pending','approved')`,
@@ -151,7 +151,7 @@ export async function dismissFix(db, b) {
 jobKind("fix", async (db, target) => {
   const job = await first(
     db,
-    `SELECT p.id,p.title,p.body,p.category,p.maturity,p.priority,p.stakeholders,p.tags,p.scope,p.delivery,${threadOf("p")} AS comments,
+    `SELECT p.id,p.title,p.body,p.category,p.maturity,p.priority,p.stakeholders,p.tags,p.scope,p.delivery,p.milestone,${threadOf("p")} AS comments,
     p.status,p.target,p.quote,p.code_status,p.code_comment,p.checked_at,p.ai_review,p.ai_at,p.fix_request AS request,
     s.title AS source_title,(SELECT e.ref FROM entries e WHERE e.proposal=p.id AND e.wiki=1) AS ref
     FROM proposals p JOIN sources s ON s.id=p.source WHERE p.id=? AND ${fixable}`,

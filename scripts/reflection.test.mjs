@@ -24,14 +24,14 @@ async function setup(t) {
   const dir = join(root, "docs/arbitr");
   const read = (file) => readFileSync(join(dir, file), "utf8");
   const sync = () => syncWiki(p, () => {});
-  // Une carte validée avec la maturité donnée ; rend sa fiche.
-  async function fiche(title, quote, maturity) {
+  // Une carte validée avec la maturité et le périmètre donnés ; rend sa fiche.
+  async function fiche(title, quote, maturity, scope = "Inclus") {
     await p.tool("submit_proposals", {
       source: { title: "Atelier", transcript: quote },
       points: [{ title, body: title + ".", category: "Règle métier", quote }],
     });
     const card = (await state()).proposals.find((x) => x.title === title && x.status === "pending");
-    await post("/api/review", { ...card, outcome: "wiki", maturity });
+    await post("/api/review", { ...card, outcome: "wiki", maturity, scope });
     return (await state()).entries.find((e) => e.title === title);
   }
   return { root, p, post, state, dir, read, sync, fiche };

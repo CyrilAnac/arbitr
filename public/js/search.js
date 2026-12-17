@@ -6,7 +6,7 @@
 import { decided } from "/shared/model.js";
 import { onAct, onAction } from "./actions.js";
 import { agentButton, agentNote, aiDocuments, waitLabel } from "./agents.js";
-import { $, ficheRef, h, icon, isReflection, linked, plain, questionRef, rich } from "./base.js";
+import { $, ficheRef, h, icon, isEvolution, isReflection, linked, plain, questionRef, rich } from "./base.js";
 import { api, load, runState } from "./core.js";
 import { questionModal } from "./questions.js";
 import { poll } from "./refresh.js";
@@ -42,11 +42,13 @@ function hits(text) {
       .filter((e) => e.published)
       .map((e) => ({
         attr: 'data-entry="' + h(e.entry_id) + '"',
-        mark: isReflection(e) ? "reflection" : "book",
+        mark: isReflection(e) ? "idea" : isEvolution(e) ? "evolution" : "book",
         ref: ficheRef(e),
         title: e.title,
         body: e.body,
-        sub: [e.category, e.archived_at ? "Archivée" : isReflection(e) ? "En réflexion" : ""].filter(Boolean).join(" · "),
+        sub: [e.category, e.archived_at ? "Archivée" : isReflection(e) ? "En réflexion" : isEvolution(e) ? "Évolution" : ""]
+          .filter(Boolean)
+          .join(" · "),
       })),
     ...data.questions.map((q) => ({
       attr: 'data-question-sheet="' + h(q.id) + '"',

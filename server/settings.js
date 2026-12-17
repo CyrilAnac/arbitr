@@ -1,5 +1,5 @@
 // Paramètres partagés du projet (arbitr.config.json) et nom de l'arbitre.
-import { undecided } from "../shared/model.js";
+import { undecided, unspecified } from "../shared/model.js";
 import { first, requireThat, sql } from "./core.js";
 
 // Paramètres partagés du projet (arbitr.config.json, fournis par le CLI).
@@ -7,6 +7,8 @@ const defaultSettings = {
   stakeholders: [],
   priorities: ["P1", "P2", "P3"],
   deliveries: ["V1", "V2", "V3"],
+  // Jalons des évolutions, distincts des livraisons.
+  milestones: ["V1", "V2", "V3"],
   sourceKinds: ["Réunion", "Document client", "Échange écrit", "Arbitrage"],
 };
 // Version en cours (currentDelivery) : une des livraisons, sinon "".
@@ -38,6 +40,7 @@ export async function saveSettings(b, env) {
     stakeholders: "parties prenantes",
     priorities: "priorités",
     deliveries: "livraisons",
+    milestones: "jalons",
     sourceKinds: "catégories de sources",
   };
   const next = {};
@@ -50,6 +53,7 @@ export async function saveSettings(b, env) {
     const list = [...new Set(b[k].map((v) => v.trim()).filter(Boolean))];
     requireThat(list.every((v) => v.length <= 60), "Valeur trop longue dans les " + label + ".");
     requireThat(k !== "deliveries" || !list.includes(undecided), "« " + undecided + " » est déjà proposé pour la livraison.");
+    requireThat(k !== "milestones" || !list.includes(unspecified), "« " + unspecified + " » est déjà proposé pour le jalon.");
     next[k] = list;
   }
   if (b.currentDelivery !== undefined) {

@@ -133,7 +133,7 @@ const shortcuts = [
     [[["↑", "↓"], "Ligne précédente, suivante"]],
   ],
   [
-    "Vues · carte sous la souris",
+    "Vues et évolutions · carte sous la souris",
     [
       [["Alt", "←"], "Vers la colonne précédente"],
       [["Alt", "→"], "Vers la colonne suivante"],

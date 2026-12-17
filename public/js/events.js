@@ -1,5 +1,5 @@
 // Saisies et changements de champs communs à plusieurs vues.
-import { decided, scopes, undecided } from "/shared/model.js";
+import { decided, evolution, included, reflection, undecided, unspecified } from "/shared/model.js";
 import { actionFor } from "./actions.js";
 import { fixDrafts } from "./agents.js";
 import { $, addTags, propsEditor, readProps } from "./base.js";
@@ -23,10 +23,17 @@ document.addEventListener("input", (e) => {
     $("#search").focus();
     $("#search").setSelectionRange(pos, pos);
   }
-  // Livraison : seulement pour un périmètre « Inclus ».
+  // Livraison pour un périmètre « Inclus », jalon pour une évolution ; le
+  // périmètre ne compte pas en réflexion.
   if (t.name === "scope") {
-    const field = t.form?.querySelector("[data-delivery]");
-    if (field) field.hidden = t.value !== "Inclus";
+    const delivery = t.form?.querySelector("[data-delivery]"),
+      milestone = t.form?.querySelector("[data-milestone]");
+    if (delivery) delivery.hidden = t.value !== included;
+    if (milestone) milestone.hidden = t.value !== evolution;
+  }
+  if (t.name === "maturity") {
+    const scope = t.form?.querySelector("[data-scope-props]");
+    if (scope) scope.hidden = t.value === reflection;
   }
   if (t.dataset.answer) answerDrafts.set(t.dataset.answer, t.value);
   if (t.dataset.fixDraft) fixDrafts.set(t.dataset.fixDraft, t.value);
@@ -40,10 +47,10 @@ document.addEventListener("input", (e) => {
       t.name,
       t.name === "stakeholders" || t.name === "tags" ? readProps(t.form)[t.name] : t.type === "checkbox" ? t.checked : t.value,
     );
-    // La sortie suit la maturité choisie.
+    // La sortie suit la maturité et le périmètre choisis.
     const foot = $("#detail .detail-foot"),
       card = data.proposals.find((p) => p.id === selected);
-    if (t.name === "maturity" && foot && card) foot.outerHTML = reviewFoot(current(card));
+    if ((t.name === "maturity" || t.name === "scope") && foot && card) foot.outerHTML = reviewFoot(current(card));
   }
 });
 // Les formulaires de propriétés ne s'envoient jamais (Entrée dans un champ).
@@ -107,7 +114,17 @@ document.addEventListener("change", async (e) => {
     if (t.name === "edit-category" && $("#dialog form.props")) {
       const form = $("#dialog form.props");
       const kept = Object.fromEntries(Object.entries(readProps(form)).filter(([, v]) => v !== undefined));
-      form.outerHTML = propsEditor({ maturity: decided, scope: scopes[0], delivery: undecided, priority: "", stakeholders: [], tags: [], ...kept, category: t.value });
+      form.outerHTML = propsEditor({
+        maturity: decided,
+        scope: evolution,
+        delivery: undecided,
+        milestone: unspecified,
+        priority: "",
+        stakeholders: [],
+        tags: [],
+        ...kept,
+        category: t.value,
+      });
     }
     if (t.id === "source-kind") {
       await api("/api/sources/kind", { source: t.dataset.kindSource, kind: t.value });

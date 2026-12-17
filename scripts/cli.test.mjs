@@ -37,6 +37,7 @@ async function setup(t, root = repo()) {
       ...card,
       outcome: ticket ? "ticket" : "wiki",
       maturity: "Décidé",
+      scope: "Inclus",
       ...extra,
     });
     assert.equal(res.status, 200, JSON.stringify(await res.json()));
@@ -369,11 +370,11 @@ test("export en un clic : fiche « Décidé », file, réservation, échec, rela
   };
   const a = await r.submit("Export CSV", "On prévoit un export CSV.");
   // Sans destination, pas de ticket.
-  const early = await post("/api/review", { ...a, outcome: "ticket", maturity: "Décidé" });
+  const early = await post("/api/review", { ...a, outcome: "ticket", maturity: "Décidé", scope: "Inclus" });
   assert.equal(early.status, 409);
   assert.match(early.body.error, /Destination des tickets/);
   await r.p.tool("set_ticket_destination", { tool: "GitHub Issues", target: "acme/portail-client" });
-  await r.approve(a, { ticket: true, maturity: "Décidé" });
+  await r.approve(a, { ticket: true, maturity: "Décidé", scope: "Inclus" });
   elapse(r.p.db);
   const b = await r.submit("Relance par mail", "Une relance part après 7 jours.");
   await r.approve(b, { maturity: "Réflexion" });
@@ -382,7 +383,7 @@ test("export en un clic : fiche « Décidé », file, réservation, échec, rela
   assert.equal((await post("/api/tickets/create", { entry: fiche.entry_id })).status, 409);
   assert.equal((await post("/api/tickets/link", { entry: fiche.entry_id, tool: "Jira", reference: "X-1" })).status, 409);
   const decide = (base_rev) =>
-    post("/api/wiki/update", { entry: fiche.entry_id, base_rev, changes: { maturity: "Décidé" } });
+    post("/api/wiki/update", { entry: fiche.entry_id, base_rev, changes: { maturity: "Décidé", scope: "Inclus" } });
   assert.equal((await decide(fiche.entry_rev + 1)).status, 409);
   assert.equal((await decide(fiche.entry_rev)).status, 200);
   assert.equal((await post("/api/tickets/create", { entry: fiche.entry_id })).status, 200);
@@ -672,7 +673,7 @@ test("docs/arbitr est à jour dès la réponse : interface, agent (MCP) et runne
     points: [{ title: "Clôture réservée", body: "Seul le responsable clôture un dossier.", category: "Règle métier", quote: "Seul le responsable clôture un dossier." }],
   });
   // Interface : la fiche est écrite avant la réponse.
-  await post("/api/review", { ...(await state()).proposals[0], outcome: "wiki", maturity: "Décidé" });
+  await post("/api/review", { ...(await state()).proposals[0], outcome: "wiki", maturity: "Décidé", scope: "Inclus" });
   assert.match(read("cloture-reservee.md"), /^ref: WIKI-1$/m);
   const fiche = (await state()).entries[0];
   // Agent : commentaire et question.
@@ -715,10 +716,10 @@ test("en-tête remis en forme à la main : fichier réécrit sans retouche à ar
   assert.equal(r.read("cloture.md"), fiche);
   assert.deepEqual((await r.state()).proposals.filter((x) => x.status === "pending"), []);
   // Une vraie différence reste une retouche à arbitrer.
-  writeFileSync(join(r.dir, "cloture.md"), handmade.replace('perimetre: "À préciser"', 'perimetre: "Non inclus"'));
+  writeFileSync(join(r.dir, "cloture.md"), handmade.replace('perimetre: "Inclus"', 'perimetre: "Évolution"'));
   await r.sync();
   const [edit] = (await r.state()).proposals.filter((x) => x.status === "pending");
-  assert.equal(edit.scope, "Non inclus");
+  assert.deepEqual([edit.scope, edit.milestone], ["Évolution", "À préciser"]);
 });
 
 test("historique d'une fiche lu dans git ; ticket exporté écrit dans la fiche", async (t) => {
@@ -731,7 +732,7 @@ test("historique d'une fiche lu dans git ; ticket exporté écrit dans la fiche"
   };
   await r.p.tool("set_ticket_destination", { tool: "GitHub Issues", target: "acme/portail-client" });
   const card = await r.submit("Clôture d'un dossier", "Seul le responsable clôture.");
-  await r.approve(card, { ticket: true, maturity: "Décidé" });
+  await r.approve(card, { ticket: true, maturity: "Décidé", scope: "Inclus" });
   elapse(r.p.db);
   await r.sync();
   commit("Alice");
@@ -744,7 +745,7 @@ test("historique d'une fiche lu dans git ; ticket exporté écrit dans la fiche"
   await update({ priority: "P1" });
   commit("Alice");
   // Révision 3 validée ici, jamais commitée ; un collègue committe la révision 4.
-  await update({ scope: "Inclus" });
+  await update({ priority: "P2" });
   const file = "cloture-d-un-dossier.md";
   writeFileSync(
     join(r.dir, file),

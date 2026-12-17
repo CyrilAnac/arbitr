@@ -1,7 +1,7 @@
 // Routes, appels à l'API, chargement et rendu des vues.
 import { onAct, onAction } from "./actions.js";
 import { agentStatus } from "./agents.js";
-import { $, boards, brand, cardState, h, icon, isReflection, knownTags, views, wordmark } from "./base.js";
+import { $, boards, brand, cardState, h, icon, isEvolution, isReflection, knownTags, views, wordmark } from "./base.js";
 import { boardView } from "./board.js";
 import { journalView } from "./journal.js";
 import { hovered } from "./keyboard.js";
@@ -166,6 +166,8 @@ function nav(k) {
         ? data.questions.filter((q) => q.status === "open").length
         : k === "reflection"
           ? data.entries.filter((x) => x.published && !x.archived_at && isReflection(x)).length
+          : k === "evolutions"
+            ? data.entries.filter((x) => x.published && !x.archived_at && isEvolution(x)).length
           : k === "journal"
             ? freshComments().length
             : 0;
@@ -211,7 +213,7 @@ export function render() {
     "</b>" +
     currentDelivery() +
     '</div></div><div class="navlabel">Espace projet</div>' +
-    ["review", "questions", "reflection", "wiki", "sources", "journal"].map(nav).join("") +
+    ["review", "questions", "reflection", "wiki", "evolutions", "sources", "journal"].map(nav).join("") +
     '<div class="navlabel">Vues</div>' +
     boards.map(nav).join("") +
     nav("party") +
@@ -246,6 +248,7 @@ export function main() {
   if (view === "journal") journalView();
   if (view === "settings") settingsView();
   if (boards.includes(view)) boardView(view);
+  if (view === "evolutions") boardView("milestone");
   if (view === "party") partyView();
   // La carte visée au clavier le reste après un nouveau rendu.
   if (hovered) document.querySelector(hovered)?.classList.add("kbd-active");

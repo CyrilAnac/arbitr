@@ -1,5 +1,5 @@
 // Synchronisation avec les fichiers du dépôt (docs/arbitr), appliquée par cli/wiki-files.mjs.
-import { decided, maturities, newerAnalysis, scopes, typeProps, undecided } from "../shared/model.js";
+import { decided, evolution, included, maturities, newerAnalysis, scopes, typeProps, undecided, unspecified } from "../shared/model.js";
 import { sharedAiReview } from "./ai.js";
 import { codeStatuses } from "./checks.js";
 import { commentText } from "./comments.js";
@@ -14,13 +14,13 @@ export async function repoState(db) {
   const entries = await rows(
     db,
     `SELECT e.id,e.rev AS revision,e.ref,e.wiki,e.synced_rev,e.external_ticket,p.status,p.title,p.body,p.category,p.maturity,p.priority,
-    p.stakeholders,p.tags,p.scope,p.delivery,p.quote,p.archived_at,p.archive_reason,s.title AS source_title,s.url AS source_url,
+    p.stakeholders,p.tags,p.scope,p.delivery,p.milestone,p.quote,p.archived_at,p.archive_reason,s.title AS source_title,s.url AS source_url,
     p.code_status,p.code_comment,p.checked_at,p.code_rev,p.ai_review,p.ai_at,p.ai_rev
     FROM entries e JOIN proposals p ON p.id=e.proposal JOIN sources s ON s.id=p.source`,
   );
   const edits = await rows(
     db,
-    `SELECT id,status,target,base_rev,title,body,category,maturity,priority,stakeholders,tags,scope,delivery,quote,
+    `SELECT id,status,target,base_rev,title,body,category,maturity,priority,stakeholders,tags,scope,delivery,milestone,quote,
     archived_at,archive_reason
     FROM proposals WHERE origin='repo' AND target IS NOT NULL AND status<>'approved'`,
   );
@@ -59,7 +59,7 @@ function ficheFields(f, current = {}) {
   const applies = typeProps[category];
   // Propriété absente du fichier (ou type changé) : celle de la base, sinon la valeur par défaut.
   const pick = (k, fallback) => f[k] || current[k] || fallback;
-  const scope = applies.includes("scope") ? option(pick("scope", scopes[0]), scopes, "périmètre") : "";
+  const scope = applies.includes("scope") ? option(pick("scope", evolution), scopes, "périmètre") : "";
   const parties = f.stakeholders ?? (current.stakeholders ? JSON.parse(current.stakeholders) : []);
   requireThat(Array.isArray(parties), "Champ incorrect : parties prenantes");
   return {
@@ -74,7 +74,9 @@ function ficheFields(f, current = {}) {
       ? JSON.stringify([...new Set(parties.map((v) => label(v, "partie prenante")))])
       : "[]",
     scope,
-    delivery: scope === "Inclus" ? label(f.delivery ?? current.delivery ?? undecided, "livraison") || undecided : undecided,
+    delivery: scope === included ? label(f.delivery ?? current.delivery ?? undecided, "livraison") || undecided : undecided,
+    milestone:
+      scope === evolution ? label(f.milestone ?? current.milestone ?? unspecified, "jalon") || unspecified : unspecified,
     // Absents du fichier : aucun tag (la ligne n'est écrite que s'il y en a).
     tags: JSON.stringify(tagList(f.tags ?? current.tags, false)),
     quote: typeof f.quote === "string" ? f.quote : "",
@@ -84,7 +86,7 @@ function ficheFields(f, current = {}) {
   };
 }
 const ficheColumns =
-  "title,body,category,maturity,priority,stakeholders,tags,scope,delivery,quote,archived_at,archive_reason";
+  "title,body,category,maturity,priority,stakeholders,tags,scope,delivery,milestone,quote,archived_at,archive_reason";
 const fichePlaceholders = ficheColumns.replace(/[a-z_]+/g, "?");
 const ficheValues = (fields) => ficheColumns.split(",").map((k) => fields[k]);
 async function repoSource(db, f) {

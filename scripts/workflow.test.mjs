@@ -48,12 +48,12 @@ test("import, validation, wiki, export de tickets et mise à jour concurrente", 
   await review(x, "approved", {}, 409);
   [x] = (await state()).proposals;
   // Wiki + ticket : une destination, et une fiche « Décidé ».
-  await review(x, "approved", { ticket: true, maturity: "Décidé" }, 409);
+  await review(x, "approved", { ticket: true, maturity: "Décidé", scope: "Inclus" }, 409);
   await mcp("list_ready_tickets", {}, true);
   await mcp("set_ticket_destination", { tool: "Outil test", target: "PM" });
   assert.deepEqual((await state()).ticketDestination, { tool: "Outil test", target: "PM" });
   await review(x, "approved", { ticket: true }, 409);
-  await review(x, "approved", { ticket: true, maturity: "Décidé" });
+  await review(x, "approved", { ticket: true, maturity: "Décidé", scope: "Inclus" });
   await review(x, "approved", {}, 409);
   let [entry] = await wiki();
   assert.deepEqual(
@@ -103,7 +103,7 @@ test("import, validation, wiki, export de tickets et mise à jour concurrente", 
     (x) => x.status === "pending",
   );
   // La fiche a déjà son ticket : une mise à jour n'en demande pas d'autre.
-  await review(pending[0], "approved", { ticket: true, maturity: "Décidé" }, 409);
+  await review(pending[0], "approved", { ticket: true, maturity: "Décidé", scope: "Inclus" }, 409);
   await review(pending[0], "approved");
   await review(pending[1], "approved", {}, 409);
   assert.equal((await wiki()).length, 1);
@@ -132,7 +132,7 @@ test("import, validation, wiki, export de tickets et mise à jour concurrente", 
   const ticketOnly = (await state()).proposals.find(
     (x) => x.title === "Seulement un ticket",
   );
-  await review(ticketOnly, "approved", { ticket: true, maturity: "Décidé" });
+  await review(ticketOnly, "approved", { ticket: true, maturity: "Décidé", scope: "Inclus" });
   assert.equal((await wiki()).length, 2);
   const open = (await state()).tickets.find((t) => t.title === "Seulement un ticket");
   elapse();

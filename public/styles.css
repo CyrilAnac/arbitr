@@ -3013,3 +3013,16 @@ dialog.full .modal-body {
 .ask-draft .meta {
   margin: 6px 0 0;
 }
+
+/* Périmètre, livraison et jalon : un groupe, masqué en réflexion. */
+.prop-group {
+  display: grid;
+  gap: 12px;
+}
+.prop-group[hidden] {
+  display: none;
+}
+.decide-scope {
+  margin-top: 0;
+  border-top: 0;
+}

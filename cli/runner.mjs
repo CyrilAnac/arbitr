@@ -154,7 +154,11 @@ export function facts(c) {
     c.maturity ? "Maturité : " + c.maturity : "",
     c.priority ? "Priorité : " + c.priority : "",
     parties.length ? "Parties prenantes : " + parties.join(", ") : "",
-    c.scope ? "Périmètre : " + c.scope + (c.scope === "Inclus" ? " · Livraison : " + c.delivery : "") : "",
+    c.scope
+      ? "Périmètre : " +
+        c.scope +
+        (c.scope === "Inclus" ? " · Livraison : " + c.delivery : c.scope === "Évolution" ? " · Jalon : " + c.milestone : "")
+      : "",
     tags.length ? "Tags : " + tags.join(", ") : "",
   ]
     .filter(Boolean)
@@ -162,7 +166,7 @@ export function facts(c) {
 }
 // Dossier wiki/ des travaux : toutes les fiches publiées, décidées ou non.
 const wikiFolder =
-  "les fiches publiées du projet, une par fichier ; l'id de chaque fiche est la valeur « arbitr » de son en-tête. Seules les fiches en vigueur (maturité « Décidé » ou « Implémenté », et le glossaire) sont des décisions. Une fiche en réflexion (maturite « Réflexion », ligne « En réflexion » sous le titre) est une piste où rien n'est décidé ; une fiche archivée (archivee dans l'en-tête) n'est plus en vigueur";
+  "les fiches publiées du projet, une par fichier ; l'id de chaque fiche est la valeur « arbitr » de son en-tête. Seules les fiches en vigueur (maturité « Décidé » ou « Implémenté », et le glossaire) sont des décisions. Une fiche en réflexion (maturite « Réflexion », ligne « En réflexion » sous le titre) est une piste où rien n'est décidé ; une évolution (perimetre « Évolution », ligne « Évolution » sous le titre) est hors du périmètre facturé, à ne pas implémenter ; une fiche archivée (archivee dans l'en-tête) n'est plus en vigueur";
 const excerptLine = (job) =>
   job.quote ? `Extrait de la source « ${job.source_title} » : « ${job.quote} »` : `Source : « ${job.source_title} »`;
 

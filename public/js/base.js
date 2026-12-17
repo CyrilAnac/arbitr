@@ -1,5 +1,17 @@
 // Outils communs de l'interface : DOM, échappement, icônes, propriétés des cartes, petits composants.
-import { maturities, questionRef as questionNumber, reflection, scopes, stakeholdersOf, takes, undecided, wikiRef } from "/shared/model.js";
+import {
+  evolution,
+  included,
+  maturities,
+  questionRef as questionNumber,
+  reflection,
+  scopes,
+  stakeholdersOf,
+  takes,
+  undecided,
+  unspecified,
+  wikiRef,
+} from "/shared/model.js";
 import { inline, markdown, plainText } from "/shared/markdown.js";
 import { data } from "./state.js";
 
@@ -89,6 +101,8 @@ const paths = {
   arrow: "M5 12h14 M13 6l6 6-6 6",
   tag: "M3 3h8l10 10-8 8L3 11z M7.5 7.5v.1",
   comment: "M4 5h16v11H10l-6 4z",
+  evolution: "m3 17 6-6 4 4 8-8 M15 7h6v6",
+  signpost: "M12 3v18 M5 5h11l3 3-3 3H5z",
 };
 export const icon = (name, cls = "") =>
   '<svg class="ico ' +
@@ -107,21 +121,24 @@ export const cats = {
 // Les propriétés d'une carte dépendent de son type (takes, shared/model.js) ;
 // les listes paramétrables viennent de data.settings.
 export const isReflection = (x) => takes(x, "maturity") && (x.maturity || reflection) === reflection;
+// Évolution : décidée hors du périmètre facturé (page Évolutions, dossier
+// evolutions/), en colonnes par jalon. En réflexion, le périmètre ne compte pas.
+export const isEvolution = (x) => takes(x, "scope") && !isReflection(x) && x.scope === evolution;
 export const views = {
   review: ["Arbitrage", "inbox"],
   questions: ["Questions", "question"],
   reflection: ["En réflexion", "idea"],
   wiki: ["Wiki", "book"],
+  evolutions: ["Évolutions", "evolution"],
   sources: ["Sources", "source"],
   journal: ["Journal", "history"],
   maturity: ["Maturité", "steps"],
-  scope: ["Périmètre", "target"],
   delivery: ["Livraison", "box"],
   party: ["Partie prenante", "users"],
   settings: ["Paramètres", "sliders"],
 };
 // Vues regroupées : une colonne par valeur du critère.
-export const boards = ["maturity", "scope", "delivery"];
+export const boards = ["maturity", "delivery"];
 // Où en est une carte : dans sa pile, dans le wiki ou écartée. Un ticket part
 // toujours d'une fiche du wiki.
 export const cardState = (p) => (p.status === "approved" ? "wiki" : p.status);
@@ -217,8 +234,13 @@ export function chips(x, skip = []) {
     [
       x.maturity && !skip.includes("maturity") && chip("maturity " + maturityClass(x.maturity), x.maturity, "steps"),
       x.priority && chip("priority" + (priorityRank(x.priority) === 0 ? " top" : ""), x.priority, "flag"),
-      x.scope && !skip.includes("scope") && chip("scope", x.scope, "target"),
-      x.scope === "Inclus" && !skip.includes("delivery") && chip("delivery", x.delivery, "box"),
+      // En réflexion, le périmètre ne compte pas.
+      x.scope && !isReflection(x) && !skip.includes("scope") && chip("scope", x.scope, "target"),
+      x.scope === included && !isReflection(x) && !skip.includes("delivery") && chip("delivery", x.delivery, "box"),
+      x.scope === evolution &&
+        !isReflection(x) &&
+        !skip.includes("milestone") &&
+        chip("milestone", x.milestone || unspecified, "signpost"),
       ...parties(x).map((v) => chip("party", v, "users")),
       ...(skip.includes("tags") ? [] : tagsOf(x).map((v) => chip("tag", v, "tag"))),
     ]
@@ -228,7 +250,7 @@ export function chips(x, skip = []) {
   );
 }
 // Valeurs proposées : celles des paramètres, plus celle que porte la carte.
-export const withValue = (list, v) => (v && v !== undecided && !list.includes(v) ? [...list, v] : list);
+export const withValue = (list, v) => (v && v !== undecided && v !== unspecified && !list.includes(v) ? [...list, v] : list);
 export function segmented(name, values, current, labels = values) {
   return (
     '<div class="segmented">' +
@@ -252,7 +274,7 @@ export function segmented(name, values, current, labels = values) {
 // Éditeur des propriétés, dans son propre formulaire (groupes de boutons radio indépendants).
 export function propsEditor(x) {
   const set = data.settings,
-    inclus = x.scope === "Inclus",
+    scope = x.scope || evolution,
     mine = parties(x),
     all = [...new Set([...set.stakeholders, ...mine])];
   const prop = (label, symbol, body, extra = "") =>
@@ -266,14 +288,29 @@ export function propsEditor(x) {
     (has("priority")
       ? prop("Priorité", "flag", segmented("priority", ["", ...priorities], x.priority || "", ["Aucune", ...priorities]))
       : "") +
+    // Périmètre, puis livraison (incluse) ou jalon (évolution) ; masqués en réflexion.
     (has("scope")
-      ? prop("Périmètre", "target", segmented("scope", scopes, x.scope || scopes[0])) +
+      ? '<div class="prop-group" data-scope-props' +
+        (has("maturity") && (x.maturity || maturities[0]) === reflection ? " hidden" : "") +
+        ">" +
+        prop("Périmètre", "target", segmented("scope", scopes, scope)) +
         prop(
           "Livraison",
           "box",
-          segmented("delivery", [undecided, ...withValue(set.deliveries, x.delivery)], inclus ? x.delivery : undecided),
-          ' data-delivery' + (inclus ? "" : " hidden"),
-        )
+          segmented("delivery", [undecided, ...withValue(set.deliveries, x.delivery)], scope === included ? x.delivery || undecided : undecided),
+          " data-delivery" + (scope === included ? "" : " hidden"),
+        ) +
+        prop(
+          "Jalon",
+          "signpost",
+          segmented(
+            "milestone",
+            [unspecified, ...withValue(set.milestones, x.milestone)],
+            scope === evolution ? x.milestone || unspecified : unspecified,
+          ),
+          " data-milestone" + (scope === evolution ? "" : " hidden"),
+        ) +
+        "</div>"
       : "") +
     (has("stakeholders") ? prop(
       "Parties prenantes",
@@ -306,6 +343,7 @@ export function readProps(form) {
     priority: value("priority") ?? "",
     scope: value("scope"),
     delivery: value("delivery") ?? undecided,
+    milestone: value("milestone") ?? unspecified,
     stakeholders: [...form.querySelectorAll('[name="stakeholders"]:checked')].map((i) => i.value),
     tags: [...form.querySelectorAll('[name="tags"]:checked')].map((i) => i.value),
   };

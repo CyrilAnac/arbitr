@@ -77,7 +77,7 @@ test("file des travaux : priorité par sorte, cible supprimée, ticket sans dest
   // Ticket demandé, puis destination retirée : l'export échoue sans agent.
   await call("/api/tickets/destination", { tool: "GitHub Issues", target: "acme/app" });
   const fiche = (await state()).proposals.find((p) => p.id === b.id);
-  await call("/api/review", { ...fiche, maturity: "Décidé", outcome: "ticket" });
+  await call("/api/review", { ...fiche, maturity: "Décidé", scope: "Inclus", outcome: "ticket" });
   const ticket = (await state()).tickets[0];
   assert.ok(job("ticket", ticket.id));
   elapse();

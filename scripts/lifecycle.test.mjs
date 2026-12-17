@@ -13,7 +13,7 @@ test("vérification du code et commentaire IA gardés par la fiche, datés, sign
     return [e.code_status, e.code_comment, e.code_rev];
   };
   // Tags, priorité, maturité : le constat reste.
-  await call("/api/wiki/update", { entry: e.entry_id, base_rev: e.entry_rev, changes: { tags: ["export"], maturity: "Implémenté" } });
+  await call("/api/wiki/update", { entry: e.entry_id, base_rev: e.entry_rev, changes: { tags: ["export"], maturity: "Implémenté", scope: "Inclus" } });
   assert.deepEqual(await check(), ["Déjà fait", "Voir src/a.js:3.", null]);
   // Archivée puis restaurée : même contenu, même constat.
   await call("/api/wiki/archive", { entry: e.entry_id, base_rev: e.entry_rev, archived: true });
@@ -53,7 +53,7 @@ test("fiche décidée ou archivée : ses questions ouvertes choisies sont class�
     other = await ask("Sans fiche ?");
   const status = async () => Object.fromEntries((await state()).questions.map((q) => [q.id, q.status]));
   // Décidée : seules les questions choisies, et seulement celles de la fiche.
-  await call("/api/wiki/update", { entry: a.entry_id, base_rev: a.entry_rev, changes: { maturity: "Décidé" }, drop_questions: [q1, q3, other] });
+  await call("/api/wiki/update", { entry: a.entry_id, base_rev: a.entry_rev, changes: { maturity: "Décidé", scope: "Inclus" }, drop_questions: [q1, q3, other] });
   assert.deepEqual(await status(), { [q1]: "dropped", [q2]: "open", [q3]: "open", [other]: "open" });
   // Révision refusée (conflit) : aucune question n'est touchée.
   await call("/api/wiki/archive", { entry: b.entry_id, base_rev: b.entry_rev + 1, archived: true, drop_questions: [q3] }, 409);

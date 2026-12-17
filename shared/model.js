@@ -3,7 +3,7 @@
 // Les questions ouvertes ne sont pas des cartes : elles ont leur section (questions).
 export const categories = ["Fonctionnalité", "Règle métier", "Décision projet", "Glossaire"];
 // Propriétés qui s'appliquent à chaque type ; les autres restent vides.
-export const allProps = ["maturity", "priority", "stakeholders", "scope", "delivery"];
+export const allProps = ["maturity", "priority", "stakeholders", "scope", "delivery", "milestone"];
 export const typeProps = {
   Fonctionnalité: allProps,
   "Règle métier": allProps,
@@ -13,11 +13,19 @@ export const typeProps = {
 // La propriété k s'applique-t-elle au type de la carte ? (type inconnu : toutes)
 export const takes = (x, k) => (typeProps[x.category] ?? allProps).includes(k);
 export const maturities = ["Réflexion", "Décidé", "Implémenté"];
-export const scopes = ["À préciser", "Inclus", "Non inclus"];
+// Périmètre : inclus au devis, ou évolution (demande d'évolution de la
+// plateforme, pas encore facturée : hors wiki, page et dossier Évolutions).
+// Sans indication explicite : évolution.
+export const included = "Inclus";
+export const evolution = "Évolution";
+export const scopes = [included, evolution];
 // Un ticket se crée depuis une fiche « Décidé ».
 export const decided = "Décidé";
 // Livraison : seulement pour un périmètre « Inclus », sinon « À définir ».
 export const undecided = "À définir";
+// Jalon : seulement pour une évolution, sinon « À préciser » (sa valeur par
+// défaut). Les jalons (milestones) se paramètrent à part des livraisons.
+export const unspecified = "À préciser";
 // Tags : thèmes libres d'une carte, pour tous les types. Minuscules, espaces
 // réduits, sans « # », 40 caractères au plus ; 10 tags au plus par carte.
 export const maxTags = 10;
@@ -35,11 +43,16 @@ export const citesOwnRef = (text, prefix, n) => {
   const cited = citedRefs(text, prefix);
   return !cited.length || cited.includes(prefix + "-" + n);
 };
-// Une fiche publiée est en vigueur (décidée ou implémentée), en réflexion
-// (rien de décidé : rangée à part, à ne pas implémenter) ou archivée.
+// Une fiche publiée est en vigueur (décidée ou implémentée, incluse au
+// périmètre ou sans périmètre), en réflexion (rien de décidé : rangée à part,
+// à ne pas implémenter ; le périmètre n'y compte pas), évolution (décidée
+// hors du périmètre facturé : rangée à part, à ne pas implémenter) ou archivée.
 export const reflection = "Réflexion";
-export const ficheStatus = (r) => (r.archived_at ? "archivée" : r.maturity === reflection ? "en réflexion" : "en vigueur");
-export const ficheRank = (r) => ["en vigueur", "en réflexion", "archivée"].indexOf(ficheStatus(r));
+// Une carte ou fiche en évolution (hors réflexion). Un type sans périmètre a scope "".
+export const isEvolution = (r) => r.scope === evolution && r.maturity !== reflection;
+export const ficheStatus = (r) =>
+  r.archived_at ? "archivée" : r.maturity === reflection ? "en réflexion" : isEvolution(r) ? "évolution" : "en vigueur";
+export const ficheRank = (r) => ["en vigueur", "en réflexion", "évolution", "archivée"].indexOf(ficheStatus(r));
 // Vérification du code ou commentaire IA d'une fiche : a ({ at, rev }) est
 // plus à jour que b s'il porte sur une révision plus récente, ou sur la même
 // mais fait plus tard. Sert à fusionner ceux de deux postes (git).

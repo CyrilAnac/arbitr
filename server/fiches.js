@@ -1,5 +1,5 @@
 // Fiches du wiki : révisions, numérotation, archivage, création directe, lecture.
-import { ficheRank, ficheStatus, questionRef, wikiRef } from "../shared/model.js";
+import { evolution, ficheRank, ficheStatus, included, questionRef, wikiRef } from "../shared/model.js";
 import { commentRows, commentText } from "./comments.js";
 import { first, id, now, requireThat, rows, sql, str } from "./core.js";
 import { cardType, properties, tagList } from "./properties.js";
@@ -78,9 +78,9 @@ export async function archiveFiche(db, b) {
   const batch = [
     sql(
       db,
-      `INSERT INTO proposals(id,source,title,body,category,quote,delivery,scope,maturity,priority,stakeholders,tags,
+      `INSERT INTO proposals(id,source,title,body,category,quote,delivery,scope,milestone,maturity,priority,stakeholders,tags,
       status,target,base_rev,created,decided_at,origin,archived_at,archive_reason)
-      SELECT ?,source,title,body,category,quote,delivery,scope,maturity,priority,stakeholders,tags,
+      SELECT ?,source,title,body,category,quote,delivery,scope,milestone,maturity,priority,stakeholders,tags,
       'approved',?,?,?,?,?,?,?
       FROM proposals WHERE id=? AND EXISTS(SELECT 1 FROM entries WHERE id=? AND rev=? AND proposal=?)`,
       proposal,
@@ -136,8 +136,8 @@ export async function archiveFiche(db, b) {
 // Fiche publiée modifiée directement (ticket retravaillé, carte déplacée dans
 // une vue) : nouvelle révision, décidée par l'humain qui la modifie. Une mise à
 // jour en attente sur cette fiche suit les propriétés changées et reste applicable.
-const revisable = ["title", "body", "category", "maturity", "priority", "stakeholders", "scope", "delivery", "tags"];
-const followed = ["maturity", "priority", "stakeholders", "scope", "delivery", "tags"];
+const revisable = ["title", "body", "category", "maturity", "priority", "stakeholders", "scope", "delivery", "milestone", "tags"];
+const followed = ["maturity", "priority", "stakeholders", "scope", "delivery", "milestone", "tags"];
 export async function reviseFiche(db, b, env) {
   const item = await first(
     db,
@@ -165,9 +165,9 @@ export async function reviseFiche(db, b, env) {
   const batch = [
     sql(
       db,
-      `INSERT INTO proposals(id,source,title,body,category,quote,delivery,scope,maturity,priority,stakeholders,tags,
+      `INSERT INTO proposals(id,source,title,body,category,quote,delivery,scope,milestone,maturity,priority,stakeholders,tags,
       status,target,base_rev,created,decided_at,origin)
-      SELECT ?,source,?,?,?,quote,?,?,?,?,?,?,'approved',?,?,?,?,'direct'
+      SELECT ?,source,?,?,?,quote,?,?,?,?,?,?,?,'approved',?,?,?,?,'direct'
       FROM proposals WHERE id=? AND EXISTS(SELECT 1 FROM entries WHERE id=? AND rev=? AND proposal=?)`,
       proposal,
       fields.title,
@@ -175,6 +175,7 @@ export async function reviseFiche(db, b, env) {
       fields.category,
       fields.delivery,
       fields.scope,
+      fields.milestone,
       fields.maturity,
       fields.priority,
       fields.stakeholders,
@@ -209,10 +210,11 @@ export async function reviseFiche(db, b, env) {
     batch.push(
       sql(
         db,
-        `UPDATE proposals SET delivery=?,scope=?,maturity=?,priority=?,stakeholders=?,tags=?,base_rev=base_rev+1,rev=rev+1
+        `UPDATE proposals SET delivery=?,scope=?,milestone=?,maturity=?,priority=?,stakeholders=?,tags=?,base_rev=base_rev+1,rev=rev+1
         WHERE id=? AND rev=? AND EXISTS(SELECT 1 FROM entries WHERE id=? AND proposal=?)`,
         moved.delivery,
         moved.scope,
+        moved.milestone,
         moved.maturity,
         moved.priority,
         moved.stakeholders,
@@ -291,8 +293,8 @@ export async function createFiche(db, b, env) {
   batch.push(
     sql(
       db,
-      `INSERT INTO proposals(id,source,title,body,category,quote,delivery,scope,maturity,priority,stakeholders,tags,
-      status,created,decided_at,origin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'approved',?,?,'wiki')`,
+      `INSERT INTO proposals(id,source,title,body,category,quote,delivery,scope,milestone,maturity,priority,stakeholders,tags,
+      status,created,decided_at,origin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'approved',?,?,'wiki')`,
       proposal,
       source,
       title,
@@ -301,6 +303,7 @@ export async function createFiche(db, b, env) {
       quote,
       props.delivery,
       props.scope,
+      props.milestone,
       props.maturity,
       props.priority,
       props.stakeholders,
@@ -325,7 +328,7 @@ export async function createFiche(db, b, env) {
       ),
     );
   if (b.ticket) {
-    await ticketAllowed(db, props.maturity, null, env);
+    await ticketAllowed(db, props, null, env);
     batch.push(newTicket(db, entry, proposal, time));
   }
   await db.batch(batch);
@@ -341,7 +344,7 @@ export async function ficheHistory(db, entry, env) {
   const local = await rows(
     db,
     `SELECT r.rev,r.origin,r.at,pr.title,pr.body,pr.category,pr.maturity,pr.priority,pr.stakeholders,pr.tags,pr.scope,
-    pr.delivery,pr.quote,pr.archived_at,pr.archive_reason,s.title AS source_title
+    pr.delivery,pr.milestone,pr.quote,pr.archived_at,pr.archive_reason,s.title AS source_title
     FROM revisions r JOIN proposals pr ON pr.id=r.proposal JOIN sources s ON s.id=pr.source WHERE r.entry=?`,
     found.id,
   );
@@ -366,6 +369,7 @@ export async function ficheHistory(db, entry, env) {
         tags: JSON.stringify(v.tags || []),
         scope: v.scope,
         delivery: v.delivery,
+        milestone: v.milestone,
         quote: v.quote,
         archived_at: v.archived_at || null,
         archive_reason: v.archive_reason || "",
@@ -405,7 +409,8 @@ export async function wiki(db, query = "", tag = "") {
             .toLocaleLowerCase("fr")
             .includes(q),
     )
-    // Fiches en vigueur d'abord, puis en réflexion (rien de décidé) ; les
+    // Fiches en vigueur d'abord, puis en réflexion (rien de décidé), les
+    // évolutions (hors périmètre) ; les
     // archivées restent lisibles, marquées.
     .sort((a, b) => ficheRank(a) - ficheRank(b))
     .map((r) => ({
@@ -423,7 +428,8 @@ export async function wiki(db, query = "", tag = "") {
       stakeholders: JSON.parse(r.stakeholders),
       tags: JSON.parse(r.tags),
       scope: r.scope,
-      delivery: r.scope === "Inclus" ? r.delivery : undefined,
+      delivery: r.scope === included ? r.delivery : undefined,
+      milestone: r.scope === evolution ? r.milestone : undefined,
       comments: threads.get(r.entry_id) ?? [],
       ...(r.code_status
         ? {
@@ -449,7 +455,7 @@ export const tools = [
   {
     name: "read_wiki",
     description:
-      "Consulter les fiches validées et leurs sources. status : « en vigueur » (décidée ou implémentée, fait foi), « en réflexion » (rien n'est décidé : ne pas implémenter ; open_questions donne les questions qui la débloquent) ou « archivée » (plus en vigueur, consultable). code_check : dernière vérification du code, datée (checked_at) ; revision s'il porte sur une révision antérieure dont le contenu a changé.",
+      "Consulter les fiches validées et leurs sources. status : « en vigueur » (décidée ou implémentée, fait foi), « en réflexion » (rien n'est décidé : ne pas implémenter ; open_questions donne les questions qui la débloquent), « évolution » (hors du périmètre facturé, avec son jalon milestone : ne pas implémenter) ou « archivée » (plus en vigueur, consultable). code_check : dernière vérification du code, datée (checked_at) ; revision s'il porte sur une révision antérieure dont le contenu a changé.",
     inputSchema: {
       type: "object",
       properties: {

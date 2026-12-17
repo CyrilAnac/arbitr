@@ -1,7 +1,7 @@
 // Questions : liste, piles par destinataire, réponse, réponse proposée.
 import { onAct, onAction } from "./actions.js";
 import { hypothesisInfo, proposedAnswerInfo, waitLabel } from "./agents.js";
-import { $, count, ficheRef, h, hero, icon, isReflection, knownTags, plain, priorityRank, questionRef, readProps, refTag, rich, tagEditor, tagsOf } from "./base.js";
+import { $, count, ficheRef, h, hero, icon, isEvolution, isReflection, knownTags, plain, priorityRank, questionRef, readProps, refTag, rich, tagEditor, tagsOf } from "./base.js";
 import { api, go, load, main, sourceName, toast } from "./core.js";
 import { closeModal, modal, warn } from "./dialog.js";
 import { poll } from "./refresh.js";
@@ -64,9 +64,13 @@ function whoSelect(id, label, values, current) {
 export const ficheQuestions = (x) =>
   data.questions.filter((q) => q.status === "open" && q.entry === x.entry_id).sort((a, b) => (a.ref || 0) - (b.ref || 0));
 const questionFiche = (q) => q.entry && data.entries.find((e) => e.entry_id === q.entry);
-// Où en est la fiche d'une question : en réflexion, ou décidée depuis.
+// Où en est la fiche d'une question : en réflexion, ou décidée depuis (évolution ou non).
 const ficheMaturity = (e) =>
-  isReflection(e) ? " · en réflexion" : { Décidé: " · décidée", Implémenté: " · implémentée" }[e.maturity] || "";
+  isReflection(e)
+    ? " · en réflexion"
+    : isEvolution(e)
+      ? " · évolution"
+      : { Décidé: " · décidée", Implémenté: " · implémentée" }[e.maturity] || "";
 function questionChips(q, withTags = true) {
   const fiche = questionFiche(q);
   return (

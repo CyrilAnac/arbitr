@@ -6,11 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testEnv } from "./test-env.mjs";
 import { database } from "../server/db.js";
-import { render, parse } from "../cli/wiki-files.mjs";
+import { ficheFolder, render, parse } from "../cli/wiki-files.mjs";
 
 const point = (title, quote, extra = {}) => ({ title, body: title + ".", category: "Règle métier", quote, ...extra });
 
-test("propriétés d'une carte : valeurs des paramètres, livraison seulement si incluse", async (t) => {
+test("propriétés d'une carte : valeurs des paramètres, livraison si incluse, jalon si évolution", async (t) => {
   const { call, state, env } = testEnv(t);
   const transcript = "Export CSV. Relance. Archivage.";
   const bad = await call(
@@ -30,8 +30,11 @@ test("propriétés d'une carte : valeurs des paramètres, livraison seulement si
     points: [
       point("Export", "Export CSV.", { priority: "P9", stakeholders: ["Inconnu"], maturity: "Peut-être" }),
       point("Relance", "Relance.", { scope: "Non inclus", delivery: "V2" }),
+      point("Archivage", "Archivage.", { scope: "Évolution", milestone: "V9" }),
     ],
   }, 400);
+  assert.match(r.error, /Point 2 « Relance » : .*périmètre : « Non inclus » \(attendu : « Inclus », « Évolution »\)/);
+  assert.match(r.error, /Point 3 « Archivage » : .*jalon : « V9 »/);
   assert.match(r.error, /Point 1 « Export » : .*priorité : « P9 » \(attendu : vide, « P1 », « P2 », « P3 »\)/);
   assert.match(r.error, /maturité : « Peut-être »/);
   assert.match(r.error, /partie prenante : « Inconnu » \(attendu : « Client », « Équipe »\)/);
@@ -46,19 +49,20 @@ test("propriétés d'une carte : valeurs des paramètres, livraison seulement si
         scope: "Inclus",
         delivery: "V2",
       }),
-      point("Relance", "Relance.", { scope: "Non inclus", delivery: "V2" }),
+      point("Relance", "Relance.", { scope: "Évolution", delivery: "V2", milestone: "V2" }),
+      point("Archivage", "Archivage."),
     ],
   });
   const s = await state();
   assert.equal(s.sources[0].kind, "Réunion");
-  const [exp, rel] = ["Export", "Relance"].map((title) => s.proposals.find((x) => x.title === title));
+  const [exp, rel, arch] = ["Export", "Relance", "Archivage"].map((title) => s.proposals.find((x) => x.title === title));
   assert.deepEqual(
-    [exp.priority, JSON.parse(exp.stakeholders), exp.maturity, exp.scope, exp.delivery],
-    ["P1", ["Client", "Équipe"], "Décidé", "Inclus", "V2"],
+    [exp.priority, JSON.parse(exp.stakeholders), exp.maturity, exp.scope, exp.delivery, exp.milestone],
+    ["P1", ["Client", "Équipe"], "Décidé", "Inclus", "V2", "À préciser"],
   );
-  // Hors périmètre, la livraison n'a pas de sens.
-  assert.equal(rel.delivery, "À définir");
-  assert.equal(rel.maturity, "Réflexion");
+  // Évolution : un jalon, pas de livraison ; sans indication, évolution au jalon « À préciser ».
+  assert.deepEqual([rel.scope, rel.delivery, rel.milestone, rel.maturity], ["Évolution", "À définir", "V2", "Réflexion"]);
+  assert.deepEqual([arch.scope, arch.delivery, arch.milestone], ["Évolution", "À définir", "À préciser"]);
 
   // Une valeur retirée des paramètres reste acceptée sur la carte qui la porte.
   env.SETTINGS.set({ priorities: ["Haute", "Basse"], stakeholders: ["Client"] });
@@ -71,6 +75,8 @@ test("propriétés d'une carte : valeurs des paramètres, livraison seulement si
   assert.deepEqual(submit.properties.points.items.properties.priority.enum, ["", "Haute", "Basse"]);
   assert.deepEqual(submit.properties.points.items.properties.stakeholders.items.enum, ["Client"]);
   assert.deepEqual(submit.properties.points.items.properties.delivery.enum, ["À définir", "V1", "V2", "V3"]);
+  assert.deepEqual(submit.properties.points.items.properties.milestone.enum, ["À préciser", "V1", "V2", "V3"]);
+  assert.deepEqual(submit.properties.points.items.properties.scope.enum, ["Inclus", "Évolution"]);
   // Un point à trancher n'est pas un type de carte.
   assert.doesNotMatch(submit.properties.points.items.properties.category.description, /Question ouverte/);
 });
@@ -85,10 +91,12 @@ test("sortie d'une carte : wiki, wiki + ticket ou écartée ; un ticket part d'u
   assert.match((await call("/api/review", { ...card(1), outcome: "tickets" }, 400)).error, /sortie/);
   const wikiTicket = (more, expected) =>
     call("/api/review", { ...card(1), outcome: "ticket", ...more }, expected);
-  assert.match((await wikiTicket({ maturity: "Décidé" }, 409)).error, /Destination des tickets/);
+  assert.match((await wikiTicket({ maturity: "Décidé", scope: "Inclus" }, 409)).error, /Destination des tickets/);
   await call("/api/tickets/destination", { tool: "GitHub Issues", target: "acme/app" });
   assert.match((await wikiTicket({}, 409)).error, /« Décidé »/);
-  await wikiTicket({ maturity: "Décidé" });
+  // Une évolution n'est pas facturée : pas de ticket.
+  assert.match((await wikiTicket({ maturity: "Décidé", scope: "Évolution" }, 409)).error, /Évolution/);
+  await wikiTicket({ maturity: "Décidé", scope: "Inclus" });
   await call("/api/review", { ...card(2), outcome: "rejected" });
   let s = await state();
   assert.ok(s.proposals.every((p) => p.decided_at));
@@ -104,7 +112,7 @@ test("sortie d'une carte : wiki, wiki + ticket ou écartée ; un ticket part d'u
   await call("/api/tickets/create", { entry: fiche.entry_id }, 409);
   const other = s.entries.find((e) => e.title === "Carte 0");
   assert.match((await call("/api/tickets/create", { entry: other.entry_id }, 409)).error, /« Décidé »/);
-  await call("/api/wiki/update", { entry: other.entry_id, base_rev: 1, changes: { maturity: "Décidé" } });
+  await call("/api/wiki/update", { entry: other.entry_id, base_rev: 1, changes: { maturity: "Décidé", scope: "Inclus" } });
   await call("/api/tickets/create", { entry: other.entry_id });
   s = await state();
   assert.equal(s.tickets.length, 2);
@@ -162,19 +170,20 @@ test("fiche déplacée dans une vue : nouvelle révision, la mise à jour en att
   const move = (base_rev, changes, expected) => call("/api/wiki/update", { entry: entry.entry_id, base_rev, changes }, expected);
   await move(entry.entry_rev, { maturity: "Peut-être" }, 400);
   await move(entry.entry_rev, { source: "x" }, 400);
-  await move(entry.entry_rev, { maturity: "Implémenté" });
+  await move(entry.entry_rev, { maturity: "Implémenté", scope: "Inclus" });
   await move(entry.entry_rev, { maturity: "Réflexion" }, 409);
   let s = await state();
   entry = s.entries[0];
   assert.deepEqual([entry.entry_rev, entry.maturity, entry.title, entry.delivery], [2, "Implémenté", "Carte 0", "V2"]);
   assert.deepEqual(s.revisions.map((r) => [r.rev, r.origin]).sort(), [[1, "arbitrage"], [2, "direct"]]);
 
-  // Hors périmètre : la livraison retombe à « À définir », sur la fiche et la mise à jour.
-  await move(2, { scope: "Non inclus" });
+  // Évolution : la livraison retombe à « À définir », le jalon est choisi, sur
+  // la fiche et la mise à jour.
+  await move(2, { scope: "Évolution", milestone: "V3" });
   s = await state();
-  assert.deepEqual([s.entries[0].scope, s.entries[0].delivery], ["Non inclus", "À définir"]);
+  assert.deepEqual([s.entries[0].scope, s.entries[0].delivery, s.entries[0].milestone], ["Évolution", "À définir", "V3"]);
   const open = s.proposals.find((x) => x.status === "pending");
-  assert.deepEqual([open.base_rev, open.maturity, open.scope], [3, "Implémenté", "Non inclus"]);
+  assert.deepEqual([open.base_rev, open.maturity, open.scope, open.milestone], [3, "Implémenté", "Évolution", "V3"]);
   await call("/api/review", { ...open, outcome: "wiki" });
   s = await state();
   assert.deepEqual([s.entries[0].entry_rev, s.entries[0].title], [4, "Carte 0 revue"]);
@@ -188,7 +197,7 @@ test("fiche créée dans le wiki : source existante ou arbitrage du jour", async
     title: "Clôture réservée",
     body: "Seul le responsable clôture.",
     category: "Règle métier",
-    maturity: "Décidé",
+    maturity: "Décidé", scope: "Inclus",
     stakeholders: ["Client"],
   };
   await call("/api/wiki/create", { ...fiche, source: { id: source.id }, quote: "absente" }, 400);
@@ -246,7 +255,7 @@ test("paramètres et catégorie de source", async (t) => {
   await call("/api/sources/kind", { source: src.id, kind: "Inconnue" }, 400);
 });
 
-test("migrations : livraison, « Non inclus », un ticket part d'une fiche, « Prêt à implémenter » devient « Décidé »", () => {
+test("migrations : livraison, évolution, un ticket part d'une fiche, « Prêt à implémenter » devient « Décidé »", () => {
   const file = join(mkdtempSync(join(tmpdir(), "arbitr-")), "a.sqlite");
   const old = new DatabaseSync(file);
   old.exec("CREATE TABLE migrations(name TEXT PRIMARY KEY)");
@@ -268,17 +277,19 @@ test("migrations : livraison, « Non inclus », un ticket part d'une fiche, « P
     ('a','p',NULL,NULL,NULL);`);
   old.close();
   const db = database(file);
-  const rows = db.all("SELECT id,category,delivery,scope,maturity,decided_at FROM proposals ORDER BY id");
+  const rows = db.all("SELECT id,category,delivery,scope,milestone,maturity,decided_at FROM proposals ORDER BY id");
   // « Décision métier » devient « Règle métier ». Les questions deviennent des
   // questions ouvertes : la carte à trancher est écartée, la fiche quitte le wiki.
+  // « Hors devis » (puis « Non inclus ») et « À préciser » deviennent des
+  // évolutions au jalon « À préciser », sans livraison.
   assert.deepEqual(
-    rows.map((r) => [r.id, r.category, r.delivery, r.scope, r.maturity, r.id === "c" ? !!r.decided_at : r.decided_at]),
+    rows.map((r) => [r.id, r.category, r.delivery, r.scope, r.milestone, r.maturity, r.id === "c" ? !!r.decided_at : r.decided_at]),
     [
-      ["a", "Règle métier", "V1", "Non inclus", "Décidé", "2026-01-02"],
-      ["b", "Règle métier", "V2", "Inclus", "Décidé", "2026-01-03"],
-      ["c", "Question ouverte", "À définir", "", "", true],
-      ["d", "Règle métier", "À définir", "À préciser", "Réflexion", null],
-      ["f", "Question ouverte", "À définir", "", "", "2026-01-06"],
+      ["a", "Règle métier", "À définir", "Évolution", "À préciser", "Décidé", "2026-01-02"],
+      ["b", "Règle métier", "V2", "Inclus", "À préciser", "Décidé", "2026-01-03"],
+      ["c", "Question ouverte", "À définir", "", "À préciser", "", true],
+      ["d", "Règle métier", "À définir", "Évolution", "À préciser", "Réflexion", null],
+      ["f", "Question ouverte", "À définir", "", "À préciser", "", "2026-01-06"],
     ],
   );
   assert.equal(db.get("SELECT status FROM proposals WHERE id='c'").status, "rejected");
@@ -339,7 +350,19 @@ test("fiche Markdown : nouvelles propriétés, fiche d'une version antérieure l
     [back.maturity, back.priority, back.stakeholders, back.scope, back.delivery, back.body, back.quote],
     ["Implémenté", "P1", ["Client", "DSI"], "Inclus", "V2", "Export CSV.", ""],
   );
-  assert.doesNotMatch(render({ ...e, scope: "Non inclus" }), /livraison/);
+  assert.doesNotMatch(text, /jalon|Évolution/);
+  // Évolution : un jalon et une ligne sous le titre, pas de livraison ; rangée dans evolutions/.
+  const evo = render({ ...e, maturity: "Décidé", scope: "Évolution", milestone: "V3" });
+  assert.doesNotMatch(evo, /livraison/);
+  assert.match(evo, /jalon: "V3"/);
+  assert.match(evo, /\*\*Évolution\*\* · jalon V3 : hors du périmètre facturé/);
+  assert.deepEqual([parse(evo).scope, parse(evo).milestone, parse(evo).body], ["Évolution", "V3", "Export CSV."]);
+  assert.equal(ficheFolder({ ...e, scope: "Évolution" }), "evolutions/");
+  // En réflexion, le périmètre ne compte pas : rangée dans reflexion/.
+  assert.equal(ficheFolder({ ...e, maturity: "Réflexion", scope: "Évolution" }), "reflexion/");
+  assert.doesNotMatch(render({ ...e, maturity: "Réflexion", scope: "Évolution" }), /\*\*Évolution\*\*/);
+  // Périmètre inconnu (écrit à la main, ou ancien « Non inclus ») : celui de la base.
+  assert.equal(parse(text.replace('perimetre: "Inclus"', 'perimetre: "Non inclus"')).scope, undefined);
   // Propriété absente du fichier : non renseignée (la base garde la sienne).
   const partial = parse(
     '---\narbitr: y\nrevision: 1\ncategorie: "Règle métier"\nperimetre: "Inclus"\nsource: "S"\n---\n\n# T\n\nCorps.\n\n> cite\n> — S\n',
@@ -384,7 +407,7 @@ test("propriétés selon le type ; anciens types encore acceptés", async (t) =>
   const glossary = cards.find((c) => c.title === "Dossier");
   await call("/api/review", { ...glossary, category: "Fonctionnalité", priority: "P1", outcome: "wiki" });
   const fiche = (await state()).entries[0];
-  assert.deepEqual(props(fiche), ["Fonctionnalité", "Réflexion", "P1", [], "À préciser", "À définir"]);
+  assert.deepEqual(props(fiche), ["Fonctionnalité", "Réflexion", "P1", [], "Évolution", "À définir"]);
   // Un glossaire n'a pas de ticket (pas de maturité).
   await call("/api/tickets/destination", { tool: "GitHub Issues", target: "acme/app" });
   await tool("submit_proposals", {

@@ -9,11 +9,27 @@
 //   l'arbitrage ; fichier disparu → la fiche n'est plus publiée.
 //
 // Le dossier du wiki ne contient que les fiches en vigueur (décidées ou
-// implémentées) ; les fiches en réflexion, où rien n'est décidé, sont rangées
-// dans son sous-dossier reflexion/, avec leur propre index.
+// implémentées, incluses au périmètre) ; les fiches en réflexion, où rien
+// n'est décidé, sont rangées dans son sous-dossier reflexion/, les évolutions
+// (hors du périmètre facturé) dans evolutions/, chacun avec son index.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { allProps, categories, maxTags, newerAnalysis, normalTag, reflection, typeProps, wikiRef } from "../shared/model.js";
+import {
+  allProps,
+  categories,
+  evolution,
+  included,
+  isEvolution,
+  maxTags,
+  newerAnalysis,
+  normalTag,
+  reflection,
+  scopes,
+  typeProps,
+  unspecified,
+  wikiRef,
+} from "../shared/model.js";
+import { settings } from "../server/settings.js";
 import { slug } from "./project.mjs";
 
 const yaml = (v) => JSON.stringify(String(v ?? ""));
@@ -23,8 +39,12 @@ const archiveLabel = "**Fiche archivée";
 const reflectionLabel = "**En réflexion**";
 export const reflectionDir = "reflexion";
 const inReflection = (e) => e.maturity === reflection;
+// Ligne sous le titre d'une évolution, avec son jalon.
+const evolutionLabel = "**Évolution**";
+export const evolutionsDir = "evolutions";
 // Chemin d'une fiche, relatif au dossier du wiki.
-export const ficheFolder = (e) => (inReflection(e) ? reflectionDir + "/" : "");
+export const ficheFolder = (e) =>
+  inReflection(e) ? reflectionDir + "/" : isEvolution(e) ? evolutionsDir + "/" : "";
 const day = (iso) => String(iso).slice(0, 10);
 const frenchDay = (iso) => day(iso).split("-").reverse().join("/");
 
@@ -180,7 +200,7 @@ function sectionStart(lines, title, belongs) {
 }
 
 // e : { id, ref, revision, title, body, category, maturity, priority, stakeholders,
-//       tags, scope, delivery, archived_at, archive_reason, external_ticket,
+//       tags, scope, delivery, milestone, archived_at, archive_reason, external_ticket,
 //       source: { title, url, quote }, comments: [{ id, author, agent, body, created, rev }],
 //       code_status, code_comment, checked_at, code_rev, ai_review, ai_at, ai_rev }
 export function render(e) {
@@ -201,7 +221,8 @@ export function render(e) {
   if (e.category !== "Glossaire")
     lines.push("priorite: " + yaml(e.priority), "parties: " + JSON.stringify(parties(e.stakeholders)));
   if (e.scope) lines.push("perimetre: " + yaml(e.scope));
-  if (e.scope === "Inclus") lines.push("livraison: " + yaml(e.delivery));
+  if (e.scope === included) lines.push("livraison: " + yaml(e.delivery));
+  if (e.scope === evolution) lines.push("jalon: " + yaml(e.milestone || unspecified));
   if (tagsOf(e.tags).length) lines.push("tags: " + JSON.stringify(tagsOf(e.tags)));
   lines.push("source: " + yaml(e.source.title));
   if (e.source.url) lines.push("lien: " + yaml(e.source.url));
@@ -217,6 +238,11 @@ export function render(e) {
     );
   if (inReflection(e) && !e.archived_at)
     lines.push(reflectionLabel + " : rien n'est décidé, ne pas implémenter.", "");
+  else if (isEvolution(e) && !e.archived_at)
+    lines.push(
+      evolutionLabel + " · jalon " + (e.milestone || unspecified) + " : hors du périmètre facturé, ne pas implémenter.",
+      "",
+    );
   lines.push(e.body, "");
   if (e.source.quote)
     lines.push(
@@ -283,7 +309,9 @@ export function parse(text) {
     analyses = from < 0 ? { code: null, ai: null } : parseAnalyses(clean.slice(from + 1, end));
   const lines = head.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n?([\s\S]*)$/)[1].split(/\r?\n/);
   const t = lines.findIndex((l) => l.startsWith("# "));
-  const rest = lines.slice(t + 1).filter((l) => !l.startsWith(archiveLabel) && !l.startsWith(reflectionLabel));
+  const rest = lines
+    .slice(t + 1)
+    .filter((l) => !l.startsWith(archiveLabel) && !l.startsWith(reflectionLabel) && !l.startsWith(evolutionLabel));
   const q = quoteStart(rest);
   const sl = rest.findLastIndex((l) => l.startsWith(sourceLabel));
   const bodyEnd = [q, sl].filter((i) => i >= 0).reduce((a, b) => Math.min(a, b), rest.length);
@@ -304,8 +332,10 @@ export function parse(text) {
     stakeholders: meta.parties === undefined ? undefined : parties(meta.parties),
     // Absents : aucun tag. Une ligne « tags: a, b » écrite à la main se lit aussi.
     tags: normalTags(Array.isArray(meta.tags) ? meta.tags : typeof meta.tags === "string" ? meta.tags.split(",") : []),
-    scope: meta.perimetre,
+    // Périmètre inconnu (écrit à la main) : celui de la base.
+    scope: scopes.includes(meta.perimetre) ? meta.perimetre : undefined,
     delivery: meta.livraison,
+    milestone: meta.jalon,
     source: meta.source,
     url: meta.lien || "",
     quote: quoteLines.join("\n"),
@@ -330,7 +360,8 @@ const sameFields = (a, b) =>
   ["title", "body", "category", "maturity", "priority", "scope", "quote"].every(
     (k) => b[k] === undefined || (a[k] || "") === (b[k] || ""),
   ) &&
-  (b.scope !== "Inclus" || b.delivery === undefined || a.delivery === b.delivery) &&
+  (b.scope !== included || b.delivery === undefined || a.delivery === b.delivery) &&
+  (b.scope !== evolution || b.milestone === undefined || a.milestone === b.milestone) &&
   (b.stakeholders === undefined ||
     JSON.stringify(parties(a.stakeholders)) === JSON.stringify(b.stakeholders)) &&
   JSON.stringify(tagsOf(a.tags)) === JSON.stringify(tagsOf(b.tags)) &&
@@ -366,10 +397,10 @@ const asEntry = (r) => ({
   source: { title: r.source_title, url: r.source_url, quote: r.quote },
 });
 
-// Fiches du wiki et de son sous-dossier reflexion/ ; file : chemin relatif.
+// Fiches du wiki et de ses sous-dossiers reflexion/ et evolutions/ ; file : chemin relatif.
 export function ficheFiles(dir) {
   const files = [];
-  for (const folder of ["", reflectionDir + "/"]) {
+  for (const folder of ["", reflectionDir + "/", evolutionsDir + "/"]) {
     let list = [];
     try {
       list = readdirSync(join(dir, folder));
@@ -532,7 +563,8 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
   for (const e of writes) {
     const old = fiches.get(e.id)?.file;
     if (old) names.delete(old);
-    // Le dossier suit la maturité : une fiche décidée quitte reflexion/.
+    // Le dossier suit la maturité et le périmètre : une fiche décidée quitte
+    // reflexion/, une évolution incluse quitte evolutions/.
     const folder = ficheFolder(e);
     let name = folder + slug(e.title) + ".md",
       n = 2;
@@ -552,11 +584,13 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
     .filter(([, id]) => published.has(id))
     .map(([file, id]) => ({ file, e: published.get(id) }))
     .sort((a, b) => a.e.title.localeCompare(b.e.title, "fr"));
+  const inFolder = (folder) =>
+    all.filter((x) => x.file.startsWith(folder + "/")).map((x) => ({ ...x, file: x.file.slice(folder.length + 1) }));
   const wikiFiles = all.filter((x) => !x.file.includes("/")),
-    reflectionFiles = all
-      .filter((x) => x.file.startsWith(reflectionDir + "/"))
-      .map((x) => ({ ...x, file: x.file.slice(reflectionDir.length + 1) }));
-  const pending = reflectionFiles.filter((x) => !x.e.archived_at).length;
+    reflectionFiles = inFolder(reflectionDir),
+    evolutionFiles = inFolder(evolutionsDir);
+  const pending = reflectionFiles.filter((x) => !x.e.archived_at).length,
+    asked = evolutionFiles.filter((x) => !x.e.archived_at).length;
   const current = shared.ops.length ? (await json(await call("/api/repo/state"))).questions : questions;
   const opened = current.filter((q) => q.status === "open").length;
   let indexes = writeIndex(
@@ -567,6 +601,9 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
     [
       ...(reflectionFiles.length
         ? [`Les fiches en réflexion (${pending}), où rien n'est encore décidé, sont rangées à part : [${reflectionDir}/README.md](${reflectionDir}/README.md).`, ""]
+        : []),
+      ...(evolutionFiles.length
+        ? [`Les évolutions (${asked}), hors du périmètre facturé, sont rangées à part : [${evolutionsDir}/README.md](${evolutionsDir}/README.md).`, ""]
         : []),
       ...(current.length
         ? [`Les questions du projet (${opened} ouverte${opened > 1 ? "s" : ""}) : [${questionsDir}/README.md](${questionsDir}/README.md).`, ""]
@@ -582,6 +619,29 @@ async function run({ root, config, call }, log = () => {}, depth = 0) {
     ]);
   else if (existsSync(reflectionIndex)) {
     rmSync(reflectionIndex);
+    indexes++;
+  }
+  // Évolutions : regroupées par jalon (« À préciser », puis ceux des paramètres).
+  const evolutionIndex = join(dir, evolutionsDir, "README.md");
+  if (evolutionFiles.length) {
+    const order = [unspecified, ...settings({ SETTINGS: { get: () => config } }).milestones];
+    const rank = (m) => (order.includes(m) ? order.indexOf(m) : order.length);
+    const milestones = [...new Set(evolutionFiles.map((x) => x.e.milestone || unspecified))].sort(
+      (a, b) => rank(a) - rank(b) || a.localeCompare(b, "fr"),
+    );
+    indexes += writeIndex(
+      join(dir, evolutionsDir),
+      "Évolutions",
+      evolutionFiles,
+      "",
+      [
+        "Demandes d'évolution de la plateforme, hors du périmètre facturé : ne pas les implémenter. Une évolution incluse au périmètre rejoint le [wiki](../README.md), sous le même identifiant.",
+        "",
+      ],
+      milestones.map((m) => ["Jalon " + m, (e) => (e.milestone || unspecified) === m]),
+    );
+  } else if (existsSync(evolutionIndex)) {
+    rmSync(evolutionIndex);
     indexes++;
   }
   const done = ops.length + writes.length + removes.length + shared.writes.length + shared.removes.length + indexes;
@@ -787,15 +847,16 @@ function writeQuestionIndex(qdir, questions, names) {
 }
 
 // Index d'un dossier de fiches : par type, puis les archivées. Rend 1 s'il a changé.
-function writeIndex(dir, title, all, none, intro) {
+// groups : sections de l'index, [titre, filtre d'une fiche] ; par défaut une par type.
+function writeIndex(dir, title, all, none, intro, groups = categories.map((c) => [c, (e) => e.category === c])) {
   const listed = all.filter((x) => !x.e.archived_at),
     archived = all.filter((x) => x.e.archived_at);
   const index = ["---", "arbitr: index", "---", "", "# " + title, "", ...intro];
   if (!all.length && none) index.push(none, "");
-  for (const cat of categories) {
-    const items = listed.filter((x) => x.e.category === cat);
+  for (const [heading, keep] of groups) {
+    const items = listed.filter((x) => keep(x.e));
     if (!items.length) continue;
-    index.push("## " + cat, "");
+    index.push("## " + heading, "");
     for (const { file, e } of items) index.push("- " + (e.ref ? e.ref + " · " : "") + `[${e.title}](${file})`);
     index.push("");
   }

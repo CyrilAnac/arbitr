@@ -1,37 +1,46 @@
-// Vues regroupées (maturité, périmètre, livraison).
-import { maturities, scopes, takes, undecided } from "/shared/model.js";
-import { $, badge, chips, count, ficheRef, h, hasTicket, hero, icon, maturityClass, opts, parties, priorityRank, refTag } from "./base.js";
+// Vues regroupées (maturité, livraison) et page Évolutions (par jalon).
+import { included, maturities, takes, undecided, unspecified } from "/shared/model.js";
+import { $, badge, chips, count, ficheRef, h, hasTicket, hero, icon, isEvolution, maturityClass, opts, parties, priorityRank, refTag } from "./base.js";
 import { findBox, matches } from "./review.js";
 import { data } from "./state.js";
 
 // Vues regroupées : fiches du wiki (avec ou sans ticket) et cartes à trancher, en colonnes
-// selon la maturité, le périmètre ou la livraison.
+// selon la maturité ou la livraison. Évolutions : fiches hors du périmètre
+// facturé (et cartes à trancher en évolution), en colonnes selon le jalon.
 export let boardSets = ["wiki", "ticket"],
   boardParty = "";
 export const setBoardSets = (v) => (boardSets = v);
 export const setBoardParty = (v) => (boardParty = v);
-function boardCards() {
+function boardCards(evolutions) {
   const cards = [];
-  for (const e of data.entries.filter((x) => x.published && !x.archived_at)) {
-    const kind = hasTicket(e) ? "ticket" : "wiki";
-    if (boardSets.includes(kind))
+  for (const e of data.entries.filter((x) => x.published && !x.archived_at && isEvolution(x) === evolutions)) {
+    const kind = evolutions ? "evolution" : hasTicket(e) ? "ticket" : "wiki";
+    if (evolutions || boardSets.includes(kind))
       cards.push({ ...e, kind, move: "wiki", key: e.entry_id, open: 'data-entry="' + h(e.entry_id) + '"' });
   }
   if (boardSets.includes("pending"))
     for (const p of data.proposals.filter((x) => x.status === "pending"))
       cards.push({ ...p, kind: "pending", move: "pending", key: p.id, open: 'data-jump="' + h(p.id) + '"' });
-  return cards.filter((c) => matches(c) && (!boardParty || parties(c).includes(boardParty)));
+  return cards.filter(
+    (c) => matches(c) && (!boardParty || parties(c).includes(boardParty)) && (c.kind !== "pending" || isEvolution(c) === evolutions),
+  );
 }
 export function boardView(criterion) {
-  const cards = boardCards().filter((c) => takes(c, criterion) && (criterion !== "delivery" || c.scope === "Inclus"));
+  const evolutions = criterion === "milestone";
+  const cards = boardCards(evolutions).filter((c) => takes(c, criterion) && (criterion !== "delivery" || c.scope === included));
   const values = {
     maturity: maturities,
-    scope: scopes,
     delivery: [...new Set([...data.settings.deliveries, ...cards.map((c) => c.delivery)].filter((v) => v !== undecided)), undecided],
+    milestone: [unspecified, ...new Set([...data.settings.milestones, ...cards.map((c) => c.milestone)].filter((v) => v !== unspecified))],
   }[criterion];
-  const title = { maturity: "Par maturité", scope: "Par périmètre", delivery: "Par livraison" }[criterion];
-  const sets = { wiki: "Fiches", ticket: "Fiches avec ticket", pending: "À trancher" };
-  const kinds = { wiki: ["book", "Wiki"], ticket: ["link", "Wiki + ticket"], pending: ["inbox", "À trancher"] };
+  const title = { maturity: "Par maturité", delivery: "Par livraison", milestone: "Évolutions" }[criterion];
+  const sets = evolutions ? { pending: "À trancher" } : { wiki: "Fiches", ticket: "Fiches avec ticket", pending: "À trancher" };
+  const kinds = {
+    wiki: ["book", "Wiki"],
+    ticket: ["link", "Wiki + ticket"],
+    evolution: ["evolution", "Évolution"],
+    pending: ["inbox", "À trancher"],
+  };
   const byPriority = (a, b) => priorityRank(a.priority) - priorityRank(b.priority) || a.title.localeCompare(b.title, "fr");
   const all = [...new Set([...data.settings.stakeholders, ...cards.flatMap(parties)])];
   $("#main").innerHTML =
@@ -39,7 +48,12 @@ export function boardView(criterion) {
       title,
       criterion === "delivery"
         ? count(cards.length, "carte incluse au périmètre", "cartes incluses au périmètre")
-        : count(cards.length, "carte", "cartes"),
+        : evolutions
+          ? count(cards.length, "évolution", "évolutions") + ", hors du périmètre facturé"
+          : count(cards.length, "carte", "cartes"),
+      evolutions
+        ? '<div class="hero-action"><button class="primary" data-act="new-fiche">' + icon("plus") + "Nouvelle évolution</button></div>"
+        : "",
     ) +
     '<div class="toolbar"><div class="toggles board-sets">' +
     Object.entries(sets)
@@ -96,7 +110,7 @@ export function boardView(criterion) {
                 refTag(ficheRef(c)) +
                 h(c.title) +
                 "</strong>" +
-                chips(c, [criterion, ...(criterion === "delivery" ? ["scope"] : [])]) +
+                chips(c, [criterion, ...(criterion === "delivery" || evolutions ? ["scope"] : [])]) +
                 "</div>",
             )
             .join("") || '<p class="column-empty">—</p>') +

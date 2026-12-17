@@ -23,7 +23,8 @@ export async function reorderSetting(key, from, to) {
   }
 }
 export async function moveCard(kind, key, value) {
-  const criterion = view,
+  // Vue Évolutions : une colonne par jalon.
+  const criterion = view === "evolutions" ? "milestone" : view,
     card = kind === "wiki" ? data.entries.find((e) => e.entry_id === key) : data.proposals.find((x) => x.id === key);
   if (!card || (card[criterion] || undecided) === value || busy) return;
   setBusy(true);

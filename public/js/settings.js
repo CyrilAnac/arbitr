@@ -10,6 +10,7 @@ const settingLists = [
   ["stakeholders", "Parties prenantes", "users", "Nouvelle partie prenante"],
   ["priorities", "Priorités", "flag", "Nouvelle priorité"],
   ["deliveries", "Livraisons", "box", "Nouvelle livraison"],
+  ["milestones", "Jalons des évolutions", "signpost", "Nouveau jalon"],
   ["sourceKinds", "Catégories de sources", "source", "Nouvelle catégorie"],
 ];
 export function settingsView() {

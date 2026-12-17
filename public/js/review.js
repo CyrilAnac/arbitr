@@ -2,7 +2,7 @@
 import { categories, decided } from "/shared/model.js";
 import { onAct, onAction } from "./actions.js";
 import { agentButton, aiReviewInfo, aiState, checkState, codeCheckInfo, fixInfo } from "./agents.js";
-import { $, badge, cardState, chips, count, ficheRef, h, hero, icon, isReflection, parties, propsEditor, refTag, rich, statuses, tagsOf } from "./base.js";
+import { $, badge, cardState, chips, count, ficheRef, h, hero, icon, isEvolution, isReflection, parties, propsEditor, refTag, rich, statuses, tagsOf } from "./base.js";
 import { commentThread, entryComments } from "./comments.js";
 import { api, drafts, isNew, load, main, newBadge, openDeck, sourceName, toast } from "./core.js";
 import { closeModal, modal } from "./dialog.js";
@@ -405,18 +405,27 @@ function detail(original, n, total) {
     (pending ? reviewFoot(x) : "")
   );
 }
+// Espace d'une carte ou d'une fiche : en réflexion, évolution (hors du
+// périmètre facturé) ou wiki.
+const spaceOf = (x) => (isReflection(x) ? "reflection" : isEvolution(x) ? "evolution" : "wiki");
+const entering = {
+  reflection: ["idea", " retourne en réflexion."],
+  evolution: ["evolution", " rejoint les évolutions, hors du périmètre facturé."],
+  wiki: ["book", " entre dans le wiki."],
+};
 // Sorties d'une carte : la carte en réflexion rejoint les fiches en réflexion,
-// la carte décidée ou implémentée le wiki. Une mise à jour qui change d'espace
-// le dit.
+// l'évolution les évolutions, la carte décidée ou implémentée et incluse le
+// wiki. Une mise à jour qui change d'espace le dit.
 export function reviewFoot(x) {
-  const reflecting = isReflection(x),
+  const space = spaceOf(x),
+    reflecting = space === "reflection",
     target = x.target && data.entries.find((e) => e.entry_id === x.target && e.published);
   const move =
-    target && isReflection(target) !== reflecting
+    target && spaceOf(target) !== space
       ? '<p class="exit-note">' +
-        icon(reflecting ? "idea" : "book", "mini") +
+        icon(entering[space][0], "mini") +
         h(ficheRef(target) || target.title) +
-        (reflecting ? " quitte le wiki : retour en réflexion." : " est décidée : elle entre dans le wiki.") +
+        entering[space][1] +
         "</p>"
       : "";
   return (
@@ -429,7 +438,9 @@ export function reviewFoot(x) {
     "Enregistrer</button>" +
     (reflecting
       ? '<button class="primary push" data-review="wiki" aria-keyshortcuts="W">' + icon("idea") + "En réflexion</button>"
-      : // Un ticket part d'une fiche « Décidé ».
+      : space === "evolution"
+        ? '<button class="primary push" data-review="wiki" aria-keyshortcuts="W">' + icon("evolution") + "Évolution</button>"
+      : // Un ticket part d'une fiche « Décidé » incluse au périmètre.
         (x.maturity === decided
           ? '<button class="outline push" data-review="ticket" aria-keyshortcuts="T">' + icon("link") + "Wiki + ticket</button>"
           : "") +
@@ -467,7 +478,11 @@ async function reviewCard(kind) {
   play();
   toast(
     {
-      wiki: isReflection(x) ? "Carte rangée en réflexion." : "Carte publiée dans le wiki.",
+      wiki: isReflection(x)
+        ? "Carte rangée en réflexion."
+        : isEvolution(x)
+          ? "Carte rangée dans les évolutions."
+          : "Carte publiée dans le wiki.",
       ticket: "Carte publiée dans le wiki ; création du ticket demandée.",
       pending: "Brouillon enregistré.",
       rejected: "Carte écartée.",
@@ -505,10 +520,10 @@ const bulkKinds = {
     agent: true,
     takes: (p) =>
       !p.archived_at &&
-      (p.status === "pending" || (p.status === "approved" && p.maturity !== "Réflexion")) &&
+      (p.status === "pending" || (p.status === "approved" && p.maturity !== "Réflexion" && p.scope !== "Évolution")) &&
       toRedo(checkState(p), p.code_rev),
     done: ["vérification du code demandée", "vérifications du code demandées"],
-    left: "vérification à jour, en cours ou fiche en réflexion",
+    left: "vérification à jour, en cours, fiche en réflexion ou évolution",
     confirm: "Vérifier",
   },
   ai: {
@@ -576,12 +591,15 @@ function bulkModal(kind) {
   const cards = bulkCards(kind).map(current);
   const left = deckItems().items.length - cards.length;
   const reflecting = cards.filter(isReflection).length,
+    evolving = cards.filter(isEvolution).length,
     updates = cards.filter((x) => x.target).length;
   const lines =
     kind === "wiki"
       ? [
-          reflecting < cards.length && count(cards.length - reflecting, "carte publiée dans le wiki", "cartes publiées dans le wiki"),
+          reflecting + evolving < cards.length &&
+            count(cards.length - reflecting - evolving, "carte publiée dans le wiki", "cartes publiées dans le wiki"),
           reflecting && count(reflecting, "carte rangée en réflexion", "cartes rangées en réflexion"),
+          evolving && count(evolving, "carte rangée dans les évolutions", "cartes rangées dans les évolutions"),
           updates && count(updates, "mise à jour de fiche", "mises à jour de fiches"),
         ]
       : kind === "rejected"

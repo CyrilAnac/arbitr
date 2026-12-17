@@ -66,8 +66,12 @@ export function testEnv(t) {
     for (const [i, status] of statuses.entries()) {
       if (status === "pending") continue;
       const card = cards.find((c) => c.title === "Carte " + i);
-      // Fiche validée : décidée, donc dans le wiki en vigueur.
-      await call("/api/review", { ...card, outcome: status === "approved" ? "wiki" : status, ...(status === "approved" ? { maturity: "Décidé" } : {}) });
+      // Fiche validée : décidée et incluse au périmètre, donc dans le wiki en vigueur.
+      await call("/api/review", {
+        ...card,
+        outcome: status === "approved" ? "wiki" : status,
+        ...(status === "approved" ? { maturity: "Décidé", scope: "Inclus" } : {}),
+      });
     }
     return state();
   }

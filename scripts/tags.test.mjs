@@ -78,7 +78,7 @@ test("tags : normalisés, pour tous les types, suggérés aux agents, filtrés d
   assert.deepEqual([entry.entry_rev, JSON.parse(entry.tags)], [3, ["relances"]]);
 
   // Fiche créée dans le wiki, avec des tags.
-  await call("/api/wiki/create", { title: "Stripe", body: "Paiement via Stripe.", category: "Décision projet", maturity: "Décidé", tags: ["paiement"] });
+  await call("/api/wiki/create", { title: "Stripe", body: "Paiement via Stripe.", category: "Décision projet", maturity: "Décidé", scope: "Inclus", tags: ["paiement"] });
   assert.deepEqual(JSON.parse((await state()).entries.find((e) => e.title === "Stripe").tags), ["paiement"]);
 });
 
@@ -111,7 +111,7 @@ test("tags retouchés dans le dépôt : soumis à l'arbitrage, puis écrits", as
   const dir = join(root, "docs/arbitr");
   await p.tool("submit_proposals", { source: { title: "Atelier", transcript }, points: [points[1]] });
   const card = (await state()).proposals[0];
-  await p.call("/api/review", { ...card, maturity: "Décidé", outcome: "wiki" });
+  await p.call("/api/review", { ...card, maturity: "Décidé", scope: "Inclus", outcome: "wiki" });
   await sync();
   const file = join(dir, readdirSync(dir).find((f) => f.endsWith(".md") && f !== "README.md"));
   assert.match(readFileSync(file, "utf8"), /^tags: \["relances"\]$/m);

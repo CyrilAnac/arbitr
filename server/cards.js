@@ -1,5 +1,5 @@
 // Cartes : dépôt d'une source avec ses cartes, arbitrage.
-import { categories, citedRefs, citesOwnRef, maturities, scopes, undecided, wikiRef } from "../shared/model.js";
+import { categories, citedRefs, citesOwnRef, maturities, scopes, undecided, unspecified, wikiRef } from "../shared/model.js";
 import { commentText } from "./comments.js";
 import { first, id, now, option, Problem, requireThat, sql, str } from "./core.js";
 import { numberEntries, revision } from "./fiches.js";
@@ -246,10 +246,10 @@ export async function ingest(db, b, env = {}, { empty = false } = {}) {
     }
   }
   // Limit each binding while keeping the entire import in one atomic DB batch.
-  const insertPoints = `INSERT INTO proposals(id,source,title,body,category,quote,delivery,scope,
+  const insertPoints = `INSERT INTO proposals(id,source,title,body,category,quote,delivery,scope,milestone,
     maturity,priority,stakeholders,tags,target,base_rev,created)
     SELECT value->>'$.id',?,value->>'$.title',value->>'$.body',value->>'$.category',
-    value->>'$.quote',value->>'$.delivery',value->>'$.scope',value->>'$.maturity',value->>'$.priority',
+    value->>'$.quote',value->>'$.delivery',value->>'$.scope',value->>'$.milestone',value->>'$.maturity',value->>'$.priority',
     value->>'$.stakeholders',value->>'$.tags',value->>'$.target',value->>'$.base_rev',?
     FROM json_each(?) ORDER BY CAST(key AS INTEGER)`;
   let group = [],
@@ -339,13 +339,14 @@ export async function review(db, b, env = {}) {
     );
     requireThat(!target?.archived_at, "Fiche archivée : la restaurer avant d'appliquer une mise à jour.", 409);
   }
-  if (withTicket) await ticketAllowed(db, props.maturity, item.target, env);
+  if (withTicket) await ticketAllowed(db, props, item.target, env);
   const args = [
     str(b.title, "titre", 250),
     str(b.body, "contenu"),
     cardType(b.category),
     props.delivery,
     props.scope,
+    props.milestone,
     props.maturity,
     props.priority,
     props.stakeholders,
@@ -365,7 +366,7 @@ export async function review(db, b, env = {}) {
   const batch = [
     sql(
       db,
-      "UPDATE proposals SET title=?,body=?,category=?,delivery=?,scope=?,maturity=?,priority=?,stakeholders=?,tags=?,decided_at=?,status=?,review_token=?,rev=rev+1 WHERE id=? AND rev=? AND status='pending'" +
+      "UPDATE proposals SET title=?,body=?,category=?,delivery=?,scope=?,milestone=?,maturity=?,priority=?,stakeholders=?,tags=?,decided_at=?,status=?,review_token=?,rev=rev+1 WHERE id=? AND rev=? AND status='pending'" +
         guard,
       ...args,
     ),
@@ -603,11 +604,16 @@ export const tools = [
               scope: {
                 type: "string",
                 enum: scopes,
-                description: "Fonctionnalité et Règle métier seulement. Périmètre du devis ; « À préciser » sans indication explicite.",
+                description:
+                  "Fonctionnalité et Règle métier seulement. « Inclus » si le devis ou le contrat l'inclut explicitement ; sinon « Évolution » (demande d'évolution de la plateforme, pas encore facturée : hors wiki).",
               },
               delivery: {
                 type: "string",
                 description: "Livraison prévue, seulement avec scope « Inclus » ; « À définir » sans indication explicite.",
+              },
+              milestone: {
+                type: "string",
+                description: "Jalon de l'évolution, seulement avec scope « Évolution » ; « À préciser » sans indication explicite.",
               },
               priority: {
                 type: "string",
@@ -658,6 +664,7 @@ export const tools = [
       const set = settings(env);
       const point = schema.properties.points.items.properties;
       point.delivery.enum = [undecided, ...set.deliveries];
+      point.milestone.enum = [unspecified, ...set.milestones];
       point.priority.enum = ["", ...set.priorities];
       if (set.stakeholders.length) point.stakeholders.items.enum = set.stakeholders;
       else point.stakeholders.description += " Aucune n'est paramétrée : ne pas renseigner.";

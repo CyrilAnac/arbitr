@@ -139,7 +139,7 @@ function ticketText(x) {
       x.maturity,
       x.priority,
       parties(x).join(", "),
-      x.scope && x.scope + (x.scope === "Inclus" ? " · " + x.delivery : ""),
+      x.scope && x.scope + (x.scope === "Inclus" ? " · " + x.delivery : x.scope === "Évolution" ? " · " + x.milestone : ""),
     ]
       .filter(Boolean)
       .join(" · "),

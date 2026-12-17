@@ -1,7 +1,7 @@
 // Wiki et fiches en réflexion : tableau, filtres, tri, nouvelle fiche.
-import { allProps, decided, maturities, reflection, scopes, typeProps, undecided } from "/shared/model.js";
+import { allProps, decided, evolution, included, maturities, reflection, typeProps, undecided, unspecified } from "/shared/model.js";
 import { onAct, onAction } from "./actions.js";
-import { $, badge, cats, count, ficheRef, h, hasTicket, hero, icon, isReflection, knownTags, maturityClass, opts, parties, plain, priorityRank, propsEditor, questionRef, readProps, tagsOf, ticketChip } from "./base.js";
+import { $, badge, cats, count, ficheRef, h, hasTicket, hero, icon, isEvolution, isReflection, knownTags, maturityClass, opts, parties, plain, priorityRank, propsEditor, questionRef, readProps, tagsOf, ticketChip } from "./base.js";
 import { api, go, load, main, toast } from "./core.js";
 import { closeModal, modal } from "./dialog.js";
 import { ficheQuestions } from "./questions.js";
@@ -10,8 +10,9 @@ import { editForm, entryModal, revised } from "./sheet.js";
 import { data, search, setBusy, setSearch, setWikiType, sheetEntry, view, wikiType } from "./state.js";
 
 // Wiki : un accueil par type, puis un tableau (des centaines de fiches), la
-// fiche s'ouvrant dans un panneau latéral. Les fiches décidées, de la version
-// en cours et incluses passent en tête ; des filtres rapides les isolent.
+// fiche s'ouvrant dans un panneau latéral. Les fiches décidées et de la version
+// en cours passent en tête ; des filtres rapides les isolent. Le wiki ne
+// contient que ce qui est inclus au périmètre (les évolutions ont leur page).
 const wikiTypes = Object.fromEntries(Object.entries(cats).map(([name, key]) => [key, name]));
 const wikiPlural = {
   Fonctionnalité: "Fonctionnalités",
@@ -21,24 +22,23 @@ const wikiPlural = {
 };
 // Filtres rapides et tri, gardés d'une visite à l'autre sur cette machine.
 const wikiPrefs = JSON.parse(localStorage.getItem("arbitr.wiki") || "{}");
-export let wikiQuick = { decided: false, current: false, included: false, ...wikiPrefs.quick },
+export let wikiQuick = { decided: false, current: false, ...wikiPrefs.quick },
   wikiFilter = { maturity: "", priority: "", party: "", delivery: "", tag: "" },
   wikiSort = { key: "", dir: 1 },
   wikiShown = [];
 const saveWikiPrefs = () => localStorage.setItem("arbitr.wiki", JSON.stringify({ quick: wikiQuick }));
 const maturityRank = (m) => ({ Décidé: 0, Implémenté: 1, Réflexion: 2 })[m] ?? 3;
 const deliveryRank = (x) => {
-  if (x.scope !== "Inclus" || !x.delivery || x.delivery === undecided) return 999;
+  if (x.scope !== included || !x.delivery || x.delivery === undecided) return 999;
   const i = data.settings.deliveries.indexOf(x.delivery);
   return i < 0 ? 998 : i;
 };
-// Pertinence : décidé, version en cours, inclus, puis priorité et identifiant.
+// Pertinence : décidé, version en cours, puis priorité et identifiant.
 function relevance(a, b) {
   const cur = data.settings.currentDelivery;
   const key = (x) => [
     maturityRank(x.maturity),
-    cur && x.scope === "Inclus" && x.delivery === cur ? 0 : 1,
-    x.scope === "Inclus" ? 0 : 1,
+    cur && x.scope === included && x.delivery === cur ? 0 : 1,
     priorityRank(x.priority),
     x.ref || 1e9,
   ];
@@ -54,7 +54,6 @@ const wikiSorters = {
   title: byTitle,
   maturity: (a, b) => maturityRank(a.maturity) - maturityRank(b.maturity),
   priority: (a, b) => priorityRank(a.priority) - priorityRank(b.priority),
-  scope: (a, b) => scopes.indexOf(a.scope) - scopes.indexOf(b.scope),
   delivery: (a, b) => deliveryRank(a) - deliveryRank(b),
   archived_at: (a, b) => b.archived_at.localeCompare(a.archived_at),
 };
@@ -69,8 +68,7 @@ function wikiColumns(type, space) {
     space === "wiki" && props.includes("maturity") && ["maturity", "Maturité"],
     space === "reflection" && ["questions", "Questions"],
     props.includes("priority") && ["priority", "Priorité"],
-    props.includes("scope") && ["scope", "Périmètre"],
-    props.includes("delivery") && ["delivery", "Livraison"],
+    space === "wiki" && props.includes("delivery") && ["delivery", "Livraison"],
     props.includes("stakeholders") && ["stakeholders", "Parties prenantes"],
     ["tags", "Tags"],
     type === "archived" && ["archived_at", "Archivée le"],
@@ -98,9 +96,8 @@ function wikiCell(x, key) {
     return x.priority
       ? '<span class="chip priority' + (priorityRank(x.priority) === 0 ? " top" : "") + '">' + h(x.priority) + "</span>"
       : dash;
-  if (key === "scope") return x.scope ? h(x.scope) : dash;
   if (key === "delivery") {
-    if (x.scope !== "Inclus") return dash;
+    if (x.scope !== included) return dash;
     const cur = x.delivery === data.settings.currentDelivery;
     return '<span class="' + (cur ? "current-delivery" : "") + '">' + h(x.delivery) + "</span>";
   }
@@ -122,12 +119,15 @@ function wikiCell(x, key) {
   return "";
 }
 // Deux espaces, même présentation : le wiki (fiches décidées ou implémentées,
-// glossaire) et les fiches en réflexion, rangées à part, sans page d'accueil.
+// incluses au périmètre, glossaire) et les fiches en réflexion, rangées à
+// part, sans page d'accueil. Les évolutions ont leur page (board.js).
 export function wikiView() {
   const space = view === "reflection" ? "reflection" : "wiki";
   const spaceCats = Object.entries(cats).filter(([n]) => space === "wiki" || typeProps[n].includes("maturity"));
   if (wikiType && !spaceCats.some(([, k]) => k === wikiType) && wikiType !== "all" && wikiType !== "archived") setWikiType("");
-  const published = data.entries.filter((x) => x.published && isReflection(x) === (space === "reflection"));
+  const published = data.entries.filter(
+    (x) => x.published && (space === "reflection" ? isReflection(x) : !isReflection(x) && !isEvolution(x)),
+  );
   const live = published.filter((x) => !x.archived_at),
     archived = published.filter((x) => x.archived_at);
   if (wikiType === "archived" && !archived.length) setWikiType("");
@@ -168,8 +168,7 @@ export function wikiView() {
           const stats = [
             props.includes("maturity") && [list.filter((x) => x.maturity === decided).length, "décidée", "décidées"],
             props.includes("delivery") &&
-              cur && [list.filter((x) => x.scope === "Inclus" && x.delivery === cur).length, "en " + cur, "en " + cur],
-            props.includes("scope") && [list.filter((x) => x.scope === "Inclus").length, "incluse", "incluses"],
+              cur && [list.filter((x) => x.scope === included && x.delivery === cur).length, "en " + cur, "en " + cur],
           ].filter(Boolean);
           return (
             '<button class="type-card ' +
@@ -214,8 +213,7 @@ export function wikiView() {
   const q = search.toLocaleLowerCase("fr");
   const quick = [
     space === "wiki" && props.includes("maturity") && ["decided", decided, (x) => x.maturity === decided],
-    props.includes("delivery") && cur && ["current", "Version en cours · " + cur, (x) => x.scope === "Inclus" && x.delivery === cur],
-    props.includes("scope") && ["included", "Inclus", (x) => x.scope === "Inclus"],
+    space === "wiki" && props.includes("delivery") && cur && ["current", "Version en cours · " + cur, (x) => x.scope === included && x.delivery === cur],
   ].filter(Boolean);
   const rows = base
     .filter(
@@ -224,7 +222,7 @@ export function wikiView() {
         (!wikiFilter.maturity || x.maturity === wikiFilter.maturity) &&
         (!wikiFilter.priority || x.priority === wikiFilter.priority) &&
         (!wikiFilter.party || parties(x).includes(wikiFilter.party)) &&
-        (!wikiFilter.delivery || (x.scope === "Inclus" && x.delivery === wikiFilter.delivery)) &&
+        (!wikiFilter.delivery || (x.scope === included && x.delivery === wikiFilter.delivery)) &&
         (!wikiFilter.tag || tagsOf(x).includes(wikiFilter.tag)) &&
         (!q ||
           (ficheRef(x) + " " + x.title + " " + x.body + " " + x.category + " " + parties(x).join(" ") + " " + tagsOf(x).join(" "))
@@ -273,7 +271,7 @@ export function wikiView() {
       .join("") +
     (space === "wiki" && props.includes("maturity") ? select("maturity", "Maturité", maturities.filter((m) => m !== reflection)) : "") +
     (props.includes("priority") ? select("priority", "Priorité", values("priority", data.settings.priorities)) : "") +
-    (props.includes("delivery") ? select("delivery", "Livraison", values("delivery", data.settings.deliveries)) : "") +
+    (space === "wiki" && props.includes("delivery") ? select("delivery", "Livraison", values("delivery", data.settings.deliveries)) : "") +
     (props.includes("stakeholders")
       ? select("party", "Partie prenante", [...new Set([...data.settings.stakeholders, ...base.flatMap(parties)])])
       : "") +
@@ -320,14 +318,24 @@ export function wikiView() {
 }
 // Fiche créée directement : source existante (extrait facultatif) ou arbitrage
 // du jour. draft : fiche préremplie (onglet de recherche, rédaction par l'IA).
-export function newFicheModal(maturity = decided, draft = null) {
+// scope : inclus depuis le wiki, évolution depuis la page Évolutions.
+export function newFicheModal(maturity = decided, draft = null, scope = included) {
   const category = draft?.category || "Fonctionnalité";
   const day = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric" }).format(new Date());
   const fresh = "Arbitrage" + (data.me ? " " + data.me : "") + " – " + day;
   modal(
     "Nouvelle fiche",
     editForm({ title: draft?.title ?? "", body: draft?.body ?? "", category }) +
-      propsEditor({ category, maturity, scope: scopes[0], delivery: undecided, priority: "", stakeholders: [], tags: draft?.tags ?? [] }) +
+      propsEditor({
+        category,
+        maturity,
+        scope,
+        delivery: undecided,
+        milestone: unspecified,
+        priority: "",
+        stakeholders: [],
+        tags: draft?.tags ?? [],
+      }) +
       '<label class="field"><span>Source</span><select id="fiche-source"><option value="">Nouvelle source : ' +
       h(fresh) +
       "</option>" +
@@ -366,14 +374,15 @@ onAction({
 });
 onAct({
   "wiki-reset": async () => {
-    wikiQuick = { decided: false, current: false, included: false };
+    wikiQuick = { decided: false, current: false };
     wikiFilter = { maturity: "", priority: "", party: "", delivery: "", tag: "" };
     setSearch("");
     saveWikiPrefs();
     main();
   },
   "new-fiche": async () => {
-    newFicheModal(view === "reflection" ? reflection : decided);
+    if (view === "evolutions") newFicheModal(decided, null, evolution);
+    else newFicheModal(view === "reflection" ? reflection : decided);
   },
   "create-fiche": async () => {
     setBusy(true);
@@ -389,6 +398,12 @@ onAct({
     closeModal();
     entryModal(r.entry);
     const made = data.entries.find((e) => e.entry_id === r.entry);
-    toast(made && isReflection(made) ? "Fiche créée en réflexion." : "Fiche publiée dans le wiki.");
+    toast(
+      made && isReflection(made)
+        ? "Fiche créée en réflexion."
+        : made && isEvolution(made)
+          ? "Fiche rangée dans les évolutions."
+          : "Fiche publiée dans le wiki.",
+    );
   },
 });

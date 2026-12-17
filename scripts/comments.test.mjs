@@ -17,7 +17,7 @@ test("commentaires : fil d'une carte puis de sa fiche, par un humain ou un agent
   await call("/api/comments", { proposal: card.id, body: " " }, 400);
   await tool("add_comment", { card: other.id, text: "Doublon probable avec l'autre carte." });
   card = (await state()).proposals.find((x) => x.id === card.id);
-  await call("/api/review", { ...card, outcome: "wiki", maturity: "Décidé", add_comment: "Validé en atelier." });
+  await call("/api/review", { ...card, outcome: "wiki", maturity: "Décidé", scope: "Inclus", add_comment: "Validé en atelier." });
   await call("/api/comments", { proposal: card.id, body: "Trop tard." }, 409);
   const s = await state();
   const entry = s.entries.find((e) => e.id === card.id);
@@ -97,7 +97,7 @@ test("commentaires dans le dépôt : publiés dans la fiche, fusionnés entre po
     points: [{ title: "Clôture", body: "Seul le responsable clôture.", category: "Règle métier", quote: "Seul le responsable clôture." }],
   });
   const [card] = (await a.state()).proposals;
-  await a.post("/api/review", { ...card, outcome: "wiki", maturity: "Décidé", add_comment: "Validé.\n\nVoir le devis." });
+  await a.post("/api/review", { ...card, outcome: "wiki", maturity: "Décidé", scope: "Inclus", add_comment: "Validé.\n\nVoir le devis." });
   await a.sync();
   let file = a.read("cloture.md");
   assert.match(

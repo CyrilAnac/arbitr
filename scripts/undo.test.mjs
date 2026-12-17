@@ -26,7 +26,7 @@ test("décision annulée : carte écartée, nouvelle fiche, mise à jour ; la ca
   // Nouvelle fiche, avec un commentaire écrit en tranchant : retirée du wiki,
   // le fil revient à la carte.
   await call("/api/comments", { proposal: card(2).id, body: "À voir." });
-  await call("/api/review", { ...card(2), outcome: "wiki", maturity: "Décidé", body: "Décidée.", add_comment: "Validée." });
+  await call("/api/review", { ...card(2), outcome: "wiki", maturity: "Décidé", scope: "Inclus", body: "Décidée.", add_comment: "Validée." });
   now = await state();
   const fiche = now.entries.find((e) => e.id === card(2).id);
   assert.ok(fiche.ref);
@@ -62,7 +62,7 @@ test("décision annulée : carte écartée, nouvelle fiche, mise à jour ; la ca
     points: [{ title: "Carte 0", body: "Revue.", category: "Règle métier", quote: "Point 0 revu", target: entry.entry_id, base_rev: entry.entry_rev }],
   });
   const update = (await state()).proposals.find((c) => c.target);
-  await call("/api/review", { ...update, outcome: "wiki", maturity: "Décidé", add_comment: "Mise à jour validée." });
+  await call("/api/review", { ...update, outcome: "wiki", maturity: "Décidé", scope: "Inclus", add_comment: "Mise à jour validée." });
   await undo(update, 200);
   now = await state();
   const restored = now.entries.find((e) => e.entry_id === entry.entry_id);
@@ -96,7 +96,7 @@ test("décision annulée : ticket retenu pendant le délai d'annulation, puis pl
   await seed(["pending", "pending"]);
   await call("/api/tickets/destination", { tool: "GitHub Issues", target: "acme/app" });
   const [a, b] = (await state()).proposals;
-  await call("/api/review", { ...a, outcome: "ticket", maturity: "Décidé" });
+  await call("/api/review", { ...a, outcome: "ticket", maturity: "Décidé", scope: "Inclus" });
   const ticket = (await state()).tickets[0];
   // Ni le runner ni un agent ne le prennent avant le délai.
   assert.equal((await runner("claim_next_job", { operation_id: "op1" })).job, null);
@@ -108,7 +108,7 @@ test("décision annulée : ticket retenu pendant le délai d'annulation, puis pl
   assert.equal(now.proposals.find((p) => p.id === a.id).status, "pending");
 
   // Délai écoulé, ticket réservé : la décision reste.
-  await call("/api/review", { ...b, outcome: "ticket", maturity: "Décidé" });
+  await call("/api/review", { ...b, outcome: "ticket", maturity: "Décidé", scope: "Inclus" });
   elapse();
   const claimed = await runner("claim_next_job", { operation_id: "op2" });
   assert.equal(claimed.kind, "ticket");
@@ -140,8 +140,8 @@ test("décision annulée : fichier de la fiche effacé, puis la fiche ; mise à 
   });
   const first = await state();
   const [cloture, reouverture] = ["Clôture", "Réouverture"].map((title) => first.proposals.find((c) => c.title === title));
-  await post("/api/review", { ...cloture, outcome: "wiki", maturity: "Décidé", add_comment: "Validé." });
-  await post("/api/review", { ...reouverture, outcome: "wiki", maturity: "Décidé" });
+  await post("/api/review", { ...cloture, outcome: "wiki", maturity: "Décidé", scope: "Inclus", add_comment: "Validé." });
+  await post("/api/review", { ...reouverture, outcome: "wiki", maturity: "Décidé", scope: "Inclus" });
   await sync();
   assert.ok(existsSync(join(dir, "cloture.md")));
   const ref = (await state()).entries.find((e) => e.title === "Clôture").ref;
@@ -171,7 +171,7 @@ test("décision annulée : fichier de la fiche effacé, puis la fiche ; mise à 
     ],
   });
   const update = (await state()).proposals.find((c) => c.target === fiche.entry_id && c.status === "pending");
-  await post("/api/review", { ...update, outcome: "wiki", maturity: "Décidé", add_comment: "Trente jours." });
+  await post("/api/review", { ...update, outcome: "wiki", maturity: "Décidé", scope: "Inclus", add_comment: "Trente jours." });
   await sync();
   assert.match(readFileSync(join(dir, "reouverture.md"), "utf8"), /Sous 30 jours\.[\s\S]*Trente jours\./);
   await post("/api/review/undo", { id: update.id });

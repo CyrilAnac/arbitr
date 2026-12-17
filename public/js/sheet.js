@@ -1,8 +1,8 @@
 // Panneau d'une fiche : modification, historique, décision, archivage.
-import { decided } from "/shared/model.js";
+import { decided, evolution, included, scopes, takes } from "/shared/model.js";
 import { onAct, onAction } from "./actions.js";
 import { aiReviewInfo, codeCheckInfo, fixInfo } from "./agents.js";
-import { $, badge, cats, chips, ficheRef, h, icon, isReflection, linked, propsEditor, questionRef, readProps, refTag, rich, select, tagEditor, tagsOf } from "./base.js";
+import { $, badge, cats, chips, ficheRef, h, icon, isEvolution, isReflection, linked, propsEditor, questionRef, readProps, refTag, rich, segmented, select, tagEditor, tagsOf } from "./base.js";
 import { commentDrafts, commentThread, entryComments } from "./comments.js";
 import { api, load, openDeck, toast } from "./core.js";
 import { closeModal, modal, warn } from "./dialog.js";
@@ -336,6 +336,8 @@ function entryView(x) {
   const id = x.entry_id;
   const archived = !!x.archived_at,
     reflecting = isReflection(x),
+    // Évolution : hors du périmètre facturé, rien à implémenter (comme la réflexion).
+    evolving = isEvolution(x),
     asked = ficheQuestions(x);
   return (
     '<div class="sheet-head"><h2>' +
@@ -378,16 +380,19 @@ function entryView(x) {
           : '<button class="outline" data-question-for="' + h(id) + '">' + icon("plus") + "Nouvelle question</button>") +
         "</div>"
       : "") +
-    codeCheckInfo(x, { readOnly: archived || reflecting }) +
+    codeCheckInfo(x, { readOnly: archived || reflecting || evolving }) +
     // Commentaire IA : celui de la carte, gardé avec la fiche ; pas de nouvelle demande depuis la fiche.
     (x.ai_review || x.review_job ? aiReviewInfo(x, { readOnly: archived }) : "") +
     (archived ? "" : fixInfo(x)) +
     commentThread(entryComments(id), { entry: id }, { draft: commentDrafts.get(id) || "" }) +
     historyZone(id) +
-    ((archived || reflecting) && !x.external_ticket ? "" : ficheTicket(x)) +
+    ((archived || reflecting || evolving) && !x.external_ticket ? "" : ficheTicket(x)) +
     '<div class="actions">' +
     (reflecting && !archived
       ? '<button class="primary" data-decide="' + h(id) + '">' + icon("check") + "Décider</button>"
+      : "") +
+    (evolving && !archived
+      ? '<button class="primary" data-include="' + h(id) + '">' + icon("book") + "Inclure au périmètre</button>"
       : "") +
     (archived
       ? '<button class="outline" data-restore="' +
@@ -445,11 +450,19 @@ function questionDrops(x) {
   );
 }
 const chosenDrops = () => [...document.querySelectorAll('#dialog input[name="drop-question"]:checked')].map((i) => i.value);
+// Décider une fiche : son périmètre (masqué en réflexion) se choisit alors.
 function decideModal(id) {
   const x = data.entries.find((r) => r.entry_id === id);
   modal(
     "Décider " + (ficheRef(x) ? h(ficheRef(x)) + " · " : "") + h(x.title),
-    questionDrops(x) +
+    (takes(x, "scope")
+      ? '<form class="props decide-scope"><div class="prop"><span class="prop-label">' +
+        icon("target", "mini") +
+        "Périmètre</span>" +
+        segmented("scope", scopes, x.scope || evolution) +
+        "</div></form>"
+      : "") +
+      questionDrops(x) +
       '<div class="actions"><button class="primary" data-decide-confirm="' +
       h(id) +
       '">' +
@@ -457,13 +470,22 @@ function decideModal(id) {
       "Décider</button></div>",
   );
 }
-async function decide(id, drops = []) {
+async function decide(id, drops = [], scope) {
   const x = data.entries.find((e) => e.entry_id === id);
-  await api("/api/wiki/update", { entry: x.entry_id, base_rev: x.entry_rev, changes: { maturity: decided }, drop_questions: drops });
+  await api("/api/wiki/update", {
+    entry: x.entry_id,
+    base_rev: x.entry_rev,
+    changes: { maturity: decided, ...(scope ? { scope } : {}) },
+    drop_questions: drops,
+  });
   if ($("#dialog").open) closeModal();
   await load();
   entryModal(x.entry_id);
-  toast((ficheRef(x) || "La fiche") + " est décidée : elle entre dans le wiki.");
+  const now = data.entries.find((e) => e.entry_id === id);
+  toast(
+    (ficheRef(x) || "La fiche") +
+      (now && isEvolution(now) ? " est décidée : elle rejoint les évolutions." : " est décidée : elle entre dans le wiki."),
+  );
 }
 function archiveModal(id) {
   const x = data.entries.find((r) => r.entry_id === id);
@@ -584,14 +606,23 @@ onAction({
     toast((ficheRef(x) || "Fiche") + " supprimée.");
   },
   decide: async (d) => {
-    // Questions ouvertes : on choisit d'abord celles qui sont classées sans suite.
-    if (ficheQuestions(data.entries.find((e) => e.entry_id === d.decide)).length) return decideModal(d.decide);
+    // Périmètre à choisir ou questions ouvertes (classées sans suite) : on les règle d'abord.
+    const x = data.entries.find((e) => e.entry_id === d.decide);
+    if (takes(x, "scope") || ficheQuestions(x).length) return decideModal(d.decide);
     setBusy(true);
     await decide(d.decide);
   },
   decideConfirm: async (d) => {
     setBusy(true);
-    await decide(d.decideConfirm, chosenDrops());
+    await decide(d.decideConfirm, chosenDrops(), $('#dialog [name="scope"]:checked')?.value);
+  },
+  // Évolution incluse au périmètre : elle entre dans le wiki.
+  include: async (d) => {
+    const x = data.entries.find((e) => e.entry_id === d.include);
+    setBusy(true);
+    await api("/api/wiki/update", { entry: x.entry_id, base_rev: x.entry_rev, changes: { scope: included } });
+    await load();
+    toast((ficheRef(x) || "La fiche") + " est incluse au périmètre : elle entre dans le wiki.");
   },
 });
 onAct({

@@ -1,5 +1,5 @@
 // Type et propriétés d'une carte, tags.
-import { allProps, categories, maturities, maxTags, normalTag, scopes, typeProps, undecided } from "../shared/model.js";
+import { allProps, categories, evolution, included, maturities, maxTags, normalTag, scopes, typeProps, undecided, unspecified } from "../shared/model.js";
 import { option, Problem, requireThat } from "./core.js";
 import { settings } from "./settings.js";
 
@@ -40,18 +40,28 @@ export function properties(x, env, current = {}) {
   const set = settings(env);
   const applies = typeProps[x.category ?? current.category] ?? allProps;
   const keep = (list, value) =>
-    value && value !== undecided && !list.includes(value) ? [...list, value] : list;
+    value && value !== undecided && value !== unspecified && !list.includes(value) ? [...list, value] : list;
   // Valeur vide : celle de la carte, sinon la valeur par défaut (type changé).
   const pick = (k, fallback) => x[k] || current[k] || fallback;
-  const scope = applies.includes("scope") ? option(pick("scope", scopes[0]), scopes, "périmètre") : "";
+  // Périmètre : évolution sans indication. Livraison d'une carte incluse,
+  // jalon d'une évolution ; l'autre reprend sa valeur par défaut.
+  const scope = applies.includes("scope") ? option(pick("scope", evolution), scopes, "périmètre") : "";
   const delivery =
-    scope === "Inclus"
+    scope === included
       ? option(
-          x.delivery ?? (current.scope === "Inclus" ? current.delivery : undecided) ?? undecided,
+          x.delivery ?? (current.scope === included ? current.delivery : undecided) ?? undecided,
           [undecided, ...keep(set.deliveries, current.delivery)],
           "livraison",
         )
       : undecided;
+  const milestone =
+    scope === evolution
+      ? option(
+          x.milestone ?? (current.scope === evolution ? current.milestone : unspecified) ?? unspecified,
+          [unspecified, ...keep(set.milestones, current.milestone)],
+          "jalon",
+        )
+      : unspecified;
   const before = current.stakeholders ? JSON.parse(current.stakeholders) : [];
   let parties = x.stakeholders ?? before;
   // La carte telle que l'état la renvoie : liste encodée en JSON.
@@ -85,6 +95,7 @@ export function properties(x, env, current = {}) {
       : "[]",
     scope,
     delivery,
+    milestone,
     tags: JSON.stringify(check(() => tagList(x.tags ?? current.tags)) ?? []),
   };
   requireThat(!problems.length, problems.join(" ; "));

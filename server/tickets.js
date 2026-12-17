@@ -1,5 +1,5 @@
 // Tickets : demande depuis une fiche « Décidé », export par le runner ou un agent.
-import { decided, wikiRef } from "../shared/model.js";
+import { decided, isEvolution, wikiRef } from "../shared/model.js";
 import { threadOf } from "./comments.js";
 import { first, id, now, Problem, requireThat, rows, sql, str, stringTool } from "./core.js";
 import { heldBy, jobKind, notRunning } from "./jobs.js";
@@ -16,8 +16,11 @@ const currentProposal =
 const ticketFree = (entry) =>
   `NOT EXISTS(SELECT 1 FROM entries WHERE id=${entry} AND external_ticket IS NOT NULL)
   AND NOT EXISTS(SELECT 1 FROM ticket_exports WHERE entry=${entry} AND exported_at IS NULL)`;
-export async function ticketAllowed(db, maturity, entry, env) {
-  requireThat(maturity === decided, "Un ticket se crée depuis une fiche « " + decided + " ».", 409);
+// fiche : propriétés de la fiche (maturity, scope). Une évolution n'est pas
+// facturée : pas de ticket tant qu'elle n'est pas incluse au périmètre.
+export async function ticketAllowed(db, fiche, entry, env) {
+  requireThat(fiche.maturity === decided, "Un ticket se crée depuis une fiche « " + decided + " ».", 409);
+  requireThat(!isEvolution(fiche), "Évolution : pas de ticket tant qu'elle n'est pas incluse au périmètre.", 409);
   requireDestination(env);
   if (entry)
     requireThat(
@@ -185,12 +188,12 @@ export async function confirmTicket(db, a) {
 export async function createTicket(db, b, env) {
   const entry = await first(
     db,
-    "SELECT e.id,e.proposal,p.maturity,p.archived_at FROM entries e JOIN proposals p ON p.id=e.proposal WHERE e.id=? AND e.wiki=1",
+    "SELECT e.id,e.proposal,p.maturity,p.scope,p.archived_at FROM entries e JOIN proposals p ON p.id=e.proposal WHERE e.id=? AND e.wiki=1",
     str(b.entry, "fiche", 250),
   );
   requireThat(entry, "Fiche introuvable.", 404);
   requireThat(!entry.archived_at, "Fiche archivée : pas de ticket.", 409);
-  await ticketAllowed(db, entry.maturity, entry.id, env);
+  await ticketAllowed(db, entry, entry.id, env);
   const result = await newTicket(db, entry.id, entry.proposal, now()).run();
   requireThat(result.changes === 1, "Cette fiche a déjà un ticket.", 409);
   return { entry: entry.id };
@@ -199,12 +202,13 @@ export async function createTicket(db, b, env) {
 export async function linkTicket(db, b) {
   const entry = await first(
     db,
-    "SELECT e.id,e.proposal,p.maturity,p.archived_at FROM entries e JOIN proposals p ON p.id=e.proposal WHERE e.id=? AND e.wiki=1",
+    "SELECT e.id,e.proposal,p.maturity,p.scope,p.archived_at FROM entries e JOIN proposals p ON p.id=e.proposal WHERE e.id=? AND e.wiki=1",
     str(b.entry, "fiche", 250),
   );
   requireThat(entry, "Fiche introuvable.", 404);
   requireThat(!entry.archived_at, "Fiche archivée : pas de ticket.", 409);
   requireThat(entry.maturity === decided, "Un ticket se lie à une fiche « " + decided + " ».", 409);
+  requireThat(!isEvolution(entry), "Évolution : pas de ticket tant qu'elle n'est pas incluse au périmètre.", 409);
   const tool = str(b.tool, "outil", 160),
     ref = str(b.reference, "référence du ticket", 400),
     url = ticketUrl(b.url),

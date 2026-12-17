@@ -18,7 +18,7 @@ async function project(t) {
     points: [{ title: "Validation des remboursements", body: "Un remboursement est validé avant paiement.", category: "Règle métier", quote: "Un remboursement est validé avant paiement." }],
   });
   const card = (await state()).proposals[0];
-  await call("/api/review", { ...card, outcome: "wiki", maturity: "Décidé" });
+  await call("/api/review", { ...card, outcome: "wiki", maturity: "Décidé", scope: "Inclus" });
   const q = await call("/api/questions/open", { title: "Faut-il un justificatif ?", asked_to: "Client" });
   const s = await state();
   return { ...env, doc: doc.source, talk: talk.source, entry: s.entries[0].entry_id, question: q.id };

@@ -4,10 +4,12 @@ import { first, now, option, requireThat, rows, sql, str, stringTool } from "./c
 import { heldBy, jobKind, requestEach, requestJob } from "./jobs.js";
 
 export const codeStatuses = ["Pas implémenté", "Partiellement", "Déjà fait", "Écart"];
-const checkColumns = `p.id,p.title,p.body,p.category,p.maturity,p.priority,p.stakeholders,p.tags,p.scope,p.delivery,
+const checkColumns = `p.id,p.title,p.body,p.category,p.maturity,p.priority,p.stakeholders,p.tags,p.scope,p.delivery,p.milestone,
   ${threadOf("p")} AS comments,p.quote,s.title AS source_title,s.url AS source_url`;
-// Carte vérifiable : à trancher ou validée, sauf fiche en réflexion.
-const checkable = "p.status IN ('pending','approved') AND NOT (p.status='approved' AND p.maturity='Réflexion')";
+// Carte vérifiable : à trancher ou validée, sauf fiche en réflexion ou évolution
+// (rien à implémenter).
+const checkable =
+  "p.status IN ('pending','approved') AND NOT (p.status='approved' AND (p.maturity='Réflexion' OR p.scope='Évolution'))";
 export async function pendingChecks(db) {
   return rows(
     db,
@@ -27,7 +29,7 @@ jobKind("check", async (db, target) => {
 export async function requestCheck(db, proposalId) {
   requireThat(
     await first(db, `SELECT 1 AS ok FROM proposals p WHERE p.id=? AND p.archived_at IS NULL AND ${checkable}`, proposalId),
-    "Carte introuvable, écartée, archivée ou fiche en réflexion.",
+    "Carte introuvable, écartée, archivée, fiche en réflexion ou évolution.",
     404,
   );
   // Le constat précédent reste affiché jusqu'au nouveau.

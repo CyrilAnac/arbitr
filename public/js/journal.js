@@ -1,6 +1,6 @@
 // Journal des modifications.
 import { onAct, onAction } from "./actions.js";
-import { $, count, ficheRef, h, hero, icon, isReflection, parties, questionRef, refTag, tagsOf } from "./base.js";
+import { $, count, ficheRef, h, hero, icon, isEvolution, isReflection, parties, questionRef, refTag, tagsOf } from "./base.js";
 import { commentAuthor } from "./comments.js";
 import { commentsSeenKey, freshComments, lastComment, main, sourceName } from "./core.js";
 import { who } from "./questions.js";
@@ -18,11 +18,18 @@ const fieldNames = {
   stakeholders: "Parties prenantes",
   scope: "Périmètre",
   delivery: "Livraison",
+  milestone: "Jalon",
   tags: "Tags",
 };
 export function changes(before, after) {
   const text = (x, k) =>
-    k === "stakeholders" ? parties(x).join(", ") : k === "tags" ? tagsOf(x).join(", ") : k === "delivery" && x.scope !== "Inclus" ? "" : x[k] || "";
+    k === "stakeholders"
+      ? parties(x).join(", ")
+      : k === "tags"
+        ? tagsOf(x).join(", ")
+        : (k === "delivery" && x.scope !== "Inclus") || (k === "milestone" && x.scope !== "Évolution")
+          ? ""
+          : x[k] || "";
   return Object.keys(fieldNames)
     .filter((k) => text(before, k) !== text(after, k))
     .map((k) =>
@@ -39,6 +46,7 @@ export function changes(before, after) {
 const acts = {
   published: ["Fiche publiée", "fiches publiées"],
   reflection: ["Fiche en réflexion", "fiches en réflexion"],
+  evolution: ["Évolution", "évolutions"],
   created: ["Fiche créée dans le wiki", "fiches créées dans le wiki"],
   adopted: ["Fiche reprise du dépôt", "fiches reprises du dépôt"],
   archived: ["Fiche archivée", "fiches archivées"],
@@ -46,6 +54,8 @@ const acts = {
   undone: ["Mise à jour annulée", "mises à jour annulées"],
   decided: ["Fiche décidée", "fiches décidées"],
   unsettled: ["Fiche remise en réflexion", "fiches remises en réflexion"],
+  postponed: ["Fiche passée en évolution", "fiches passées en évolution"],
+  included: ["Évolution incluse au périmètre", "évolutions incluses au périmètre"],
   revised: ["Révision", "révisions"],
   rejected: ["Carte écartée", "cartes écartées"],
   ticket: ["Ticket créé", "tickets créés"],
@@ -70,13 +80,19 @@ function journalEvents() {
       r.rev === 1
         ? isReflection(p)
           ? "reflection"
-          : { wiki: "created", repo: "adopted" }[r.origin] || "published"
+          : isEvolution(p)
+            ? "evolution"
+            : { wiki: "created", repo: "adopted" }[r.origin] || "published"
         : { archive: "archived", restore: "restored", undo: "undone" }[r.origin] ||
           (before && isReflection(before) && !isReflection(p)
             ? "decided"
             : before && !isReflection(before) && isReflection(p)
               ? "unsettled"
-              : "revised");
+              : before && !isEvolution(before) && isEvolution(p)
+                ? "postponed"
+                : before && isEvolution(before) && !isEvolution(p)
+                  ? "included"
+                  : "revised");
     events.push({
       at: r.at,
       kind: "wiki",

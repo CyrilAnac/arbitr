@@ -15,7 +15,7 @@ test("vérification indépendante du wiki et des tickets, résultats MCP isolés
     [draft.id],
   );
   // La vérification reste demandée une fois la carte publiée.
-  await call("/api/review", { ...draft, maturity: "Décidé", outcome: "wiki" });
+  await call("/api/review", { ...draft, maturity: "Décidé", scope: "Inclus", outcome: "wiki" });
   assert.deepEqual(
     (await queue()).map((c) => c.id),
     [draft.id],

@@ -21,7 +21,7 @@ test("pile tranchée d'un coup : wiki ou réflexion selon la maturité, brouillo
   await call("/api/review", { ...card(2), body: "Brouillon.", outcome: "pending" });
   const r = await call("/api/review/batch", {
     outcome: "wiki",
-    cards: [{ ...card(1), maturity: "Décidé", body: "Retouchée dans l'interface." }, card(2), card(3), update],
+    cards: [{ ...card(1), maturity: "Décidé", scope: "Inclus", body: "Retouchée dans l'interface." }, card(2), card(3), update],
   });
   assert.equal(r.done, 3);
   assert.deepEqual(
