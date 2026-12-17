@@ -2645,6 +2645,9 @@ body.sheet-resizing {
   margin: 14px 0;
   justify-items: start;
 }
+.cited-by .text-link {
+  text-align: left;
+}
 .fiche-questions .meta {
   margin: -4px 0 4px;
   font-size: 13px;
